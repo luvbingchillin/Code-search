@@ -205,3 +205,25 @@
     display: none !important;
   }
 }
+
+/* Precision Dark Slate overrides for @nemoir/web-ui WorkflowTraceDrawer */
+.nemoir-trace-dark {
+  --nemoir-muted: #94a3b8;
+  --nemoir-accent: #38bdf8;
+  color: #cbd5e1;
+}
+.nemoir-trace-dark .nemoir-timeline li {
+  border-bottom-color: rgba(30, 41, 59, 0.85) !important;
+}
+.nemoir-trace-dark .nemoir-kind {
+  color: #f1f5f9;
+}
+.nemoir-trace-dark .nemoir-delta {
+  color: #34d399 !important;
+}
+.nemoir-trace-dark .nemoir-delta.reasoning {
+  color: #94a3b8 !important;
+}
+.nemoir-trace-dark .nemoir-err {
+  color: #f87171 !important;
+}

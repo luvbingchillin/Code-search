@@ -1,9 +1,12 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef } from 'react';
+import { coalesceTimeline, type CoalescedTimelineItem } from '@nemoir/web-ui';
+import type { WorkflowEvent } from '@nemoir/web-runtime';
 import {
   AgentStatus,
   AstCodeChunk,
   ChatMessage,
-  ReActState,
+  CodeRetrievalWorkflowRunParams,
+  NemoSearchOptions,
   UseReActAgentReturn,
   UseWebLLMReturn,
   UseNemoIRReturn,
@@ -11,9 +14,23 @@ import {
 } from '../types';
 import { AgentSimulator } from '../services/agentSimulator';
 import { mockAstChunks } from '../services/mockAstData';
-import { detectOverviewIntent } from '../utils/intentDetection';
-import { apiClient } from '../services/apiClient';
-import { PYTHON_BUILTINS } from '../components/viewer/ASTMetadataInspector';
+import { parseCommandInput, VALID_SLASH_COMMANDS } from '../utils/commandRouter';
+import {
+  condenseCodeSnippet,
+  smartDistillAstChunk,
+} from '../utils/astDistillation';
+import {
+  getSlmShortLabel,
+  resolveModelTokenBudget,
+  stripReasoningThinkTags,
+} from '../utils/slmCatalog';
+import {
+  createWebLLMModelAdapter,
+  executeCodeRetrievalWorkflowStream,
+  extractAnswerPreview,
+} from '../services/nemoRuntimeBridge';
+
+export { condenseCodeSnippet, smartDistillAstChunk };
 
 export interface UseReActAgentOptions {
   webLLM?: UseWebLLMReturn;
@@ -29,107 +46,40 @@ const isTestEnv =
     (process.env?.NODE_ENV === 'test' || Boolean(process.env?.VITEST))) ||
   (typeof window !== 'undefined' && Boolean((window as any).__VITEST_ENVIRONMENT__));
 
-export function condenseCodeSnippet(code: string, maxChars = 650): string {
-  if (!code || code.length <= maxChars) return code;
-  return code.slice(0, maxChars) + '\n# ... [Truncated for fast local inference]';
-}
-
-/**
- * Intent-Aware Focal AST Slicing for fast local WebGPU inference.
- * - Focal node (isFocal = true): Retains complete implementation code up to 1,800 chars
- *   so the model has exact line-level visibility into conditionals, branches, loops, and return values.
- * - Supporting nodes (isFocal = false): Extracts class/function signatures, docstrings, and line references,
- *   condensing auxiliary context to keep prompt prefill latency under 1.5s on WebGPU.
- */
-export function smartDistillAstChunk(
-  chunk: AstCodeChunk,
-  isFocal: boolean,
-  maxChars = isFocal ? 1800 : 450
-): string {
-  const code = chunk.code?.trim() || '';
-  if (!code) return '';
-
-  if (isFocal) {
-    if (code.length <= maxChars) return code;
-    return (
-      code.slice(0, maxChars) +
-      `\n# ... [Implementation continues through line ${chunk.endLine}; truncated for token budget]`
-    );
-  }
-
-  // Supporting chunk: extract definition signature + docstring
-  const lines = code.split('\n');
-  const signatureLines: string[] = [];
-  let inDocstring = false;
-  let docstringDelimiter = '';
-
-  for (let i = 0; i < lines.length && i < 20; i++) {
-    const line = lines[i];
-    signatureLines.push(line);
-
-    if (!inDocstring) {
-      if (line.includes('"""')) {
-        inDocstring = true;
-        docstringDelimiter = '"""';
-        if (line.indexOf('"""') !== line.lastIndexOf('"""')) {
-          break; // Single-line docstring
-        }
-      } else if (line.includes("'''")) {
-        inDocstring = true;
-        docstringDelimiter = "'''";
-        if (line.indexOf("'''") !== line.lastIndexOf("'''")) {
-          break; // Single-line docstring
-        }
-      } else if (i > 3 && !line.trim().startsWith('#') && !line.includes(':')) {
-        break; // Passed function signature without docstring
-      }
-    } else {
-      if (line.includes(docstringDelimiter)) {
-        break;
-      }
-    }
-  }
-
-  const extracted = signatureLines.join('\n');
-  if (extracted.length < code.length * 0.85) {
-    return (
-      extracted +
-      `\n    # ... [Implementation: lines ${chunk.startLine}-${chunk.endLine} condensed for fast inference]`
-    );
-  }
-
-  if (code.length <= maxChars) return code;
-  return code.slice(0, maxChars) + `\n# ... [lines ${chunk.startLine}-${chunk.endLine} condensed]`;
-}
-
 function getHelpContent(): string {
   return `### CodeSeek AI Command & Workflow Guide
 
-**CodeSeek AI** is a 100% edge-computed code intelligence assistant powered by Tree-sitter symbol indexing, LanceDB vector storage, and local SLM inference (Qwen2.5-Coder on WebGPU).
+**CodeSeek AI** is a 100% edge-computed code intelligence assistant powered by Tree-sitter symbol indexing, LanceDB vector storage, deterministic NemoIR workflows, and local WebGPU SLMs (Qwen2.5-Coder, Llama 3.2, Phi-3.5).
 
 #### Available Commands
-- \`/help\` — Display this command reference and workflow guide.
-- \`/status\` (or \`/repo\`) — Check current repository, indexed code definitions, and edge engine status.
+- \`/search <query>\` (default, alias \`/ask\`) — Search the connected repository via AST + LanceDB and synthesize an answer.
+- \`/chat <prompt>\` (alias \`/ask-anything\`) — Direct local WebGPU SLM chat without repository vector search.
 - \`/overview\` — Summarize repository architecture, core components, and execution pipeline.
-- \`/ask <query>\` — Query the codebase index and synthesize an answer.
+- \`/status\` (or \`/repo\`) — Check current repository, indexed code definitions, and edge engine status.
+- \`/help\` — Display this command reference and workflow guide.
 
 #### Getting Started
 1. **Connect a Repository**: Click **Repositories** in the header to open \`psf/requests\` or index your local codebase.
-2. **Load WebLLM**: Click **WebLLM: Offline -> Click to Load** in the header to activate real-time local neural code synthesis via WebGPU.
-3. **Explore Code Structure**: Ask natural language questions like *"Where is Session.send defined?"* or *"How does CaseInsensitiveDict work?"*.`;
+2. **Switch Modes**: Use the **\`/search\` | \`/chat\`** mode pill inside the input bar (or type a leading \`/\` command).
+3. **Load an Edge SLM**: Click **WebLLM: Offline -> Click to Load** in the header to activate local WebGPU synthesis and \`/chat\`.`;
 }
 
 function getStatusContent(
   activeRepo: RepositoryItem | null | undefined,
   activeRepoPath: string | undefined,
   activeChunksCount: number,
-  webLLM: UseWebLLMReturn | undefined
+  webLLM: UseWebLLMReturn | undefined,
+  nemoIR?: UseNemoIRReturn
 ): string {
   const repoName = activeRepo?.name || (activeRepoPath ? activeRepoPath.split(/[\\/]/).pop() : null);
   const repoPath = activeRepo?.path || activeRepoPath || null;
   const chunksCount = activeRepo?.chunksCount ?? activeRepo?.chunks_count ?? activeChunksCount;
   const isWebLLMReady = webLLM?.status === 'ready';
-  const modelName = webLLM?.currentModel || 'Qwen2.5-Coder (1.5B)';
+  const modelId = webLLM?.currentModel || 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC';
+  const modelName = `${getSlmShortLabel(modelId)} (\`${modelId}\`)`;
+  const provenanceLabel = nemoIR?.provenance?.irSha256
+    ? `Compiled IR (\`${nemoIR.provenance.irSha256.slice(0, 14)}\`)`
+    : 'Ready & compiled';
 
   if (!repoName) {
     return `### System & Repository Status
@@ -137,6 +87,7 @@ function getStatusContent(
 - **Active Repository**: *None connected*
 - **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
 - **Code Definitions Loaded**: ${activeChunksCount}
+- **NemoIR Workflow Runtime**: ${provenanceLabel}
 
 *Click **Repositories** in the top header to connect \`psf/requests\` or index a local codebase.*`;
   }
@@ -147,9 +98,59 @@ function getStatusContent(
 - **Indexed Definitions**: **${chunksCount}** definitions (functions, classes, methods)
 - **Active Code Tabs**: **${activeChunksCount}** loaded in viewer
 - **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
-- **NemoIR WebAssembly JIT**: Ready & compiled
+- **NemoIR Workflow Runtime**: ${provenanceLabel}
 
 ${!isWebLLMReady ? '> *Tip: Click **WebLLM: Offline -> Click to Load** in the top header to activate real-time local neural inference on your GPU.*' : ''}`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsWholeTerm(haystack: string, term: string): boolean {
+  if (!term) return false;
+  const pattern = new RegExp(`(?<![a-z0-9_])${escapeRegExp(term)}(?![a-z0-9_])`, 'i');
+  return pattern.test(haystack);
+}
+
+function isRealWebLLMEngine(webLLM?: UseWebLLMReturn): boolean {
+  const engine = webLLM?.engine as { chat?: { completions?: { create?: unknown } } } | null | undefined;
+  return Boolean(engine && typeof engine.chat?.completions?.create === 'function');
+}
+
+function filterGroundedCitations(
+  answer: string,
+  chunks: AstCodeChunk[],
+  webLLM?: UseWebLLMReturn
+): string[] {
+  if (chunks.length === 0 || !answer) return [];
+
+  const matchedIds = chunks
+    .filter((chunk) => {
+      const ident = chunk.identifier.trim();
+      const shortIdent = ident.includes('.') ? ident.split('.').pop()!.trim() : ident;
+      const fileName = chunk.fileName.trim();
+      return (
+        (ident.length >= 2 && containsWholeTerm(answer, ident)) ||
+        (shortIdent.length > 3 && containsWholeTerm(answer, shortIdent)) ||
+        (fileName.length > 3 && containsWholeTerm(answer, fileName))
+      );
+    })
+    .map((chunk) => chunk.id);
+
+  if (matchedIds.length > 0) {
+    return matchedIds;
+  }
+
+  const isUnrelatedOrBoilerplate =
+    /\b(?:ai\s+language\s+model|cannot\s+find|no\s+matching\s+code|not\s+(?:found|present|defined|related)\s+in|outside\s+the\s+codebase)\b/i.test(
+      answer
+    );
+  if (isUnrelatedOrBoilerplate || isRealWebLLMEngine(webLLM)) {
+    return [];
+  }
+
+  return chunks.map((chunk) => chunk.id);
 }
 
 export function useReActAgent(
@@ -217,6 +218,7 @@ export function useReActAgent(
           : 'Welcome to **CodeSeek AI**! Click **Repositories** in the header or **Connect Repository** in the code pane to index a local Python codebase.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       reActState: 'Complete',
+      synthesisMode: 'system',
       citedChunks: defaultChunks.length > 0 ? [defaultChunks[0].id] : [],
     },
   ];
@@ -243,10 +245,28 @@ export function useReActAgent(
   const streamingTokensRef = useRef<string>('');
   streamingTokensRef.current = streamingTokens;
 
+  const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
+  const workflowEventsRef = useRef<WorkflowEvent[]>([]);
+  workflowEventsRef.current = workflowEvents;
+
+  const [timeline, setTimeline] = useState<readonly CoalescedTimelineItem[]>([]);
+  const timelineRef = useRef<readonly CoalescedTimelineItem[]>([]);
+  timelineRef.current = timeline;
+
+  const [traceBytes, setTraceBytes] = useState<Uint8Array | null>(null);
+  const traceBytesRef = useRef<Uint8Array | null>(null);
+  traceBytesRef.current = traceBytes;
+
   const simulatorRef = useRef<AgentSimulator>(new AgentSimulator());
-  const hasShownSimulatorNoticeRef = useRef<boolean>(false);
+  const inlineFallbackStorageRef = useRef<Map<string, unknown>>(new Map());
+  const inlineTraceBytesRef = useRef<Uint8Array | null>(null);
   const isCancelledRef = useRef<boolean>(false);
+  const runAbortControllerRef = useRef<AbortController | null>(null);
   const lastStreamFlushRef = useRef<number>(0);
+
+  const exportTrace = useCallback((): boolean => {
+    return Boolean(nemoIRRef.current?.exportLastTrace?.('codeseek-run'));
+  }, []);
 
   const flushStreamingTokens = useCallback((accumulated: string, force = false) => {
     streamingTokensRef.current = accumulated;
@@ -289,6 +309,8 @@ export function useReActAgent(
 
   const cancelQuery = useCallback(() => {
     isCancelledRef.current = true;
+    runAbortControllerRef.current?.abort();
+    runAbortControllerRef.current = null;
     simulatorRef.current.cancel();
     if (webLLMRef.current && typeof webLLMRef.current.interrupt === 'function') {
       try {
@@ -327,7 +349,6 @@ export function useReActAgent(
 
   const clearMessages = useCallback(() => {
     messagesRef.current = [];
-    hasShownSimulatorNoticeRef.current = false;
     setMessages([]);
     reset();
   }, [reset]);
@@ -359,40 +380,29 @@ export function useReActAgent(
       setStreamingTokens('');
       streamingTokensRef.current = '';
 
-      const lower = trimmed.toLowerCase();
-      const isHelp = lower === '/help' || lower === 'help';
-      const isStatus =
-        lower === '/status' ||
-        lower === '/repo' ||
-        lower === 'status' ||
-        /^(what\s+repo(\s+am\s+i\s+in)?|which\s+repo|current\s+repo|repo\s+info|info)$/i.test(lower);
-      const isAsk = lower.startsWith('/ask ') || lower.startsWith('/ask');
+      const parsed = parseCommandInput(trimmed, 'search');
 
-      const isAbout =
-        lower === 'what is codeseek ai?' ||
-        lower === 'what is codeseek ai' ||
-        lower === 'about' ||
-        /^(what\s+is\s+codeseek(\s+ai)?|about|who\s+are\s+you)$/i.test(lower);
-      const isOverview = detectOverviewIntent(lower);
-      const isConnectIntent =
-        lower.startsWith('connect psf/requests') ||
-        lower.startsWith('connect sample_codebase') ||
-        lower === 'connect repo' ||
-        /^(connect|open)\s+(psf\/requests|requests|sample_codebase|sample)$/i.test(lower);
-
-      // Intent Handling 1: /help or help
-      if (isHelp) {
-        const helpContent = getHelpContent();
+      const appendImmediateAssistantMessage = (
+        content: string,
+        opts?: {
+          synthesisMode?: ChatMessage['synthesisMode'];
+          modelLabel?: string;
+          stepMessage?: string;
+          latencyMs?: number;
+        }
+      ) => {
         const asstMsg: ChatMessage = {
           id: `asst-${Date.now()}`,
           role: 'assistant',
-          content: helpContent,
+          content,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           reActState: 'Complete',
+          synthesisMode: opts?.synthesisMode ?? 'system',
+          modelLabel: opts?.modelLabel,
           citedChunks: [],
           metrics: {
-            latencyMs: 12,
-            tokensGenerated: helpContent.split(/\s+/).filter(Boolean).length,
+            latencyMs: opts?.latencyMs ?? 8,
+            tokensGenerated: content.split(/\s+/).filter(Boolean).length,
             astNodesSearched: 0,
           },
         };
@@ -402,15 +412,38 @@ export function useReActAgent(
         const idleStatus: AgentStatus = {
           ...statusRef.current,
           state: 'Idle',
-          currentStepMessage: 'Ready to query codebase via Edge AI',
+          currentStepMessage: opts?.stepMessage ?? 'Ready to query codebase via Edge AI',
         };
         statusRef.current = idleStatus;
         setAgentStatus(idleStatus);
+      };
+
+      // Deterministic Command Validation: unknown /command
+      if (parsed.kind === 'unknown_command') {
+        appendImmediateAssistantMessage(
+          `### Unknown Command: \`${parsed.command}\`\n\nPlease use one of the supported deterministic commands (or switch the **\`/search\` | \`/chat\`** pill in the input bar):\n\n${VALID_SLASH_COMMANDS.map((c) => `- \`${c}\``).join('\n')}`
+        );
         return;
       }
 
-      // Intent Handling 2: About CodeSeek AI
-      if (isAbout) {
+      // Deterministic Command Validation: empty /search or /chat argument
+      if (parsed.kind === 'empty_argument') {
+        appendImmediateAssistantMessage(
+          parsed.command === '/chat'
+            ? `### Missing Prompt for \`/chat\`\n\nEnter a question after \`/chat\` (e.g., \`/chat explain Python context managers\`) or switch the input pill to **\`/chat\`** and type your prompt.`
+            : `### Missing Query for \`/search\`\n\nEnter a symbol or code question after \`/search\` (e.g., \`/search Where is Session.send defined?\`).`
+        );
+        return;
+      }
+
+      // Intent Handling 1: /help
+      if (parsed.kind === 'help') {
+        appendImmediateAssistantMessage(getHelpContent(), { latencyMs: 12 });
+        return;
+      }
+
+      // Intent Handling 2: /about or "What is CodeSeek AI?"
+      if (parsed.kind === 'about') {
         const aboutContent = `### ⚡ About CodeSeek AI
 
 **CodeSeek AI** is a privacy-first, edge-computed Python code retrieval and architectural search engine.
@@ -418,41 +451,28 @@ export function useReActAgent(
 - **100% Edge Privacy**: Zero cloud telemetry or external LLM API calls.
 - **Structural Code Analysis**: Tree-sitter extracts granular Python functions and class definitions to prevent semantic fragmentation.
 - **Vector Search**: Embedded LanceDB database with 384-dimensional semantic code embeddings.
-- **Local Neural Inference**: Optional WebLLM running Qwen2.5-Coder directly in your browser on WebGPU.
+- **Local Neural Inference**: Optional WebLLM running local SLMs directly in your browser on WebGPU.
 
-Connect a repository using the **Repositories** menu in the header to start searching code!`;
+Use **\`/search\`** to query a connected repository, or switch to **\`/chat\`** for direct local SLM conversation.`;
 
-        const asstMsg: ChatMessage = {
-          id: `asst-${Date.now()}`,
-          role: 'assistant',
-          content: aboutContent,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          reActState: 'Complete',
-          citedChunks: [],
-          metrics: {
-            latencyMs: 10,
-            tokensGenerated: aboutContent.split(/\s+/).filter(Boolean).length,
-            astNodesSearched: 0,
-          },
-        };
-        const finalMsgs = [...messagesRef.current, asstMsg];
-        messagesRef.current = finalMsgs;
-        setMessages(finalMsgs);
-        const idleStatus: AgentStatus = {
-          ...statusRef.current,
-          state: 'Idle',
-          currentStepMessage: 'Ready to query codebase via Edge AI',
-        };
-        statusRef.current = idleStatus;
-        setAgentStatus(idleStatus);
+        appendImmediateAssistantMessage(aboutContent, { latencyMs: 10 });
+        return;
+      }
+
+      if (parsed.kind === 'greeting') {
+        const activeRepoLabel = activeRepoRef.current?.name;
+        const greetingContent = activeRepoLabel
+          ? `Hello! **${activeRepoLabel}** is connected and ready. Use **\`/search\`** to inspect functions and classes, **\`/overview\`** for an architectural summary, or switch the pill to **\`/chat\`** for general local SLM chat.`
+          : 'Hello! Connect a Python repository via **Repositories** in the header to use **`/search`**, or switch the pill to **`/chat`** for direct local SLM chat.';
+
+        appendImmediateAssistantMessage(greetingContent, { latencyMs: 5 });
         return;
       }
 
       // Intent Handling 3: Connect repository suggestion
-      if (isConnectIntent) {
-        const isSample = lower.includes('sample');
-        const targetRepo = isSample ? 'sample_codebase' : 'psf/requests';
-        const targetRepoId = isSample ? 'sample_codebase' : 'requests';
+      if (parsed.kind === 'connect') {
+        const targetRepo = parsed.targetRepoLabel;
+        const targetRepoId = parsed.targetRepoId;
 
         if (onConnectRepoRef.current) {
           try {
@@ -469,70 +489,181 @@ Click **Repositories** in the top navigation header or open the repository modal
 
 Once connected, its code symbols and files will load into the code viewer and you can query functions, classes, and call hierarchies!`;
 
-        const asstMsg: ChatMessage = {
-          id: `asst-${Date.now()}`,
-          role: 'assistant',
-          content: connectContent,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          reActState: 'Complete',
-          citedChunks: [],
-          metrics: {
-            latencyMs: 10,
-            tokensGenerated: connectContent.split(/\s+/).filter(Boolean).length,
-            astNodesSearched: 0,
-          },
-        };
-        const finalMsgs = [...messagesRef.current, asstMsg];
-        messagesRef.current = finalMsgs;
-        setMessages(finalMsgs);
-        const idleStatus: AgentStatus = {
-          ...statusRef.current,
-          state: 'Idle',
-          currentStepMessage: 'Connect a repository to index code definitions and query via Edge AI',
-        };
-        statusRef.current = idleStatus;
-        setAgentStatus(idleStatus);
+        appendImmediateAssistantMessage(connectContent, {
+          latencyMs: 10,
+          stepMessage: 'Connect a repository to index code definitions and query via Edge AI',
+        });
         return;
       }
 
-      // Intent Handling 2: /status, /repo, or "what repo am i in"
-      if (isStatus) {
+      // Intent Handling 4: /status or /repo
+      if (parsed.kind === 'status') {
         const statusContent = getStatusContent(
           activeRepoRef.current,
           activeRepoPathRef.current,
           activeChunksRef.current.length,
-          webLLMRef.current
+          webLLMRef.current,
+          nemoIRRef.current
         );
-        const asstMsg: ChatMessage = {
-          id: `asst-${Date.now()}`,
-          role: 'assistant',
-          content: statusContent,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          reActState: 'Complete',
-          citedChunks: [],
-          metrics: {
-            latencyMs: 15,
-            tokensGenerated: statusContent.split(/\s+/).filter(Boolean).length,
-            astNodesSearched: 0,
-          },
-        };
-        const finalMsgs = [...messagesRef.current, asstMsg];
-        messagesRef.current = finalMsgs;
-        setMessages(finalMsgs);
-        const idleStatus: AgentStatus = {
-          ...statusRef.current,
-          state: 'Idle',
-          currentStepMessage: activeRepoRef.current
+        appendImmediateAssistantMessage(statusContent, {
+          latencyMs: 15,
+          stepMessage: activeRepoRef.current
             ? `Active repository: ${activeRepoRef.current.name}`
             : 'Ready to query codebase via Edge AI',
-        };
-        statusRef.current = idleStatus;
-        setAgentStatus(idleStatus);
+        });
         return;
       }
 
-      // Strip /ask prefix if user explicitly invoked /ask command
-      const effectiveQuery = isAsk ? trimmed.replace(/^\/ask\s*/i, '').trim() || trimmed : trimmed;
+      // Intent Handling 5: Deterministic /chat (Direct local WebGPU SLM, zero AST/LanceDB search)
+      if (parsed.kind === 'chat') {
+        const currentLLM = webLLMRef.current;
+        const hasReadyLLM =
+          Boolean(currentLLM) &&
+          typeof currentLLM?.generate === 'function' &&
+          currentLLM?.status === 'ready';
+
+        if (!hasReadyLLM) {
+          const isLoading = currentLLM?.status === 'loading';
+          const pct = Math.min(100, Math.max(0, Math.round(currentLLM?.progress || 0)));
+          const activeLabel = getSlmShortLabel(currentLLM?.currentModel);
+          appendImmediateAssistantMessage(
+            isLoading
+              ? `### Local SLM Initializing (${pct}%)\n\n**${activeLabel}** is still loading onto WebGPU. \`/chat\` will be ready as soon as initialization hits 100%. In the meantime, switch to **\`/search\`** for instant AST retrieval.`
+              : `### Local WebGPU SLM Required for \`/chat\`\n\n\`/chat\` sends your prompt directly to your local browser SLM without searching repository code. Load **${activeLabel}** below (or in the top header) to start chatting locally.`,
+            {
+              synthesisMode: 'chat',
+              stepMessage: isLoading
+                ? `Loading ${activeLabel} (${pct}%)...`
+                : 'Load a local WebGPU SLM to use /chat',
+            }
+          );
+          return;
+        }
+
+        const chatStartTime = Date.now();
+        const activeLabel = getSlmShortLabel(currentLLM!.currentModel);
+        const modelBudget = resolveModelTokenBudget(currentLLM!.currentModel, false);
+        const synthStatus: AgentStatus = {
+          ...statusRef.current,
+          state: 'Synthesizing',
+          elapsedMs: 0,
+          currentStepMessage: `General chat via WebLLM (${activeLabel})...`,
+        };
+        statusRef.current = synthStatus;
+        setAgentStatus(synthStatus);
+
+        // Build bounded multi-turn conversation history from prior General Chat turns
+        const maxHistoryChars = modelBudget.maxPromptTokens >= 1200 ? 3200 : 1600;
+        const priorHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+        const priorStream = messagesRef.current.slice(0, -1);
+        let usedHistoryChars = 0;
+
+        for (let i = priorStream.length - 1; i >= 1 && priorHistory.length < 6; i--) {
+          const maybeAsst = priorStream[i];
+          const maybeUser = priorStream[i - 1];
+          if (
+            maybeAsst?.role === 'assistant' &&
+            maybeAsst.synthesisMode === 'chat' &&
+            Boolean(maybeAsst.modelLabel) &&
+            maybeUser?.role === 'user'
+          ) {
+            const cleanUser = maybeUser.content.replace(/^\/(?:chat|ask-anything)\s+/i, '').trim();
+            const cleanAsst = maybeAsst.content.trim();
+            const pairChars = cleanUser.length + cleanAsst.length;
+            if (cleanUser && cleanAsst && usedHistoryChars + pairChars <= maxHistoryChars) {
+              priorHistory.unshift(
+                { role: 'user', content: cleanUser },
+                { role: 'assistant', content: cleanAsst }
+              );
+              usedHistoryChars += pairChars;
+              i--; // skip matched user turn
+            }
+          }
+        }
+
+        try {
+          const rawReply = await currentLLM!.generate(
+            [
+              {
+                role: 'system',
+                content:
+                  'You are CodeSeek AI in General Chat mode, running 100% locally in the browser on WebGPU. Answer directly and concisely in clean Markdown using the conversation history. Do not invent repository files or citations.',
+              },
+              ...priorHistory,
+              { role: 'user', content: parsed.prompt },
+            ],
+            (_chunk, accumulated) => {
+              if (!isCancelledRef.current) {
+                flushStreamingTokens(stripReasoningThinkTags(accumulated));
+              }
+            },
+            {
+              maxTokens: modelBudget.maxOutputTokens,
+              temperature: 0.4,
+            }
+          );
+
+          if (isCancelledRef.current) {
+            throw new Error('Query cancelled by user');
+          }
+
+          const cleanReply = stripReasoningThinkTags(rawReply).trim() || 'No response generated.';
+          flushStreamingTokens(cleanReply, true);
+          const totalElapsedMs = Date.now() - chatStartTime;
+
+          const chatMsg: ChatMessage = {
+            id: `asst-${Date.now()}`,
+            role: 'assistant',
+            content: cleanReply,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            reActState: 'Complete',
+            synthesisMode: 'chat',
+            modelLabel: activeLabel,
+            citedChunks: [],
+            metrics: {
+              latencyMs: totalElapsedMs,
+              tokensGenerated: cleanReply.split(/\s+/).filter(Boolean).length,
+              astNodesSearched: 0,
+            },
+          };
+          const finalMsgs = [...messagesRef.current, chatMsg];
+          messagesRef.current = finalMsgs;
+          setMessages(finalMsgs);
+
+          const completeStatus: AgentStatus = {
+            ...statusRef.current,
+            state: 'Complete',
+            elapsedMs: totalElapsedMs,
+            currentStepMessage: `Completed in ${(totalElapsedMs / 1000).toFixed(1)}s`,
+          };
+          statusRef.current = completeStatus;
+          setAgentStatus(completeStatus);
+        } catch (err: any) {
+          const isCancelled =
+            isCancelledRef.current ||
+            err?.name === 'AbortError' ||
+            String(err?.message || '').toLowerCase().includes('cancel');
+          const msg = String(err?.message || 'Local WebGPU chat failed');
+          const nextStatus: AgentStatus = {
+            ...statusRef.current,
+            state: isCancelled ? 'Idle' : 'Error',
+            currentStepMessage: isCancelled ? 'Query cancelled by user' : msg,
+            error: isCancelled ? undefined : msg,
+          };
+          statusRef.current = nextStatus;
+          setAgentStatus(nextStatus);
+          if (!isCancelled) {
+            appendImmediateAssistantMessage(`### ❌ Local Chat Failed\n\n**${msg}**`, {
+              synthesisMode: 'system',
+              stepMessage: msg,
+            });
+          }
+        }
+        return;
+      }
+
+      const isOverview = parsed.kind === 'overview';
+      const effectiveQuery = parsed.kind === 'search' ? parsed.query : trimmed;
 
       // Track if WebLLM is still warming/loading so we serve instant non-blocking backend AST results
       const isWebLLMLoadingNow = Boolean(webLLMRef.current && webLLMRef.current.status === 'loading');
@@ -642,316 +773,199 @@ Please select or connect a Python repository before querying code definitions.
 
         let finalResponseText = '';
         let citedChunksList: AstCodeChunk[] = [];
-        const executionThoughts: string[] = [];
+        const executionThoughts: string[] = [
+          isOverview
+            ? `Classified intent as repository architectural overview for "${activeRepoRef.current?.name || 'active codebase'}".`
+            : `Analyzed query intent: "${effectiveQuery}".`,
+        ];
 
-        if (hasReadyLLM) {
-          // 1. Thinking phase
-          executionThoughts.push(
-            isOverview
-              ? `Classified intent as repository architectural overview for "${activeRepoRef.current?.name || 'active codebase'}".`
-              : `Analyzed query intent: "${effectiveQuery}".`
-          );
-          await new Promise((r) => setTimeout(r, 80));
-          if (isCancelledRef.current) throw new Error('Query cancelled by user');
+        const priorMsgs = messagesRef.current.slice(0, -1).filter((m) => m.id !== 'welcome-msg');
+        let followUpContext = '';
+        if (priorMsgs.length >= 2) {
+          const prevAsst = priorMsgs[priorMsgs.length - 1];
+          const prevUser = priorMsgs[priorMsgs.length - 2];
+          if (prevUser?.role === 'user' && prevAsst?.role === 'assistant') {
+            followUpContext = `Previous Turn:\nUser: ${prevUser.content.slice(0, 140)}\nAssistant: ${prevAsst.content.slice(0, 220)}\n\n`;
+          }
+        }
 
-          // 2. Searching AST phase
-          const searchingStatus: AgentStatus = {
-            ...statusRef.current,
-            state: 'Searching AST',
-            elapsedMs: Date.now() - startTime,
-            currentStepMessage: isOverview
-              ? 'Retrieving foundational architecture and model definitions...'
-              : 'Searching indexed codebase for relevant functions & classes...',
-          };
-          statusRef.current = searchingStatus;
-          setAgentStatus(searchingStatus);
+        const ac = new AbortController();
+        runAbortControllerRef.current = ac;
+        const collectedEvents: WorkflowEvent[] = [];
+        workflowEventsRef.current = [];
+        setWorkflowEvents([]);
+        timelineRef.current = [];
+        setTimeline([]);
 
-          const searchOptions = buildSearchOptions();
-          const matchedChunks = nemoIRRef.current
-            ? await (searchOptions
-                ? nemoIRRef.current.searchAstChunks(effectiveSearchTerm, searchOptions)
-                : nemoIRRef.current.searchAstChunks(effectiveSearchTerm))
-            : simulatorRef.current.searchAstChunks(effectiveSearchTerm);
-          activeChunksRef.current = matchedChunks;
-          setActiveChunksState(matchedChunks);
-          citedChunksList = matchedChunks;
+        const modelBudget = resolveModelTokenBudget(currentLLM?.currentModel, isOverview);
+        const modelAdapter = hasReadyLLM ? createWebLLMModelAdapter(currentLLM!) : undefined;
+        let rawAnswerOutput = '';
+        let streamedBuffer = '';
+        let synthesizedStageRan = false;
 
+        const syncChunks = (chunks: AstCodeChunk[]) => {
+          citedChunksList = chunks;
+          activeChunksRef.current = chunks;
+          setActiveChunksState(chunks);
           setSelectedChunkIdState((current) => {
             const nextSelected =
-              !current || !matchedChunks.some((c) => c.id === current)
-                ? matchedChunks[0]?.id ?? null
+              !current || !chunks.some((c) => c.id === current)
+                ? chunks[0]?.id ?? null
                 : current;
             selectedChunkIdRef.current = nextSelected;
             return nextSelected;
           });
+        };
 
-          const foundStatus: AgentStatus = {
-            ...statusRef.current,
-            state: 'Searching AST',
-            elapsedMs: Date.now() - startTime,
-            currentStepMessage: `Found ${matchedChunks.length} matching definitions`,
-            activeChunkCount: matchedChunks.length,
-          };
-          statusRef.current = foundStatus;
-          setAgentStatus(foundStatus);
-          if (matchedChunks.length > 0) {
+        const runParams: CodeRetrievalWorkflowRunParams = {
+          query: effectiveQuery,
+          searchQuery: effectiveSearchTerm,
+          searchOptions: buildSearchOptions(),
+          isOverview,
+          repoId: activeRepoRef.current?.id,
+          repoName: activeRepoRef.current?.name,
+          repoManifest: activeRepoRef.current?.manifest,
+          followUpContext,
+          maxPromptTokens: modelBudget.maxPromptTokens,
+          maxOutputTokens: modelBudget.maxOutputTokens,
+          focalMaxChars: modelBudget.focalMaxChars,
+          maxCandidateChunks: modelBudget.maxCandidateChunks,
+          temperature: 0.15,
+          activeModelId: currentLLM?.currentModel ?? null,
+          modelAdapter,
+          signal: ac.signal,
+          onChunksResolved: syncChunks,
+          onCalleeLoaded: (firstNew, focalIdent) => {
             executionThoughts.push(
-              `Retrieved ${matchedChunks.length} matching definitions: ${matchedChunks.slice(0, 4).map((c) => c.identifier).join(', ')}.`
+              `1-hop callee enrichment: loaded ${firstNew.identifier} (${firstNew.filePath}:${firstNew.startLine}) called by ${focalIdent}.`
             );
+          },
+        };
+
+        const activeNemoIR = nemoIRRef.current;
+        const inlineSearchAstChunks = async (
+          searchQ: string,
+          searchOpts?: NemoSearchOptions
+        ): Promise<AstCodeChunk[]> => {
+          if (activeNemoIR && typeof activeNemoIR.searchAstChunks === 'function') {
+            return searchOpts
+              ? activeNemoIR.searchAstChunks(searchQ, searchOpts)
+              : activeNemoIR.searchAstChunks(searchQ);
           }
+          if (isTestEnv) {
+            return simulatorRef.current.searchAstChunks(searchQ);
+          }
+          throw new Error(
+            'Local backend (localhost:8000) is required for AST search. Start Uvicorn with: uvicorn app.main:app --app-dir backend --port 8000'
+          );
+        };
 
-          // Execute compiled NemoIR workflow IR and ground pipeline stages
-          if (nemoIRRef.current && typeof nemoIRRef.current.executeWorkflow === 'function') {
-            try {
-              const wfResult = (await nemoIRRef.current.executeWorkflow({
-                query: effectiveQuery,
-                hasResults: matchedChunks.length > 0,
-              })) as {
-                success?: boolean;
-                workflow?: string;
-                stages?: string[];
-                ir?: unknown;
-              } | null;
-              if (wfResult && Array.isArray(wfResult.stages) && wfResult.stages.length > 0) {
-                executionThoughts.push(
-                  `NemoIR workflow (${wfResult.workflow || 'codeRetrieval.nemo'}) verified stages: ${wfResult.stages.join(' → ')}.`
-                );
+        const inlineLookupEntity = async (name: string): Promise<AstCodeChunk[]> => {
+          if (activeNemoIR && typeof activeNemoIR.lookupEntity === 'function') {
+            return (await activeNemoIR.lookupEntity(name)) ?? [];
+          }
+          return [];
+        };
+
+        const stream =
+          activeNemoIR && typeof activeNemoIR.runWorkflowStream === 'function'
+            ? activeNemoIR.runWorkflowStream(runParams)
+            : executeCodeRetrievalWorkflowStream(runParams, {
+                searchAstChunks: inlineSearchAstChunks,
+                lookupEntity: inlineLookupEntity,
+                fallbackStorage: inlineFallbackStorageRef.current,
+                simulator: simulatorRef.current,
+                onTraceCaptured: (bytes) => {
+                  inlineTraceBytesRef.current = bytes;
+                },
+              });
+
+        try {
+          for await (const ev of stream) {
+            if (isCancelledRef.current) {
+              ac.abort();
+              break;
+            }
+            collectedEvents.push(ev);
+            workflowEventsRef.current = collectedEvents;
+            const nextTimeline = coalesceTimeline(collectedEvents);
+            timelineRef.current = nextTimeline;
+            setWorkflowEvents([...collectedEvents]);
+            setTimeline(nextTimeline);
+
+            if (ev.kind === 'stage_started') {
+              if (ev.stageId === 'SearchingAST') {
+                const s: AgentStatus = {
+                  ...statusRef.current,
+                  state: 'Searching AST',
+                  elapsedMs: Date.now() - startTime,
+                  currentStepMessage: isOverview
+                    ? 'Retrieving foundational architecture via NemoIR workflow...'
+                    : 'Searching indexed codebase via NemoIR policy-guarded http.fetch...',
+                };
+                statusRef.current = s;
+                setAgentStatus(s);
+              } else if (ev.stageId === 'EnrichCallees') {
+                const s: AgentStatus = {
+                  ...statusRef.current,
+                  state: 'Searching AST',
+                  elapsedMs: Date.now() - startTime,
+                  currentStepMessage: `Found ${citedChunksList.length} matching definitions — resolving 1-hop callees...`,
+                  activeChunkCount: citedChunksList.length,
+                };
+                statusRef.current = s;
+                setAgentStatus(s);
+              } else if (ev.stageId === 'Synthesizing') {
+                synthesizedStageRan = true;
+                const activeLabel = getSlmShortLabel(currentLLM?.currentModel);
+                const s: AgentStatus = {
+                  ...statusRef.current,
+                  state: 'Synthesizing',
+                  elapsedMs: Date.now() - startTime,
+                  currentStepMessage: hasReadyLLM
+                    ? `Synthesizing answer via WebLLM (${activeLabel})...`
+                    : 'Formatting AST summary via NemoIR deterministic adapter...',
+                  activeChunkCount: citedChunksList.length,
+                };
+                statusRef.current = s;
+                setAgentStatus(s);
               }
-            } catch {
-              // Graceful continuation
+            } else if (ev.kind === 'model_retry') {
+              streamedBuffer = '';
+              flushStreamingTokens('', true);
+            } else if (ev.kind === 'model_delta' && ev.text) {
+              streamedBuffer += ev.text;
+              flushStreamingTokens(extractAnswerPreview(streamedBuffer));
+            } else if (ev.kind === 'run_failed') {
+              throw new Error(ev.error || 'NemoIR workflow execution failed');
+            } else if (ev.kind === 'run_completed' && ev.result && typeof ev.result === 'object') {
+              const out = (ev.result as { output?: { answer?: unknown } }).output;
+              if (typeof out?.answer === 'string') {
+                rawAnswerOutput = stripReasoningThinkTags(out.answer);
+              }
             }
           }
+        } finally {
+          runAbortControllerRef.current = null;
+        }
 
-          // Genuine 1-Hop Callee Context Enrichment: fetch up to 2 direct local callees of Rank #1
-          const enrichedChunks: AstCodeChunk[] = [...matchedChunks];
-          if (
-            !isOverview &&
-            matchedChunks.length > 0 &&
-            nemoIRRef.current &&
-            typeof nemoIRRef.current.lookupEntity === 'function'
-          ) {
-            const focalCalls = matchedChunks[0].calls || [];
-            const existingIds = new Set(enrichedChunks.map((c) => c.id));
-            const existingIdents = new Set(enrichedChunks.map((c) => c.identifier));
-            let fetchedCallees = 0;
+        if (isCancelledRef.current) throw new Error('Query cancelled by user');
 
-            for (const rawCall of focalCalls) {
-              if (fetchedCallees >= 2 || isCancelledRef.current) break;
-              const cleanCall = rawCall.replace(/^self\./, '').trim();
-              const baseName = cleanCall.split('.').pop() || cleanCall;
-              if (!cleanCall || PYTHON_BUILTINS.has(baseName) || existingIdents.has(cleanCall)) {
-                continue;
-              }
-              try {
-                const hits = await nemoIRRef.current.lookupEntity(cleanCall);
-                const firstNew = hits?.find((h) => !existingIds.has(h.id));
-                if (firstNew) {
-                  enrichedChunks.push(firstNew);
-                  existingIds.add(firstNew.id);
-                  existingIdents.add(firstNew.identifier);
-                  fetchedCallees += 1;
-                  executionThoughts.push(
-                    `1-hop callee enrichment: loaded ${firstNew.identifier} (${firstNew.filePath}:${firstNew.startLine}) called by ${matchedChunks[0].identifier}.`
-                  );
-                }
-              } catch {
-                // Ignore external/unresolvable callees
-              }
-            }
-          }
+        const bytes = activeNemoIR?.lastTraceBytes ?? inlineTraceBytesRef.current ?? null;
+        traceBytesRef.current = bytes;
+        setTraceBytes(bytes);
 
-          if (isCancelledRef.current) throw new Error('Query cancelled by user');
-
-          if (matchedChunks.length === 0) {
-            finalResponseText = `### 🔍 No Matching Code Definitions Found for "${effectiveQuery}"<!-- No Matching AST Nodes Found -->\n\nNo Python functions, classes, or methods in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Explorer** sidebar to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
-          } else {
-            // 3. Synthesizing phase via WebLLM
-            const synthStatus: AgentStatus = {
-              ...statusRef.current,
-              state: 'Synthesizing',
-              currentStepMessage: 'Synthesizing answer...',
-            };
-            statusRef.current = synthStatus;
-            setAgentStatus(synthStatus);
-
-            // Enforce intent-aware focal prompt budget to ensure fast local WebGPU prefill (<2s)
-            // Overview queries use tight architectural context; targeted queries preserve full implementation for Rank #1
-            const MAX_PROMPT_TOKENS = isOverview ? 500 : 900;
-            const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
-
-            // Include compact 1-turn follow-up memory if a prior exchange exists
-            const priorMsgs = messagesRef.current.slice(0, -1).filter((m) => m.id !== 'welcome-msg');
-            let followUpContext = '';
-            if (priorMsgs.length >= 2) {
-              const prevAsst = priorMsgs[priorMsgs.length - 1];
-              const prevUser = priorMsgs[priorMsgs.length - 2];
-              if (prevUser?.role === 'user' && prevAsst?.role === 'assistant') {
-                followUpContext = `Previous Turn:\nUser: ${prevUser.content.slice(0, 140)}\nAssistant: ${prevAsst.content.slice(0, 220)}\n\n`;
-              }
-            }
-
-            let currentTokens = estimateTokens(effectiveQuery) + estimateTokens(followUpContext) + 100;
-            const budgetedChunks: AstCodeChunk[] = [];
-            const candidateChunks = enrichedChunks.slice(0, isOverview ? 4 : 6);
-
-            for (let idx = 0; idx < candidateChunks.length; idx++) {
-              const chunk = candidateChunks[idx];
-              const isFocal = idx === 0 && !isOverview;
-              const condensedCode = smartDistillAstChunk(chunk, isFocal);
-              const chunkRepresentation = `[Identifier: ${chunk.identifier}, File: ${chunk.filePath}:${chunk.startLine}-${chunk.endLine}, Type: ${chunk.astNodeType}]:\n${condensedCode}`;
-              const chunkTokens = estimateTokens(chunkRepresentation);
-
-              if (currentTokens + chunkTokens <= MAX_PROMPT_TOKENS) {
-                budgetedChunks.push({ ...chunk, code: condensedCode });
-                currentTokens += chunkTokens;
-              } else {
-                const remainingChars = Math.max(0, (MAX_PROMPT_TOKENS - currentTokens) * 4);
-                if (remainingChars > 120) {
-                  const truncatedCode =
-                    condensedCode.slice(0, remainingChars) +
-                    '\n# ... [Truncated to fit local token safety budget]';
-                  budgetedChunks.push({ ...chunk, code: truncatedCode });
-                }
-                break;
-              }
-            }
-
-            const astContext = budgetedChunks
-              .map(
-                (c) =>
-                  `[Identifier: ${c.identifier}, File: ${c.filePath}:${c.startLine}-${c.endLine}, Type: ${c.astNodeType}]:\n${c.code}`
-              )
-              .join('\n\n');
-
-            let repoManifest: string | null = activeRepoRef.current?.manifest || null;
-            if (isOverview && !repoManifest && activeRepoRef.current?.id) {
-              try {
-                const resp = await apiClient.getRepoManifest(activeRepoRef.current.id);
-                if (resp?.manifest) {
-                  repoManifest = resp.manifest;
-                }
-              } catch {
-                // Graceful fallback
-              }
-            }
-
-            const manifestContext = isOverview && repoManifest
-              ? `Architectural Manifest:\n${repoManifest}\n\n`
-              : '';
-
-            const prompt = isOverview
-              ? `${manifestContext}Context AST nodes:\n${astContext}\n\nUser Question: ${effectiveQuery}\n\nPlease synthesize a clear, concise architectural summary (under 150 words):\n1. Primary Purpose: What core problem does this library solve?\n2. Core Components: Key classes/modules and their roles.\n3. Request Pipeline: Summary of the request-to-response execution flow.\nBe direct, structured, and avoid boilerplate disclaimers.`
-              : `${followUpContext}Context AST nodes:\n${astContext}\n\nUser Question: ${effectiveQuery}\n\nPlease synthesize a concise technical explanation (under 140 words) highlighting key definitions, line numbers, and implementation roles.`;
-
-            finalResponseText = await currentLLM.generate(
-              prompt,
-              (_chunk, accumulated) => {
-                if (isCancelledRef.current) return;
-                flushStreamingTokens(accumulated);
-              },
-              {
-                maxTokens: isOverview ? 220 : 200,
-                temperature: 0.15,
-                stop: ['\n\n### User Question', '\n\n### Context AST', '<|im_end|>', '<|endoftext|>'],
-              }
-            );
-            flushStreamingTokens(finalResponseText, true);
-            if (isCancelledRef.current) throw new Error('Query cancelled by user');
-          }
+        const effectiveAnswer = stripReasoningThinkTags(
+          rawAnswerOutput || extractAnswerPreview(streamedBuffer) || streamedBuffer
+        );
+        flushStreamingTokens(effectiveAnswer, true);
+        if (!hasReadyLLM && citedChunksList.length > 0 && isWebLLMLoadingNow) {
+          const pct = Math.min(100, Math.max(0, Math.round(webLLMRef.current?.progress || 0)));
+          finalResponseText =
+            effectiveAnswer +
+            `\n\n> *Note: WebLLM is still loading (${pct}%) — returning instant AST search results while GPU initialization completes.*`;
         } else {
-          // Search live LanceDB backend via NemoIR before summarizing
-          executionThoughts.push(
-            isOverview
-              ? `Classified intent as repository architectural overview for "${activeRepoRef.current?.name || 'active codebase'}".`
-              : `Analyzed query intent: "${effectiveQuery}".`
-          );
-
-          let liveChunks: AstCodeChunk[] | undefined;
-          if (nemoIRRef.current) {
-            const searchOptions = buildSearchOptions();
-            const res = await (searchOptions
-              ? nemoIRRef.current.searchAstChunks(effectiveSearchTerm, searchOptions)
-              : nemoIRRef.current.searchAstChunks(effectiveSearchTerm));
-            liveChunks = res ?? [];
-            if (liveChunks.length > 0) {
-              executionThoughts.push(
-                `Retrieved ${liveChunks.length} matching definitions: ${liveChunks.slice(0, 4).map((c) => c.identifier).join(', ')}.`
-              );
-            }
-
-            if (typeof nemoIRRef.current.executeWorkflow === 'function') {
-              try {
-                const wfResult = (await nemoIRRef.current.executeWorkflow({
-                  query: effectiveQuery,
-                  hasResults: liveChunks.length > 0,
-                })) as {
-                  workflow?: string;
-                  stages?: string[];
-                } | null;
-                if (wfResult && Array.isArray(wfResult.stages) && wfResult.stages.length > 0) {
-                  executionThoughts.push(
-                    `NemoIR workflow (${wfResult.workflow || 'codeRetrieval.nemo'}) verified stages: ${wfResult.stages.join(' → ')}.`
-                  );
-                }
-              } catch {
-                // Graceful continuation
-              }
-            }
-          } else if (!isTestEnv) {
-            throw new Error(
-              'Local backend (localhost:8000) is required for AST search. Start Uvicorn with: uvicorn app.main:app --app-dir backend --port 8000'
-            );
-          }
-
-          // Summarize real backend AST chunks via deterministic formatter while WebLLM is unloaded or warming up
-          const result = await simulatorRef.current.runReActCycle(
-            effectiveQuery,
-            (state: ReActState, message: string, chunks?: AstCodeChunk[]) => {
-              if (chunks !== undefined) {
-                activeChunksRef.current = chunks;
-                setActiveChunksState(chunks);
-                setSelectedChunkIdState((current) => {
-                  const nextSelected =
-                    !current || !chunks.some((c) => c.id === current)
-                      ? chunks[0]?.id ?? null
-                      : current;
-                  selectedChunkIdRef.current = nextSelected;
-                  return nextSelected;
-                });
-              }
-
-              const stepStatus: AgentStatus = {
-                ...statusRef.current,
-                state,
-                elapsedMs: Date.now() - startTime,
-                currentStepMessage: message,
-                activeChunkCount: chunks ? chunks.length : statusRef.current.activeChunkCount,
-              };
-              statusRef.current = stepStatus;
-              setAgentStatus(stepStatus);
-            },
-            (_chunk: string, accumulated: string) => {
-              if (isCancelledRef.current) return;
-              flushStreamingTokens(accumulated);
-            },
-            liveChunks
-          );
-          flushStreamingTokens(result.response, true);
-
-          if (isWebLLMLoadingNow) {
-            const pct = Math.min(100, Math.max(0, Math.round(webLLMRef.current?.progress || 0)));
-            finalResponseText =
-              result.response +
-              `\n\n> *Note: WebLLM is still loading (${pct}%) — returning instant AST search results while GPU initialization completes.*`;
-          } else if (!hasShownSimulatorNoticeRef.current) {
-            hasShownSimulatorNoticeRef.current = true;
-            finalResponseText =
-              result.response +
-              '\n\n> *Note: Formatted as a deterministic AST summary from live backend results. Click **WebLLM: Offline -> Click to Load** in the header for local neural synthesis (Qwen2.5-Coder on WebGPU).*';
-          } else {
-            finalResponseText = result.response;
-          }
-          citedChunksList = result.citedChunks;
+          finalResponseText = effectiveAnswer;
         }
 
         if (isCancelledRef.current) {
@@ -960,13 +974,35 @@ Please select or connect a Python repository before querying code definitions.
 
         const totalElapsedMs = Date.now() - startTime;
         const tokensCount = finalResponseText.split(/\s+/).filter(Boolean).length;
+        const usedSlmSynthesis = hasReadyLLM && synthesizedStageRan && citedChunksList.length > 0;
+        const resolvedMode: ChatMessage['synthesisMode'] =
+          citedChunksList.length === 0 || !synthesizedStageRan
+            ? 'no-match'
+            : usedSlmSynthesis
+            ? 'slm'
+            : 'ast-search';
+        const modelLabel = usedSlmSynthesis ? getSlmShortLabel(currentLLM?.currentModel) : undefined;
+        const groundedCitedIds = filterGroundedCitations(
+          finalResponseText,
+          citedChunksList,
+          currentLLM
+        );
+        if (citedChunksList.length > 0) {
+          executionThoughts.push(
+            groundedCitedIds.length > 0
+              ? `Retrieved ${citedChunksList.length} matching code definitions (${groundedCitedIds.length} cited).`
+              : `Searched ${citedChunksList.length} candidate definitions (none directly matched answer).`
+          );
+        }
         const assistantMsg: ChatMessage = {
           id: `asst-${Date.now()}`,
           role: 'assistant',
           content: finalResponseText,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           reActState: 'Complete',
-          citedChunks: citedChunksList.map((c) => c.id),
+          synthesisMode: resolvedMode,
+          modelLabel,
+          citedChunks: groundedCitedIds,
           thoughts: executionThoughts.length > 0 ? executionThoughts : undefined,
           metrics: {
             latencyMs: totalElapsedMs,
@@ -989,13 +1025,19 @@ Please select or connect a Python repository before querying code definitions.
         statusRef.current = completeStatus;
         setAgentStatus(completeStatus);
       } catch (err: any) {
-        const isCancelled = isCancelledRef.current || err?.message?.includes('cancelled');
+        const isCancelled =
+          isCancelledRef.current ||
+          err?.name === 'AbortError' ||
+          String(err?.message || '').toLowerCase().includes('cancel');
         if (isCancelled) {
           setStreamingTokens('');
           streamingTokensRef.current = '';
         }
 
-        const rawErrMsg = err?.message || 'Error occurred during ReAct loop';
+        const rawErrMsg = String(err?.message || 'Error occurred during ReAct loop').replace(
+          /^tool\s+'[^']+'\s+\(capability\s+'[^']+'\)\s+failed:\s*/i,
+          ''
+        );
 
         const errStatus: AgentStatus = {
           ...statusRef.current,
@@ -1059,6 +1101,16 @@ Please select or connect a Python repository before querying code definitions.
     get streamingTokens() {
       return streamingTokensRef.current;
     },
+    get workflowEvents() {
+      return workflowEventsRef.current;
+    },
+    get timeline() {
+      return timelineRef.current;
+    },
+    get traceBytes() {
+      return traceBytesRef.current;
+    },
+    exportTrace,
     submitQuery,
     cancelQuery,
     setSelectedChunkId,

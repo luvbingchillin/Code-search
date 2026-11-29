@@ -259,8 +259,11 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
     });
 
     searchAstChunksSpy.mockClear();
+    searchAstChunksSpy.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(requestsChunks), 150))
+    );
 
-    // Start query 1 and cancel immediately
+    // Start query 1 and cancel immediately while search is in flight
     const input = screen.getByTestId('chat-input-textarea');
     const sendBtn = screen.getByTestId('chat-send-btn');
     await user.type(input, 'Query to cancel');

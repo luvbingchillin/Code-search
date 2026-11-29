@@ -472,7 +472,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       const dot = screen.getByTestId('backend-health-dot');
 
       expect(pill).toBeInTheDocument();
-      expect(label).toHaveTextContent('API:8000 (LanceDB: 284)');
+      expect(label).toHaveTextContent('API • 284');
       expect(dot).toHaveClass('bg-emerald-400');
 
       // Switching repository triggers health re-query
@@ -489,7 +489,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       await waitFor(() => {
         expect(getHealthSpy).toHaveBeenCalled();
-        expect(label).toHaveTextContent('API:8000 (LanceDB: 298)');
+        expect(label).toHaveTextContent('API • 298');
       });
 
       // Indexing a new repo triggers health refresh

@@ -203,7 +203,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
 
       const textarea = screen.getByTestId('chat-input-textarea');
       expect(textarea.getAttribute('placeholder')).toMatch(
-        /Connect a repository to search (AST )?code, or type \/help\.\.\./
+        /Connect a repository (to search (AST )?code|for Codebase RAG)/
       );
     });
 
@@ -223,7 +223,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       const textarea = screen.getByTestId('chat-input-textarea');
       expect(textarea).toHaveAttribute(
         'placeholder',
-        'Ask a question about psf/requests (or type /help, /status)...'
+        'Ask about psf/requests via LanceDB + AST (or /overview, /help)...'
       );
     });
 
@@ -268,7 +268,9 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       const textarea = screen.getByTestId('chat-input-textarea');
       fireEvent.change(textarea, { target: { value: '/' } });
 
-      // Arrow down to /status (index 1)
+      // Arrow down to /status (index 3: /search -> /chat -> /overview -> /status)
+      fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+      fireEvent.keyDown(textarea, { key: 'ArrowDown' });
       fireEvent.keyDown(textarea, { key: 'ArrowDown' });
       fireEvent.keyDown(textarea, { key: 'Enter' });
 

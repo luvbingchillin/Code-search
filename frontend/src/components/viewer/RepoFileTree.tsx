@@ -123,7 +123,7 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
   return (
     <aside
       data-testid="repo-file-tree"
-      className="w-64 border-r border-slate-800 bg-[#090d16] flex flex-col shrink-0 select-none overflow-hidden h-full text-xs font-mono"
+      className="w-64 max-w-[85%] border-r border-slate-800 bg-[#090d16] flex flex-col shrink-0 select-none overflow-hidden h-full text-xs font-mono absolute inset-y-0 left-0 z-30 shadow-2xl @[640px]:static @[640px]:z-auto @[640px]:shadow-none"
     >
       {/* Explorer Header */}
       <div className="h-10 px-3 border-b border-slate-800 flex items-center justify-between bg-slate-900/80 shrink-0">

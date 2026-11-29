@@ -54,7 +54,9 @@ export const SplitPaneLayout: React.FC<SplitPaneLayoutProps> = ({
     const rect = containerRef.current.getBoundingClientRect();
     if (rect.width <= 0) return;
     const newPercent = ((clientX - rect.left) / rect.width) * 100;
-    const clamped = Math.max(25, Math.min(75, newPercent));
+    const minPct = rect.width >= 680 ? Math.max(25, (320 / rect.width) * 100) : 25;
+    const maxPct = Math.min(75, 100 - minPct);
+    const clamped = Math.max(minPct, Math.min(maxPct, newPercent));
     setLeftWidthPercent(clamped);
   }, []);
 

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Send, Square, Terminal, HelpCircle, Activity, Search, FolderCode, Compass } from 'lucide-react';
-import { AgentStatus } from '../../types';
+import { Send, Square, Terminal, HelpCircle, Activity, Search, Compass, MessageSquare, Database } from 'lucide-react';
+import { AgentStatus, InputQueryMode } from '../../types';
+import { formatCommandSubmission } from '../../utils/commandRouter';
 
 export interface ChatInputProps {
   status: AgentStatus;
@@ -8,6 +9,9 @@ export interface ChatInputProps {
   onCancel: () => void;
   activeRepoName?: string | null;
   hasActiveRepo?: boolean;
+  isSlmReady?: boolean;
+  activeMode?: InputQueryMode;
+  onModeChange?: (mode: InputQueryMode) => void;
 }
 
 interface SlashCommandItem {
@@ -16,14 +20,31 @@ interface SlashCommandItem {
   desc: string;
   icon: React.ReactNode;
   directSubmit: boolean;
+  switchMode?: InputQueryMode;
 }
 
 const SLASH_COMMANDS: SlashCommandItem[] = [
   {
-    cmd: '/help',
-    label: '/help',
-    desc: 'Display command reference and engine architecture guide',
-    icon: <HelpCircle className="w-3.5 h-3.5 text-sky-400" />,
+    cmd: '/search ',
+    label: '/search <query>',
+    desc: 'Search connected repository via AST + LanceDB (default)',
+    icon: <Search className="w-3.5 h-3.5 text-sky-400" />,
+    directSubmit: false,
+    switchMode: 'search',
+  },
+  {
+    cmd: '/chat ',
+    label: '/chat <prompt>',
+    desc: 'Direct local WebGPU SLM chat without repo search (alias /ask-anything)',
+    icon: <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />,
+    directSubmit: false,
+    switchMode: 'chat',
+  },
+  {
+    cmd: '/overview',
+    label: '/overview',
+    desc: 'Summarize repository architecture, core components, and execution pipeline',
+    icon: <Compass className="w-3.5 h-3.5 text-sky-400" />,
     directSubmit: true,
   },
   {
@@ -34,24 +55,10 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
     directSubmit: true,
   },
   {
-    cmd: '/repo',
-    label: '/repo',
-    desc: 'Check current repository details and file tree path',
-    icon: <FolderCode className="w-3.5 h-3.5 text-sky-400" />,
-    directSubmit: true,
-  },
-  {
-    cmd: '/ask ',
-    label: '/ask <query>',
-    desc: 'Query codebase and synthesize an answer',
-    icon: <Search className="w-3.5 h-3.5 text-amber-400" />,
-    directSubmit: false,
-  },
-  {
-    cmd: '/overview',
-    label: '/overview',
-    desc: 'Summarize repository architecture, core components, and execution pipeline',
-    icon: <Compass className="w-3.5 h-3.5 text-sky-400" />,
+    cmd: '/help',
+    label: '/help',
+    desc: 'Display command reference and engine architecture guide',
+    icon: <HelpCircle className="w-3.5 h-3.5 text-sky-400" />,
     directSubmit: true,
   },
 ];
@@ -62,11 +69,23 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onCancel,
   activeRepoName,
   hasActiveRepo = false,
+  isSlmReady = false,
+  activeMode: controlledMode,
+  onModeChange,
 }) => {
   const [input, setInput] = useState('');
+  const [internalMode, setInternalMode] = useState<InputQueryMode>('search');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const effectiveMode = controlledMode ?? internalMode;
+  const setMode = (next: InputQueryMode) => {
+    if (controlledMode === undefined) {
+      setInternalMode(next);
+    }
+    onModeChange?.(next);
+  };
 
   const isBusy =
     status.state === 'Thinking' ||
@@ -94,10 +113,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   }, [input, filteredCommands.length]);
 
   const handleSubmit = (overrideQuery?: string) => {
-    const targetQuery = (overrideQuery ?? input).trim();
-    if (!targetQuery || isBusy) return;
+    const rawTarget = (overrideQuery ?? input).trim();
+    if (!rawTarget || isBusy) return;
     setIsMenuOpen(false);
-    onSubmit(targetQuery);
+    const formatted = overrideQuery
+      ? rawTarget
+      : formatCommandSubmission(rawTarget, effectiveMode);
+    if (!formatted) return;
+    onSubmit(formatted);
     setInput('');
   };
 
@@ -105,7 +128,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     if (item.directSubmit) {
       handleSubmit(item.cmd);
     } else {
-      setInput(item.cmd);
+      if (item.switchMode) {
+        setMode(item.switchMode);
+        setInput('');
+      } else {
+        setInput(item.cmd);
+      }
       setIsMenuOpen(false);
       if (textareaRef.current) {
         textareaRef.current.focus();
@@ -155,9 +183,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   }, [input]);
 
   const placeholderText =
-    hasActiveRepo || activeRepoName
-      ? `Ask a question about ${activeRepoName || 'active repository'} (or type /help, /status)...`
-      : 'Connect a repository to search code, or type /help...';
+    effectiveMode === 'chat'
+      ? 'General chat with local WebGPU SLM (multi-turn, no repo search)...'
+      : hasActiveRepo || activeRepoName
+      ? `Ask about ${activeRepoName || 'active repository'} via LanceDB + AST (or /overview, /help)...`
+      : 'Connect a repository for Codebase RAG, or switch to General chat...';
 
   return (
     <form
@@ -216,7 +246,50 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         </div>
       )}
 
-      <div className="flex-1 relative">
+      {/* Anchored Deterministic Mode Pill: Codebase (LanceDB + AST RAG) | General (Multi-turn Local SLM) */}
+      <div
+        data-testid="chat-mode-selector"
+        role="group"
+        aria-label="Chat mode"
+        className="h-11 md:h-10 p-0.5 rounded-lg bg-slate-950 border border-slate-700/80 flex items-center shrink-0 select-none"
+      >
+        <button
+          type="button"
+          data-testid="mode-pill-search"
+          aria-pressed={effectiveMode === 'search'}
+          onClick={() => setMode('search')}
+          disabled={isBusy}
+          className={`h-full px-1.5 @[420px]:px-2 rounded-md text-[11px] font-mono font-semibold flex items-center space-x-1 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
+            effectiveMode === 'search'
+              ? 'bg-sky-950/90 text-sky-300 border border-sky-500/50 shadow-xs'
+              : 'text-slate-400 hover:text-slate-200 border border-transparent'
+          }`}
+          title="Codebase Chat (/search): LanceDB vector + Tree-sitter AST RAG with local SLM"
+          aria-label="Codebase RAG chat mode"
+        >
+          <Database className="w-3 h-3 shrink-0" />
+          <span className="hidden @[340px]:inline">Codebase</span>
+        </button>
+        <button
+          type="button"
+          data-testid="mode-pill-chat"
+          aria-pressed={effectiveMode === 'chat'}
+          onClick={() => setMode('chat')}
+          disabled={isBusy}
+          className={`h-full px-1.5 @[420px]:px-2 rounded-md text-[11px] font-mono font-semibold flex items-center space-x-1 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
+            effectiveMode === 'chat'
+              ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/50 shadow-xs'
+              : 'text-slate-400 hover:text-slate-200 border border-transparent'
+          }`}
+          title="General Chat (/chat): Multi-turn local WebGPU SLM chat without repo search"
+          aria-label="General local chat mode"
+        >
+          <MessageSquare className="w-3 h-3 shrink-0" />
+          <span className="hidden @[340px]:inline">General</span>
+        </button>
+      </div>
+
+      <div className="flex-1 min-w-0 relative flex">
         <textarea
           ref={textareaRef}
           data-testid="chat-input-textarea"
@@ -226,13 +299,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           placeholder={placeholderText}
           rows={1}
           aria-label="Ask a question about the codebase"
-          className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3.5 py-2 pr-14 text-sm text-slate-100 placeholder-slate-400 placeholder:text-xs sm:placeholder:text-sm placeholder:truncate focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 resize-none leading-relaxed transition-colors"
+          className="block w-full min-w-0 min-h-[44px] md:min-h-[40px] bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-[11px] md:py-[9px] @[460px]:pr-14 text-sm leading-5 text-slate-100 placeholder-slate-400 placeholder:text-xs sm:placeholder:text-sm placeholder:truncate focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 resize-none transition-colors"
           disabled={isBusy}
         />
         {!input && !isBusy && (
           <kbd
             data-testid="chat-focus-shortcut"
-            className="hidden sm:inline-flex items-center absolute right-3 top-2.5 px-1.5 py-0.5 text-[11px] font-mono bg-slate-800 text-slate-300 border border-slate-700 rounded shadow-xs pointer-events-none select-none"
+            className="hidden @[460px]:inline-flex items-center absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono bg-slate-800 text-slate-300 border border-slate-700 rounded shadow-xs pointer-events-none select-none"
             title="Focus chat input"
           >
             {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl+K'}
@@ -245,7 +318,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           type="button"
           data-testid="chat-stop-btn"
           onClick={onCancel}
-          className="h-11 md:h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 focus-visible:ring-2 focus-visible:ring-rose-400 text-white font-medium text-xs flex items-center space-x-1.5 transition-colors shadow-xs focus:outline-none cursor-pointer emil-press active:scale-95"
+          className="h-11 md:h-10 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 focus-visible:ring-2 focus-visible:ring-rose-400 text-white font-medium text-xs flex items-center space-x-1.5 shrink-0 whitespace-nowrap transition-colors shadow-xs focus:outline-none cursor-pointer emil-press active:scale-95"
         >
           <Square className="w-3.5 h-3.5 fill-current" />
           <span>Stop</span>
@@ -256,10 +329,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           data-testid="chat-send-btn"
           disabled={!input.trim()}
           onClick={() => handleSubmit()}
-          className="h-11 md:h-9 px-3.5 rounded-lg bg-sky-700 hover:bg-sky-600 disabled:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-sky-400 text-white font-medium text-xs flex items-center space-x-1.5 transition-colors shadow-xs focus:outline-none cursor-pointer emil-press active:scale-95"
+          className={`h-11 md:h-10 px-3.5 rounded-lg disabled:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium text-xs flex items-center space-x-1.5 shrink-0 whitespace-nowrap transition-colors shadow-xs focus:outline-none cursor-pointer emil-press active:scale-95 ${
+            effectiveMode === 'chat'
+              ? 'bg-emerald-700 hover:bg-emerald-600 focus-visible:ring-2 focus-visible:ring-emerald-400'
+              : 'bg-sky-700 hover:bg-sky-600 focus-visible:ring-2 focus-visible:ring-sky-400'
+          }`}
         >
           <Send className="w-3.5 h-3.5" />
-          <span>Search</span>
+          <span>{effectiveMode === 'chat' ? 'Ask AI' : isSlmReady ? 'Ask Code' : 'Search'}</span>
         </button>
       )}
     </form>

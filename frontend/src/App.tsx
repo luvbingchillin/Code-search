@@ -1,5 +1,5 @@
 import React from 'react';
-import { useWebLLM, PRECISION_MODEL } from './hooks/useWebLLM';
+import { useWebLLM } from './hooks/useWebLLM';
 import { useNemoIR } from './hooks/useNemoIR';
 import { useReActAgent } from './hooks/useReActAgent';
 import { Header } from './components/layout/Header';
@@ -7,6 +7,7 @@ import { SplitPaneLayout } from './components/layout/SplitPaneLayout';
 import { ChatPane } from './components/chat/ChatPane';
 import { CodeViewerPane } from './components/viewer/CodeViewerPane';
 import { ConnectRepoModal } from './components/repo/ConnectRepoModal';
+import { ModelManagerModal } from './components/model/ModelManagerModal';
 import { RepositoryItem } from './types';
 import { apiClient } from './services/apiClient';
 
@@ -31,7 +32,7 @@ export const App: React.FC<AppProps> = ({
   const [isBackendOffline, setIsBackendOffline] = React.useState<boolean>(false);
   const [copiedBackendCmd, setCopiedBackendCmd] = React.useState<boolean>(false);
   const [strataFocusRequest, setStrataFocusRequest] = React.useState<{ chunkId: string; nonce: number } | null>(null);
-  const webLLM = useWebLLM({ initialModel: PRECISION_MODEL, autoInit: autoInitWebLLM });
+  const webLLM = useWebLLM({ autoInit: autoInitWebLLM });
 
   React.useEffect(() => {
     apiClient.setActiveRepoId(activeRepo?.id ?? null);
@@ -41,7 +42,15 @@ export const App: React.FC<AppProps> = ({
     setIsBackendOffline(!healthy);
   }, []);
   const nemoIR = useNemoIR();
-  const connectRepoByIdRef = React.useRef<((repoId: string) => Promise<void>) | undefined>(undefined);
+
+  React.useEffect(() => {
+    if (!isTestEnv) {
+      void nemoIR.initNemo();
+    }
+  }, [nemoIR.initNemo]);
+  const connectRepoByIdRef = React.useRef<
+    ((repoId: string, options?: { silent?: boolean }) => Promise<void>) | undefined
+  >(undefined);
   const agent = useReActAgent({
     webLLM,
     nemoIR,
@@ -53,6 +62,7 @@ export const App: React.FC<AppProps> = ({
   const [isChatMinimized, setIsChatMinimized] = React.useState<boolean>(false);
   const [isCodeMinimized, setIsCodeMinimized] = React.useState<boolean>(false);
   const [isConnectRepoOpen, setIsConnectRepoOpen] = React.useState<boolean>(false);
+  const [isModelManagerOpen, setIsModelManagerOpen] = React.useState<boolean>(false);
 
   const handleOpenConnectRepo = React.useCallback(() => {
     setIsConnectRepoOpen(true);
@@ -62,8 +72,16 @@ export const App: React.FC<AppProps> = ({
     setIsConnectRepoOpen(false);
   }, []);
 
+  const handleOpenModelManager = React.useCallback(() => {
+    setIsModelManagerOpen(true);
+  }, []);
+
+  const handleCloseModelManager = React.useCallback(() => {
+    setIsModelManagerOpen(false);
+  }, []);
+
   const handleSelectRepo = React.useCallback(
-    async (repo: RepositoryItem) => {
+    async (repo: RepositoryItem, options?: { silent?: boolean }) => {
       setActiveRepo(repo);
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
@@ -92,13 +110,14 @@ export const App: React.FC<AppProps> = ({
           }
         }
 
-        if (agent.addMessage) {
+        if (!options?.silent && agent.addMessage) {
           const count = loadedChunks?.length ?? 0;
           agent.addMessage({
             id: `sys-${Date.now()}`,
             role: 'assistant',
             content: `### Connected Repository: **${repo.name}**\n\nActive codebase connected (${count} initial definitions loaded in viewer). You can now ask questions about this codebase or browse functions and classes using the Explorer.`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            synthesisMode: 'system',
           });
         }
       } catch (err) {
@@ -110,7 +129,7 @@ export const App: React.FC<AppProps> = ({
 
   // Allow connecting a repository by ID (used by suggestion chips & auto-restore on mount)
   const handleConnectRepoById = React.useCallback(
-    async (repoId: string) => {
+    async (repoId: string, options?: { silent?: boolean }) => {
       const repos = await apiClient.getRepositories();
       const target =
         repos.find(
@@ -119,7 +138,7 @@ export const App: React.FC<AppProps> = ({
             r.name.toLowerCase() === repoId.toLowerCase()
         ) || repos[0];
       if (target) {
-        await handleSelectRepo(target);
+        await handleSelectRepo(target, options);
       }
     },
     [handleSelectRepo]
@@ -140,7 +159,7 @@ export const App: React.FC<AppProps> = ({
     }
 
     hasAutoConnectedRef.current = true;
-    handleConnectRepoById(savedRepoId || 'requests').catch(() => {
+    handleConnectRepoById(savedRepoId || 'requests', { silent: true }).catch(() => {
       // Backend may be offline on initial load; user can connect manually once started
     });
   }, [autoConnectLastRepo, handleConnectRepoById]);
@@ -360,6 +379,7 @@ export const App: React.FC<AppProps> = ({
         isCodeMinimized={isCodeMinimized}
         onToggleCodeMinimized={toggleCodeMinimized}
         onOpenConnectRepo={handleOpenConnectRepo}
+        onOpenModelManager={handleOpenModelManager}
       />
 
       {/* Actionable Prompt when Local FastAPI Backend is Not Running */}
@@ -417,6 +437,9 @@ export const App: React.FC<AppProps> = ({
             onSubmit={agent.submitQuery}
             onCancel={agent.cancelQuery}
             streamingTokens={agent.streamingTokens}
+            timeline={agent.timeline}
+            traceBytes={agent.traceBytes}
+            onExportTrace={agent.exportTrace}
             onReset={agent.reset}
             isMinimized={isChatMinimized}
             onMinimize={toggleChatMinimized}
@@ -427,6 +450,11 @@ export const App: React.FC<AppProps> = ({
             isWebLLMLoading={webLLM.status === 'loading'}
             webLLMProgress={webLLM.progress}
             webLLMProgressText={webLLM.progressText}
+            webLLMStatus={webLLM.status}
+            selectedModelId={webLLM.currentModel}
+            onLoadWebLLM={() => {
+              void webLLM.loadModel();
+            }}
           />
         }
         rightPane={
@@ -467,6 +495,12 @@ export const App: React.FC<AppProps> = ({
             // ignore
           }
         }}
+      />
+      {/* Edge SLM Model Manager Modal */}
+      <ModelManagerModal
+        isOpen={isModelManagerOpen}
+        onClose={handleCloseModelManager}
+        webLLM={webLLM}
       />
     </div>
   );

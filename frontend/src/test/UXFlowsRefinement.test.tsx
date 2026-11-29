@@ -8,6 +8,8 @@ import { MessageList } from '../components/chat/MessageList';
 import { ChunkSelectorTabs } from '../components/viewer/ChunkSelectorTabs';
 import { AgentRunner } from '../components/agent/AgentRunner';
 import { DEFAULT_SUGGESTIONS } from '../components/chat/QuerySuggestions';
+import { cleanDocstringSummary } from '../utils/astDistillation';
+import { AgentSimulator } from '../services/agentSimulator';
 import { AstCodeChunk, RepositoryItem, ChatMessage } from '../types';
 
 describe('UX Flows & Edge Cases Refinement Suite', () => {
@@ -255,8 +257,8 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
     });
   });
 
-  describe('7. Simulator Notice Shown Only Once Per Session', () => {
-    it('appends simulator disclaimer on first turn but avoids repeating on second turn', async () => {
+  describe('7. Explicit Mode Tagging & Mode Clarity UI', () => {
+    it('tags offline workflow answers as ast-search without appending repetitive markdown blockquotes', async () => {
       const mockSearch = vi.fn().mockResolvedValue([sampleChunk]);
       const { result } = renderHook(() =>
         useReActAgent({
@@ -265,21 +267,58 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
         })
       );
 
-      // Turn 1
       await act(async () => {
         await result.current.submitQuery('query one');
       });
 
       const firstMsg = result.current.messages[result.current.messages.length - 1];
-      expect(firstMsg.content).toContain('Note: Formatted as a deterministic AST summary from live backend results');
+      expect(firstMsg.synthesisMode).toBe('ast-search');
+      expect(firstMsg.content).not.toContain('Click **WebLLM: Offline -> Click to Load**');
+    });
 
-      // Turn 2
-      await act(async () => {
-        await result.current.submitQuery('query two');
-      });
+    it('renders explicit AST Search vs WebGPU badges and 1-click Load CTA in MessageList', () => {
+      const handleLoad = vi.fn();
+      render(
+        <MessageList
+          messages={[
+            {
+              id: 'u1',
+              role: 'user',
+              content: 'Where is Session.send?',
+              timestamp: '10:00',
+            },
+            {
+              id: 'a1',
+              role: 'assistant',
+              content: 'Found `Session.send` in `sessions.py`.',
+              timestamp: '10:01',
+              synthesisMode: 'ast-search',
+            },
+            {
+              id: 'a2',
+              role: 'assistant',
+              content: 'Session.send dispatches prepared requests via adapters.',
+              timestamp: '10:02',
+              synthesisMode: 'slm',
+              modelLabel: 'Qwen 3B',
+            },
+          ]}
+          chunks={[sampleChunk]}
+          onSelectChunk={vi.fn()}
+          webLLMStatus="unloaded"
+          selectedModelLabel="Qwen 3B"
+          onLoadWebLLM={handleLoad}
+        />
+      );
 
-      const secondMsg = result.current.messages[result.current.messages.length - 1];
-      expect(secondMsg.content).not.toContain('Note: Formatted as a deterministic AST summary from live backend results');
+      const badges = screen.getAllByTestId('message-mode-badge');
+      expect(badges[0]).toHaveTextContent('Codebase AST • No SLM');
+      expect(badges[1]).toHaveTextContent('Qwen 3B • Codebase RAG');
+
+      const loadBtn = screen.getByTestId('inline-load-slm-btn');
+      expect(loadBtn).toHaveTextContent('Load Qwen 3B');
+      fireEvent.click(loadBtn);
+      expect(handleLoad).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -304,7 +343,33 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       expect(lastMsg.role).toBe('assistant');
       expect(lastMsg.content).toContain('About CodeSeek AI');
       expect(lastMsg.content).not.toContain('No Active Repository Connected');
+      expect(lastMsg.citedChunks).toEqual([]);
       expect(result.current.agentStatus.state).toBe('Idle');
+    });
+
+    it('routes expanded CodeSeek AI questions and greetings without invoking AST vector search', async () => {
+      const mockSearch = vi.fn().mockResolvedValue([sampleChunk]);
+      const { result } = renderHook(() =>
+        useReActAgent({
+          activeRepo: sampleRepo,
+          nemoIR: { searchAstChunks: mockSearch } as any,
+        })
+      );
+
+      await act(async () => {
+        await result.current.submitQuery('What can CodeSeek AI do?');
+      });
+      const aboutReply = result.current.messages[result.current.messages.length - 1];
+      expect(aboutReply.content).toContain('About CodeSeek AI');
+      expect(aboutReply.citedChunks).toEqual([]);
+
+      await act(async () => {
+        await result.current.submitQuery('hello!');
+      });
+      const greetReply = result.current.messages[result.current.messages.length - 1];
+      expect(greetReply.content).toContain('psf/requests');
+      expect(greetReply.citedChunks).toEqual([]);
+      expect(mockSearch).not.toHaveBeenCalled();
     });
   });
 
@@ -536,6 +601,62 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       expect(lastMsg.role).toBe('assistant');
       expect(lastMsg.content).toContain('WebLLM is still loading (42%)');
       expect(result.current.agentStatus.state).toBe('Complete');
+    });
+  });
+
+  describe('13. Clean Sphinx Docstring Summaries & Hidden Comment Markers', () => {
+    it('strips Sphinx :param, :rtype, .. deprecated::, and >>> doctests from summaries', () => {
+      const requestDoc = `A user-created :class:\`Request <Request>\` object.
+Used to prepare a :class:\`~requests.PreparedRequest\`.
+
+:param method: HTTP method to use.
+Basic Usage::
+
+>>> import requests`;
+
+      expect(cleanDocstringSummary(requestDoc, 'Class')).toBe(
+        'A user-created `Request` object. Used to prepare a `PreparedRequest`.'
+      );
+      expect(cleanDocstringSummary(':rtype: str', 'Function')).toBe('Function');
+
+      const sim = new AgentSimulator();
+      const summary = sim.formatDeterministicSummary('digest header', [
+        {
+          id: 'auth.py:build_digest_header:126',
+          filePath: 'auth.py',
+          fileName: 'auth.py',
+          astNodeType: 'FunctionDef',
+          identifier: 'HTTPDigestAuth.build_digest_header',
+          startLine: 126,
+          endLine: 234,
+          code: 'def build_digest_header(self): pass',
+          relevanceScore: 0.9,
+          docstring: ':rtype: str',
+        },
+      ]);
+      expect(summary).not.toContain(':rtype:');
+      expect(summary).not.toContain('Purpose:');
+    });
+
+    it('hides HTML marker comments and renders horizontal dividers cleanly in MessageList', () => {
+      render(
+        <MessageList
+          messages={[
+            {
+              id: 'm1',
+              role: 'assistant',
+              content: '### Key Code Definitions<!-- Key AST Definitions -->\n\n---\n\nClean body text.',
+              timestamp: '14:00',
+            },
+          ]}
+          chunks={[]}
+          onSelectChunk={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText('Key Code Definitions')).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain('<!--');
+      expect(document.body.textContent).not.toContain('---');
     });
   });
 });

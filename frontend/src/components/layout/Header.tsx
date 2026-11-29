@@ -1,8 +1,16 @@
 import React from 'react';
-import { Cpu, Sparkles, AlertCircle, Loader2, PanelLeftClose, PanelRightClose, FolderCode, Zap } from 'lucide-react';
+import {
+  Cpu,
+  Sparkles,
+  AlertCircle,
+  Loader2,
+  FolderCode,
+  Zap,
+  ChevronDown,
+} from 'lucide-react';
 import { AgentStatus, UseWebLLMReturn, UseNemoIRReturn, RepositoryItem } from '../../types';
 import { apiClient as defaultApiClient, HealthResponse } from '../../services/apiClient';
-import { TURBO_MODEL, PRECISION_MODEL } from '../../hooks/useWebLLM';
+import { getCuratedProfile, getSlmShortLabel, formatBytesCompact } from '../../utils/slmCatalog';
 
 interface HeaderProps {
   webLLM: UseWebLLMReturn;
@@ -17,6 +25,7 @@ interface HeaderProps {
   isCodeMinimized?: boolean;
   onToggleCodeMinimized?: () => void;
   onOpenConnectRepo?: () => void;
+  onOpenModelManager?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -26,11 +35,8 @@ export const Header: React.FC<HeaderProps> = ({
   healthRefreshTrigger = 0,
   apiClient: apiClientProp,
   onBackendHealthChange,
-  isChatMinimized = false,
-  onToggleChatMinimized,
-  isCodeMinimized = false,
-  onToggleCodeMinimized,
   onOpenConnectRepo,
+  onOpenModelManager,
 }) => {
   const client = apiClientProp ?? defaultApiClient;
   const [health, setHealth] = React.useState<HealthResponse | null>(null);
@@ -192,17 +198,17 @@ export const Header: React.FC<HeaderProps> = ({
           <span
             data-testid="backend-health-dot"
             className={`w-2 h-2 rounded-full shrink-0 ${
-              isBackendHealthy ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+              isBackendHealthy ? 'bg-emerald-400' : 'bg-amber-400'
             }`}
           />
           <span data-testid="backend-health-label" className="font-semibold">
             {isBackendHealthy
-              ? `API:8000 (LanceDB: ${health?.total_chunks ?? 0})`
+              ? `API • ${health?.total_chunks ?? 0}`
               : 'API: Offline (Start Backend)'}
           </span>
         </button>
 
-        {/* Unified Local AI Engine Control Cluster (Status + Active Model + Tier Toggle) */}
+        {/* Unified Local AI Engine Control Cluster (Status + Active Model Picker) */}
         <div className="flex items-center space-x-1 p-0.5 rounded-lg bg-slate-950/90 border border-slate-700/80 shadow-xs shrink-0">
           {/* Interactive WebLLM Engine Badge with Dynamic Progress & Controls */}
           <button
@@ -217,15 +223,26 @@ export const Header: React.FC<HeaderProps> = ({
             }}
             disabled={webLLM.status === 'loading'}
             className={`flex items-center space-x-1.5 px-2 min-h-[26px] py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer disabled:cursor-wait hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 active:scale-95 emil-press whitespace-nowrap ${getWebLLMStatusColor()}`}
-            title={
-              isWebGPUUnsupported
-                ? 'WebGPU is unavailable in this browser (deterministic AST analysis remains active).'
-                : webLLM.status === 'unloaded'
-                ? 'WebLLM is currently offline (using deterministic AST analysis). Click to load Qwen2.5-Coder (~390MB–980MB) for real-time edge AI inference on WebGPU.'
-                : webLLM.status === 'ready'
-                ? 'WebLLM ready (Qwen2.5-Coder running on WebGPU). Click to unload.'
-                : webLLM.progressText || (webLLM.error ? `Error: ${webLLM.error}` : 'Local WebLLM Model Status')
-            }
+            title={(() => {
+              const activeLabel = getSlmShortLabel(webLLM.currentModel);
+              const curated = getCuratedProfile(webLLM.currentModel);
+              const sizeStr = curated ? ` (~${formatBytesCompact(curated.estimatedDownloadBytes)})` : '';
+              if (isWebGPUUnsupported) {
+                return 'WebGPU is unavailable in this browser (deterministic AST analysis remains active).';
+              }
+              if (webLLM.status === 'unloaded') {
+                return `WebLLM is currently offline (deterministic AST summary active${webLLM.modelFit ? ` • ${webLLM.modelFit.message}` : ''}). Click to load ${activeLabel}${sizeStr} for real-time edge AI inference on WebGPU.`;
+              }
+              if (webLLM.status === 'ready') {
+                return `WebLLM ready (${activeLabel} running on WebGPU${nemoIR?.provenance?.irSha256 ? ` • NemoIR IR ${nemoIR.provenance.irSha256.slice(0, 14)}` : ''}). Click to unload.`;
+              }
+              return (
+                webLLM.progressText ||
+                (webLLM.error
+                  ? `Error${webLLM.classifiedError ? ` (${webLLM.classifiedError.phase})` : ''}: ${webLLM.error}`
+                  : 'Local WebLLM Model Status')
+              );
+            })()}
           >
             {getWebLLMIcon()}
             <span className="hidden sm:inline text-slate-300 font-medium">WebLLM:</span>
@@ -237,92 +254,29 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-          {/* Compact Model Indicator & Tier Switch */}
-          <div className="hidden lg:flex items-center space-x-1">
-            <div
-              data-testid="model-indicator-badge"
-              className="hidden 2xl:flex items-center space-x-1.5 px-2 py-0.5 rounded-md text-xs text-slate-300"
-              title={
-                webLLM.status === 'ready'
-                  ? `Edge Model: ${webLLM.currentModel ?? 'Qwen2.5-Coder (1.5B)'} running locally on WebGPU`
-                  : 'Target Local Model on WebGPU (Standby - Click WebLLM to load)'
-              }
+          {/* Multi-SLM Picker & Cache Manager Trigger */}
+          <button
+            type="button"
+            data-testid="model-picker-btn"
+            onClick={onOpenModelManager}
+            className="hidden sm:flex items-center space-x-1 px-2 min-h-[26px] py-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700 text-[11px] text-slate-200 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 active:scale-95 emil-press whitespace-nowrap"
+            title={`Selected SLM: ${webLLM.currentModel ?? 'Qwen2.5-Coder 1.5B'}. Click to choose SLMs, inspect hardware fit, or manage browser cache.`}
+          >
+            {webLLM.currentModel?.includes('0.5B') ? (
+              <Zap className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Sparkles className="w-3 h-3 text-sky-400 shrink-0" />
+            )}
+            <span
+              className={`font-mono font-semibold ${
+                webLLM.currentModel?.includes('0.5B') ? 'text-amber-300' : 'text-sky-300'
+              }`}
             >
-              <span className="font-mono font-medium truncate max-w-[160px] text-[11px] text-slate-400">
-                {webLLM.currentModel ?? 'Qwen2.5-Coder (1.5B)'}
-              </span>
-              <span className="sr-only">{webLLM.status === 'ready' ? 'Active' : 'Standby'}</span>
-            </div>
-
-            <button
-              type="button"
-              data-testid="model-tier-toggle-btn"
-              disabled={webLLM.status === 'loading'}
-              onClick={() => {
-                const isCurrentTurbo = Boolean(webLLM.currentModel && webLLM.currentModel.includes('0.5B'));
-                const targetModel = isCurrentTurbo ? PRECISION_MODEL : TURBO_MODEL;
-                webLLM.loadModel(targetModel);
-              }}
-              className="flex items-center space-x-1 px-2 min-h-[26px] py-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700 text-[11px] text-slate-200 transition-colors cursor-pointer disabled:cursor-wait focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 active:scale-95 emil-press whitespace-nowrap"
-              title={
-                webLLM.currentModel?.includes('0.5B')
-                  ? 'Active: Turbo 0.5B (~390MB). Click to load Precision 1.5B (~980MB download).'
-                  : 'Active: Precision 1.5B (~980MB). Click to load Turbo 0.5B (~390MB download).'
-              }
-            >
-              {webLLM.currentModel?.includes('0.5B') ? (
-                <>
-                  <Zap className="w-3 h-3 text-amber-400" />
-                  <span className="font-mono font-semibold text-amber-300">Turbo 0.5B</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3 h-3 text-sky-400" />
-                  <span className="font-mono font-semibold text-sky-300">Precision 1.5B</span>
-                </>
-              )}
-            </button>
-          </div>
+              {getSlmShortLabel(webLLM.currentModel)}
+            </span>
+            <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+          </button>
         </div>
-
-        {/* Layout Pane Visibility Controls (Desktop md+ only; mobile uses tab bar) */}
-        {(onToggleChatMinimized || onToggleCodeMinimized) && (
-          <div className="hidden md:flex items-center space-x-1 pl-2 border-l border-slate-800 shrink-0">
-            {onToggleChatMinimized && (
-              <button
-                type="button"
-                data-testid="toggle-chat-pane-btn"
-                onClick={onToggleChatMinimized}
-                className={`p-1.5 min-w-[32px] min-h-[32px] rounded transition-colors text-xs flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  !isChatMinimized
-                    ? 'bg-slate-800 text-sky-300 border border-slate-700 hover:bg-slate-700'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-transparent'
-                }`}
-                title={isChatMinimized ? 'Restore Chat Pane (Ctrl+B)' : 'Minimize Chat Pane (Ctrl+B)'}
-                aria-label={isChatMinimized ? 'Restore Chat Pane' : 'Minimize Chat Pane'}
-              >
-                <PanelLeftClose className={`w-4 h-4 ${isChatMinimized ? 'rotate-180 text-slate-400' : ''}`} />
-              </button>
-            )}
-
-            {onToggleCodeMinimized && (
-              <button
-                type="button"
-                data-testid="toggle-code-pane-btn"
-                onClick={onToggleCodeMinimized}
-                className={`p-1.5 min-w-[32px] min-h-[32px] rounded transition-colors text-xs flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  !isCodeMinimized
-                    ? 'bg-slate-800 text-sky-300 border border-slate-700 hover:bg-slate-700'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-transparent'
-                }`}
-                title={isCodeMinimized ? 'Restore Code Viewer' : 'Minimize Code Viewer'}
-                aria-label={isCodeMinimized ? 'Restore Code Viewer' : 'Minimize Code Viewer'}
-              >
-                <PanelRightClose className={`w-4 h-4 ${isCodeMinimized ? 'rotate-180 text-slate-400' : ''}`} />
-              </button>
-            )}
-          </div>
-        )}
       </div>
     </header>
   );

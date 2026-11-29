@@ -72,13 +72,13 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthPill).toBeInTheDocument();
 
     const healthLabel = screen.getByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API:8000 (LanceDB: 284)');
+    expect(healthLabel).toHaveTextContent('API • 284');
 
     const healthDot = screen.getByTestId('backend-health-dot');
     expect(healthDot.className).toContain('bg-emerald-400');
-    expect(healthDot.className).toContain('animate-pulse');
+    expect(healthDot.className).not.toContain('animate-pulse');
 
-    // Neo-tactile brutalist color tokens
+    // Precision Dark Slate IDE status tokens
     expect(healthPill.className).toContain('bg-emerald-950/50');
     expect(healthPill.className).toContain('text-emerald-300');
     expect(healthPill.className).toContain('border-emerald-600/70');
@@ -102,7 +102,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     const healthLabel = await screen.findByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API:8000 (LanceDB: 0)');
+    expect(healthLabel).toHaveTextContent('API • 0');
 
     const healthDot = screen.getByTestId('backend-health-dot');
     expect(healthDot.className).toContain('bg-emerald-400');
@@ -185,7 +185,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     const healthLabel = await screen.findByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API:8000 (LanceDB: 10)');
+    expect(healthLabel).toHaveTextContent('API • 10');
     expect(getHealthSpy).toHaveBeenCalledTimes(1);
 
     // Increment trigger to simulate post-indexing event
@@ -200,7 +200,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
 
     await waitFor(() => {
       expect(getHealthSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API:8000 (LanceDB: 125)');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 125');
     });
   });
 
@@ -246,7 +246,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API:8000 (LanceDB: 50)');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 50');
     });
     expect(getHealthSpy).toHaveBeenCalledTimes(1);
 
@@ -262,7 +262,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
 
     await waitFor(() => {
       expect(getHealthSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API:8000 (LanceDB: 284)');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 284');
     });
   });
 
@@ -302,7 +302,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API:8000 (LanceDB: 99)');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 99');
     });
   });
 
@@ -322,53 +322,48 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthPill).toBeInTheDocument();
 
     const healthLabel = screen.getByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API:8000 (LanceDB: 284)');
+    expect(healthLabel).toHaveTextContent('API • 284');
 
     expect(getHealthSpy).toHaveBeenCalled();
   });
 
-  it('toggles between Turbo 0.5B and Precision 1.5B via model-tier-toggle-btn', async () => {
+  it('renders active SLM short label on model-picker-btn once (without duplicate model-indicator-badge) and invokes onOpenModelManager on click', async () => {
     const user = userEvent.setup();
-    const loadModelSpy = vi.fn();
-    const customWebLLM = {
-      ...mockWebLLM,
-      currentModel: 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
-      loadModel: loadModelSpy,
-    };
+    const openModelManagerSpy = vi.fn();
 
     const { rerender } = render(
       <Header
-        webLLM={customWebLLM}
-        nemoIR={mockNemoIR}
-        agentStatus={mockAgentStatus}
-      />
-    );
-
-    const toggleBtn = screen.getByTestId('model-tier-toggle-btn');
-    expect(toggleBtn).toBeInTheDocument();
-    expect(toggleBtn).toHaveTextContent('Precision 1.5B');
-
-    // Click to switch to Turbo 0.5B
-    await user.click(toggleBtn);
-    expect(loadModelSpy).toHaveBeenCalledWith('Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC');
-
-    // Re-render as Turbo 0.5B
-    rerender(
-      <Header
         webLLM={{
-          ...customWebLLM,
-          currentModel: 'Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC',
+          ...mockWebLLM,
+          currentModel: 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
         }}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
+        onOpenModelManager={openModelManagerSpy}
       />
     );
 
-    expect(toggleBtn).toHaveTextContent('Turbo 0.5B');
+    const pickerBtn = screen.getByTestId('model-picker-btn');
+    expect(pickerBtn).toBeInTheDocument();
+    expect(pickerBtn).toHaveTextContent('Qwen 1.5B');
+    expect(screen.queryByTestId('model-indicator-badge')).not.toBeInTheDocument();
 
-    // Click to switch back to Precision 1.5B
-    await user.click(toggleBtn);
-    expect(loadModelSpy).toHaveBeenCalledWith('Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC');
+    await user.click(pickerBtn);
+    expect(openModelManagerSpy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Header
+        webLLM={{
+          ...mockWebLLM,
+          currentModel: 'Llama-3.2-3B-Instruct-q4f16_1-MLC',
+        }}
+        nemoIR={mockNemoIR}
+        agentStatus={mockAgentStatus}
+        onOpenModelManager={openModelManagerSpy}
+      />
+    );
+
+    expect(pickerBtn).toHaveTextContent('Llama 3.2 3B');
   });
 
   describe('Adversarial Payloads & Concurrency Guards', () => {
@@ -388,7 +383,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       );
 
       const healthLabel = await screen.findByTestId('backend-health-label');
-      expect(healthLabel).toHaveTextContent('API:8000 (LanceDB: 0)');
+      expect(healthLabel).toHaveTextContent('API • 0');
       const healthDot = screen.getByTestId('backend-health-dot');
       expect(healthDot.className).toContain('bg-emerald-400');
     });
@@ -470,7 +465,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
       await waitFor(() => {
-        expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API:8000 (LanceDB: 999)');
+        expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 999');
       });
     });
 
@@ -508,7 +503,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       );
 
       expect(screen.getByTestId('backend-health-pill')).toBeInTheDocument();
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API:8000 (LanceDB: 284)');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 284');
     });
   });
 });

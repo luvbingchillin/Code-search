@@ -856,11 +856,8 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
 
         let shouldDraw = true;
         if (edgeMode === 'focused') {
-          if (focusNodeId || hasHighlights) {
-            shouldDraw = isActive;
-          } else {
-            shouldDraw = isCrossTier;
-          }
+          // Focused mode stays completely edge-free at rest and reveals edges only for the hovered or selected node
+          shouldDraw = touchesFocus;
         } else if (edgeMode === 'cross-tier') {
           shouldDraw = isCrossTier || isActive;
         }
@@ -1266,7 +1263,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
     <div
       ref={containerRef}
       data-testid="strata-canvas"
-      className={`relative w-full h-full overflow-hidden bg-[#070a12] select-none ${className}`}
+      className={`@container relative w-full h-full overflow-hidden bg-[#070a12] select-none ${className}`}
     >
       <canvas
         ref={canvasRef}
@@ -1276,12 +1273,12 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
         className="w-full h-full block outline-none"
       />
 
-      {/* Floating View & Edge Filter Controls HUD */}
-      <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-1.5 z-10 pointer-events-auto">
+      {/* Floating View & Edge Filter Controls HUD (container-responsive, bounded within left/right edges) */}
+      <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-end gap-1.5 z-10 pointer-events-none">
         <div
           role="group"
           aria-label="Edge visibility mode"
-          className="inline-flex items-center rounded border border-slate-700 bg-slate-900/90 p-0.5 text-[11px] font-mono shadow-sm backdrop-blur-xs"
+          className="inline-flex items-center rounded border border-slate-700 bg-slate-900/90 p-0.5 text-[10px] @[520px]:text-[11px] font-mono shadow-sm backdrop-blur-xs pointer-events-auto shrink-0"
         >
           {(
             [
@@ -1296,12 +1293,16 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
               data-testid={`strata-edge-mode-${opt.id}`}
               onClick={() => setEdgeMode(opt.id)}
               aria-pressed={edgeMode === opt.id}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+              className={`px-1.5 @[520px]:px-2 py-0.5 rounded transition-colors cursor-pointer whitespace-nowrap ${
                 edgeMode === opt.id
                   ? 'bg-sky-500/20 text-sky-300 font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
-              title={`Show ${opt.label.toLowerCase()} call edges`}
+              title={
+                opt.id === 'focused'
+                  ? 'Show edges only for the hovered or clicked node (none at rest)'
+                  : `Show ${opt.label.toLowerCase()} call edges`
+              }
             >
               {opt.label}
             </button>
@@ -1316,7 +1317,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
             markDirty();
           }}
           aria-pressed={showLandmarks}
-          className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm ${
+          className={`px-1.5 @[520px]:px-2 py-1 text-[10px] @[520px]:text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap ${
             showLandmarks
               ? 'border-sky-500/50 bg-slate-900/90 text-sky-300'
               : 'border-slate-700 bg-slate-900/90 text-slate-400 hover:text-slate-200'
@@ -1334,7 +1335,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
             markDirty();
           }}
           aria-pressed={dimUnfocused}
-          className={`px-2 py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm ${
+          className={`px-1.5 @[520px]:px-2 py-1 text-[10px] @[520px]:text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap ${
             dimUnfocused
               ? 'border-sky-500/50 bg-slate-900/90 text-sky-300'
               : 'border-slate-700 bg-slate-900/90 text-slate-400 hover:text-slate-200'
@@ -1349,7 +1350,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
             type="button"
             data-testid="strata-focus-cited-btn"
             onClick={handleFocusCited}
-            className="px-2.5 py-1 text-xs font-mono font-semibold rounded border border-sky-500/60 bg-slate-900/90 text-sky-400 hover:bg-sky-500 hover:text-slate-950 transition-colors cursor-pointer shadow-sm"
+            className="px-2 @[520px]:px-2.5 py-1 text-[10px] @[520px]:text-xs font-mono font-semibold rounded border border-sky-500/60 bg-slate-900/90 text-sky-400 hover:bg-sky-500 hover:text-slate-950 transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap"
             title="Frame camera on highlighted/selected nodes"
           >
             Focus Cited
@@ -1358,7 +1359,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
         <button
           type="button"
           onClick={handleResetCamera}
-          className="px-2.5 py-1 text-xs font-mono font-medium rounded border border-slate-700 bg-slate-900/90 text-slate-200 hover:border-sky-400 hover:text-sky-300 transition-colors cursor-pointer shadow-sm"
+          className="px-2 @[520px]:px-2.5 py-1 text-[10px] @[520px]:text-xs font-mono font-medium rounded border border-slate-700 bg-slate-900/90 text-slate-200 hover:border-sky-400 hover:text-sky-300 transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap"
           title="Reset 3D Camera & Filters"
         >
           Reset View
@@ -1418,7 +1419,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
       )}
 
       {/* Interactive Architectural Tier & Geometry Legend */}
-      <div className="absolute bottom-3 left-3 flex flex-col gap-1 p-2.5 rounded bg-slate-900/90 border border-slate-800 backdrop-blur-sm z-10 pointer-events-auto text-xs font-mono">
+      <div className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] flex flex-col gap-1 p-2 @[520px]:p-2.5 rounded bg-slate-900/90 border border-slate-800 backdrop-blur-sm z-10 pointer-events-auto text-xs font-mono">
         <div className="flex items-center justify-between gap-2 mb-0.5">
           <span className="text-[10px] uppercase tracking-wider text-sky-400 font-semibold">
             Strata Tiers
@@ -1446,7 +1447,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
               data-testid={`strata-tier-filter-${tierNum}`}
               onClick={() => handleToggleTierIsolation(tierNum)}
               aria-pressed={isIsolated}
-              className={`flex items-center gap-2 text-[11px] rounded px-1 py-0.5 -mx-1 transition-colors cursor-pointer text-left ${
+              className={`flex items-center gap-1.5 @[480px]:gap-2 text-[10px] @[480px]:text-[11px] rounded px-1 py-0.5 -mx-1 transition-colors cursor-pointer text-left ${
                 isIsolated
                   ? 'bg-slate-800 text-white ring-1 ring-sky-400/50'
                   : isDimmed
@@ -1459,15 +1460,15 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
                 className="w-2.5 h-2.5 rounded-sm inline-block shrink-0"
                 style={{ backgroundColor: tier.color }}
               />
-              <span className="font-semibold" style={{ color: tier.color }}>
+              <span className="font-semibold shrink-0" style={{ color: tier.color }}>
                 T{tier.tier}:
               </span>
-              <span className="truncate max-w-[175px]">{tier.name}</span>
-              <span className="text-[10px] text-slate-400 ml-auto">({tier.nodeCount})</span>
+              <span className="truncate max-w-[120px] @[480px]:max-w-[175px]">{tier.name}</span>
+              <span className="text-[10px] text-slate-400 ml-auto shrink-0">({tier.nodeCount})</span>
             </button>
           );
         })}
-        <div className="mt-1 pt-1 border-t border-slate-800 flex items-center justify-between gap-3 text-[9px] text-slate-400">
+        <div className="hidden @[400px]:flex mt-1 pt-1 border-t border-slate-800 items-center justify-between gap-3 text-[9px] text-slate-400">
           <span>Square: Class · Hex: Func</span>
           <span>Height: LOC</span>
         </div>
@@ -1476,15 +1477,15 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
       {/* Hover Node Tooltip */}
       {hoveredNode && (
         <div
-          className="absolute z-20 pointer-events-none p-2.5 rounded bg-slate-900/95 border border-sky-500/50 shadow-lg text-xs font-mono text-slate-100 backdrop-blur-md max-w-xs transition-opacity duration-75"
+          className="absolute z-20 pointer-events-none p-2.5 rounded bg-slate-900/95 border border-sky-500/50 shadow-lg text-xs font-mono text-slate-100 backdrop-blur-md max-w-[min(20rem,calc(100%-16px))] transition-opacity duration-75"
           style={{
-            left: `${Math.min(hoveredNode.screenX + 14, (containerRef.current?.clientWidth || 500) - 230)}px`,
-            top: `${Math.min(hoveredNode.screenY + 14, (containerRef.current?.clientHeight || 500) - 135)}px`,
+            left: `${Math.max(8, Math.min(hoveredNode.screenX + 14, (containerRef.current?.clientWidth || 500) - 230))}px`,
+            top: `${Math.max(8, Math.min(hoveredNode.screenY + 14, (containerRef.current?.clientHeight || 500) - 135))}px`,
           }}
         >
           <div className="flex items-center gap-1.5 mb-1">
             <span
-              className="w-2 h-2 rounded-full"
+              className="w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: hoveredNode.node.color }}
             />
             <span className="font-bold text-sky-300 truncate">{hoveredNode.node.identifier}</span>
@@ -1499,10 +1500,10 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = ({
         </div>
       )}
 
-      {/* 3D Navigation Gesture Hint */}
+      {/* 3D Navigation Gesture Hint (hidden below 640px pane width so it never overlaps Strata Tiers) */}
       <div
         data-testid="strata-gesture-hint"
-        className="absolute bottom-3 right-3 px-2 py-1 rounded bg-slate-900/85 border border-slate-800 text-[10px] font-mono text-slate-400 pointer-events-none select-none hidden sm:block backdrop-blur-xs"
+        className="absolute bottom-2.5 right-2.5 px-2 py-1 rounded bg-slate-900/85 border border-slate-800 text-[10px] font-mono text-slate-400 pointer-events-none select-none hidden @[640px]:block backdrop-blur-xs"
       >
         Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom
       </div>

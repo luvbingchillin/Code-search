@@ -135,28 +135,13 @@ describe('Pane Minimization Acceptance & Interaction Suite', () => {
     expect(screen.getByTestId('code-viewer-pane')).not.toHaveClass('hidden');
   });
 
-  it('toggles pane minimization via Header layout controls', async () => {
-    const user = userEvent.setup();
+  it('omits duplicate header pane toggles so pane-level controls remain the single source of truth', () => {
     render(<App />);
 
-    const headerChatToggle = screen.getByTestId('toggle-chat-pane-btn');
-    const headerCodeToggle = screen.getByTestId('toggle-code-pane-btn');
-
-    // Toggle chat off
-    await user.click(headerChatToggle);
-    expect(screen.getByTestId('chat-pane')).toHaveClass('hidden');
-
-    // Toggle chat back on
-    await user.click(headerChatToggle);
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
-
-    // Toggle code off
-    await user.click(headerCodeToggle);
-    expect(screen.getByTestId('code-viewer-pane')).toHaveClass('hidden');
-
-    // Toggle code back on
-    await user.click(headerCodeToggle);
-    expect(screen.getByTestId('code-viewer-pane')).not.toHaveClass('hidden');
+    expect(screen.queryByTestId('toggle-chat-pane-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('toggle-code-pane-btn')).not.toBeInTheDocument();
+    expect(screen.getByTestId('minimize-chat-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('minimize-code-btn')).toBeInTheDocument();
   });
 
   it('toggles chat pane via Ctrl+B keyboard shortcut', () => {

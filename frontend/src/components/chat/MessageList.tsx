@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
-import { Bot, User, Code2, ChevronDown, Sparkles, Copy, Check } from 'lucide-react';
+import { Bot, User, Code2, ChevronDown, Sparkles, Copy, Check, Search, Cpu } from 'lucide-react';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-python';
 import 'prismjs/components/prism-javascript';
 import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-json';
-import { AstCodeChunk, ChatMessage, ReActState } from '../../types';
+import { AstCodeChunk, ChatMessage, ReActState, WebLLMLoadingStatus } from '../../types';
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -14,6 +14,10 @@ interface MessageListProps {
   streamingTokens?: string;
   isSynthesizing?: boolean;
   agentState?: ReActState;
+  activeRepoName?: string | null;
+  webLLMStatus?: WebLLMLoadingStatus;
+  selectedModelLabel?: string;
+  onLoadWebLLM?: () => void;
 }
 
 interface CodeBlockProps {
@@ -175,13 +179,17 @@ const MarkdownMessageContent: React.FC<{
           return <CodeBlock key={partIdx} code={code} language={language} />;
         }
 
-        const lines = part.split(/\r?\n/);
+        const visibleText = part.replace(/<!--[\s\S]*?-->/g, '');
+        const lines = visibleText.split(/\r?\n/);
         return (
           <React.Fragment key={partIdx}>
             {lines.map((line, lineIdx) => {
               const trimmed = line.trim();
               if (!trimmed) {
                 return <div key={lineIdx} className="h-1" />;
+              }
+              if (/^---+$/.test(trimmed)) {
+                return <hr key={lineIdx} className="border-t border-slate-800/90 my-2" />;
               }
               if (trimmed.startsWith('#### ')) {
                 return (
@@ -255,6 +263,10 @@ export const MessageList: React.FC<MessageListProps> = ({
   streamingTokens,
   isSynthesizing = false,
   agentState,
+  activeRepoName,
+  webLLMStatus,
+  selectedModelLabel,
+  onLoadWebLLM,
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const isAgentWorking =
@@ -288,6 +300,13 @@ export const MessageList: React.FC<MessageListProps> = ({
     return chunks.find((c) => c.id === id);
   };
 
+  const showEmptyWelcome =
+    messages.length === 0 ||
+    (messages.length === 1 &&
+      messages[0].id === 'welcome-msg' &&
+      (!messages[0].citedChunks || messages[0].citedChunks.length === 0));
+  const visibleMessages = showEmptyWelcome ? [] : messages;
+
   return (
     <div
       data-testid="message-list"
@@ -296,14 +315,23 @@ export const MessageList: React.FC<MessageListProps> = ({
       aria-label="Conversation messages"
       className="flex-1 overflow-y-auto p-4 space-y-4 text-sm"
     >
-      {messages.length === 0 && (
+      {showEmptyWelcome && (
         <div data-testid="chat-empty-welcome" className="h-full flex flex-col items-center justify-center p-6 text-center select-none">
           <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center mb-3 text-sky-400 shadow-xs">
             <Bot className="w-6 h-6" />
           </div>
           <h3 className="text-sm font-semibold text-slate-200 mb-1 font-sans">
-            CodeSeek AI Developer Assistant
+            Welcome to CodeSeek AI Developer Assistant
           </h3>
+          {activeRepoName && (
+            <span
+              data-testid="welcome-active-repo-badge"
+              className="mb-2 inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700/80 text-[11px] font-mono text-sky-300"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span>Connected: {activeRepoName}</span>
+            </span>
+          )}
           <p className="text-xs text-slate-400 max-w-sm mb-4 leading-relaxed font-sans">
             Search Python codebases, explore function hierarchies, and inspect call graphs across local repositories.
           </p>
@@ -324,7 +352,7 @@ export const MessageList: React.FC<MessageListProps> = ({
         </div>
       )}
 
-      {messages.map((msg) => {
+      {visibleMessages.map((msg) => {
         const isUser = msg.role === 'user';
 
         return (
@@ -352,11 +380,53 @@ export const MessageList: React.FC<MessageListProps> = ({
                   : 'bg-slate-900/90 border border-slate-700/80 text-slate-100 rounded-tl-none shadow-sm'
               }`}
             >
-              <div className="flex items-center justify-between mb-1.5 text-[11px] text-slate-400">
-                <span className={`font-semibold ${isUser ? 'text-slate-200' : 'text-sky-300'}`}>
-                  {isUser ? 'You' : 'CodeSeek Agent'}
-                </span>
-                <span className="text-slate-400 text-[11px]">
+              <div className="flex items-center justify-between gap-2 mb-1.5 text-[11px] text-slate-400">
+                <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                  <span className={`font-semibold ${isUser ? 'text-slate-200' : 'text-sky-300'}`}>
+                    {isUser ? 'You' : 'CodeSeek Agent'}
+                  </span>
+                  {!isUser && msg.synthesisMode === 'slm' && (
+                    <span
+                      data-testid="message-mode-badge"
+                      className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-500/50 text-sky-300 font-mono text-[10px]"
+                    >
+                      <Cpu className="w-2.5 h-2.5 shrink-0" />
+                      <span>{msg.modelLabel ? `${msg.modelLabel} • Codebase RAG` : 'Codebase RAG'}</span>
+                    </span>
+                  )}
+                  {!isUser && msg.synthesisMode === 'ast-search' && (
+                    <span
+                      data-testid="message-mode-badge"
+                      className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-mono text-[10px]"
+                    >
+                      <Search className="w-2.5 h-2.5 text-sky-400 shrink-0" />
+                      <span>Codebase AST • No SLM</span>
+                    </span>
+                  )}
+                  {!isUser && msg.synthesisMode === 'chat' && (
+                    <span
+                      data-testid="message-mode-badge"
+                      className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded border font-mono text-[10px] ${
+                        msg.modelLabel
+                          ? 'bg-emerald-950/60 border-emerald-600/50 text-emerald-300'
+                          : 'bg-amber-950/60 border-amber-600/50 text-amber-300'
+                      }`}
+                    >
+                      <Cpu className="w-2.5 h-2.5 shrink-0" />
+                      <span>{msg.modelLabel ? `${msg.modelLabel} • General Chat` : 'General Chat • SLM Required'}</span>
+                    </span>
+                  )}
+                  {!isUser && msg.synthesisMode === 'no-match' && (
+                    <span
+                      data-testid="message-mode-badge"
+                      className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-mono text-[10px]"
+                    >
+                      <Search className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                      <span>Codebase AST • No Match</span>
+                    </span>
+                  )}
+                </div>
+                <span className="text-slate-400 text-[11px] shrink-0">
                   {msg.timestamp}
                 </span>
               </div>
@@ -421,6 +491,46 @@ export const MessageList: React.FC<MessageListProps> = ({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* Explicit Mode Reminder & 1-Click SLM Load Strip when no SLM is active */}
+              {!isUser &&
+                (msg.synthesisMode === 'ast-search' ||
+                  msg.synthesisMode === 'no-match' ||
+                  (msg.synthesisMode === 'chat' && !msg.modelLabel)) &&
+                webLLMStatus === 'unloaded' &&
+                onLoadWebLLM && (
+                <div
+                  data-testid="ast-search-upgrade-bar"
+                  className="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400"
+                >
+                  <span>
+                    {msg.synthesisMode === 'chat'
+                      ? 'No local SLM loaded — load one to use General Chat'
+                      : msg.synthesisMode === 'no-match'
+                      ? 'No local SLM loaded (AST lookup only) — load one for AI synthesis or General Chat'
+                      : 'No local SLM loaded — showing deterministic AST results'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="inline-load-slm-btn"
+                    onClick={onLoadWebLLM}
+                    className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-sky-950/70 hover:bg-sky-900/80 border border-sky-600/50 text-sky-300 hover:text-sky-200 font-mono text-[11px] cursor-pointer transition-colors"
+                  >
+                    <Cpu className="w-3 h-3 shrink-0" />
+                    <span>Load {selectedModelLabel || 'SLM'}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Clarify why a loaded SLM was intentionally skipped on 0-match Codebase searches */}
+              {!isUser && msg.synthesisMode === 'no-match' && webLLMStatus === 'ready' && (
+                <div
+                  data-testid="no-match-slm-skipped-note"
+                  className="mt-2.5 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400"
+                >
+                  0 matching code definitions found, so <span className="font-mono text-sky-300">{selectedModelLabel || 'local SLM'}</span> was not called to avoid hallucinations. Try a symbol name, <code className="font-mono text-sky-300">/overview</code>, or switch to <strong className="text-emerald-300">General</strong> mode.
                 </div>
               )}
             </div>

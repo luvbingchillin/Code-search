@@ -525,7 +525,7 @@ export const CodeViewerContainer: React.FC<CodeViewerContainerProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-[#070a12]">
+    <div className="@container h-full flex flex-col overflow-hidden bg-[#070a12]">
       {/* Chunk Tabs */}
       <ChunkSelectorTabs
         chunks={chunks}
@@ -573,67 +573,70 @@ export const CodeViewerContainer: React.FC<CodeViewerContainerProps> = ({
         <div className="flex-1 flex flex-col overflow-hidden relative">
           {activeViewMode === 'strata' ? (
             /* 3D Strata Code Dependency Map View */
-            <div className="relative w-full h-full overflow-hidden bg-[#070a12]">
-              {/* Mandatory Static Lexical Call References label */}
-              <div
-                data-testid="strata-call-reference-label"
-                className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded bg-slate-900/90 border border-slate-700/80 text-sky-400 font-mono text-xs flex items-center gap-1.5 shadow-md backdrop-blur-xs select-none pointer-events-auto"
-              >
-                <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
-                <span className="font-semibold">Static Lexical Call References (Tree-sitter AST)</span>
+            <div className="flex flex-col w-full h-full overflow-hidden bg-[#070a12]">
+              {/* Dedicated non-overlapping sub-bar for Static Lexical Call References label */}
+              <div className="px-3 py-1 bg-[#090d16] border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0 select-none">
+                <div
+                  data-testid="strata-call-reference-label"
+                  className="text-sky-400 font-mono text-[11px] flex items-center gap-1.5 min-w-0 overflow-hidden"
+                >
+                  <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+                  <span className="font-semibold truncate">Static Lexical Call References (Tree-sitter AST)</span>
+                </div>
               </div>
 
               {/* Three.js Instanced Strata Canvas (lazy-loaded on demand) */}
-              {strataOfflineError ? (
-                <div
-                  data-testid="strata-backend-offline"
-                  className="w-full h-full flex flex-col items-center justify-center bg-[#070a12] text-center p-6 font-mono space-y-3"
-                >
-                  <p className="text-sm font-semibold text-amber-300">
-                    Local Backend Offline (3D Strata Unavailable)
-                  </p>
-                  <p className="text-xs text-slate-400 max-w-md font-sans">
-                    Start the FastAPI backend on <code className="font-mono text-sky-300">localhost:8000</code> to compute live 3D AST call graphs:
-                  </p>
-                  <pre className="px-3 py-1.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-sky-300 select-all">
-                    uvicorn app.main:app --app-dir backend --port 8000
-                  </pre>
-                  <button
-                    type="button"
-                    onClick={() => setStrataRetryTick((t) => t + 1)}
-                    className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-sans font-medium cursor-pointer transition-colors"
+              <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-[#070a12]">
+                {strataOfflineError ? (
+                  <div
+                    data-testid="strata-backend-offline"
+                    className="w-full h-full flex flex-col items-center justify-center bg-[#070a12] text-center p-6 font-mono space-y-3"
                   >
-                    Retry Connection
-                  </button>
-                </div>
-              ) : (
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-[#070a12] text-slate-400 font-mono text-xs gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
-                      <span>Loading 3D Strata Map...</span>
-                    </div>
-                  }
-                >
-                  <LazyStrataCanvas
-                    graphData={strataGraphData}
-                    highlightedChunkIds={highlightedChunkIds}
-                    selectedChunkId={inspectedNodeId ?? selectedChunkId}
-                    onSelectNode={(id) => handleSelectStrataNode(id, false)}
-                    focusTargetId={resolvedFocusTargetId}
-                    focusNonce={activeCameraFocus.nonce}
-                  />
-                </Suspense>
-              )}
+                    <p className="text-sm font-semibold text-amber-300">
+                      Local Backend Offline (3D Strata Unavailable)
+                    </p>
+                    <p className="text-xs text-slate-400 max-w-md font-sans">
+                      Start the FastAPI backend on <code className="font-mono text-sky-300">localhost:8000</code> to compute live 3D AST call graphs:
+                    </p>
+                    <pre className="px-3 py-1.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-sky-300 select-all">
+                      uvicorn app.main:app --app-dir backend --port 8000
+                    </pre>
+                    <button
+                      type="button"
+                      onClick={() => setStrataRetryTick((t) => t + 1)}
+                      className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-sans font-medium cursor-pointer transition-colors"
+                    >
+                      Retry Connection
+                    </button>
+                  </div>
+                ) : (
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center bg-[#070a12] text-slate-400 font-mono text-xs gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                        <span>Loading 3D Strata Map...</span>
+                      </div>
+                    }
+                  >
+                    <LazyStrataCanvas
+                      graphData={strataGraphData}
+                      highlightedChunkIds={highlightedChunkIds}
+                      selectedChunkId={inspectedNodeId}
+                      onSelectNode={(id) => handleSelectStrataNode(id, false)}
+                      focusTargetId={resolvedFocusTargetId}
+                      focusNonce={activeCameraFocus.nonce}
+                    />
+                  </Suspense>
+                )}
 
-              {/* Node Inspector Popup Overlay */}
-              {inspectedNode && (
-                <div
-                  data-testid="strata-node-inspector"
-                  role="region"
-                  aria-label="Strata Node Details"
-                  className="absolute top-12 right-3 z-20 w-84 max-w-[calc(100%-24px)] rounded-lg bg-slate-900/95 border border-sky-500/50 shadow-2xl p-3.5 text-xs font-mono text-slate-100 backdrop-blur-md select-text"
-                >
+                {/* Node Inspector Popup Overlay */}
+                {inspectedNode && (
+                  <div
+                    data-testid="strata-node-inspector"
+                    role="region"
+                    aria-label="Strata Node Details"
+                    className="absolute top-20 @[620px]:top-12 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-6rem)] overflow-y-auto rounded-lg bg-slate-900/95 border border-sky-500/50 shadow-2xl p-3.5 text-xs font-mono text-slate-100 backdrop-blur-md select-text"
+                  >
                   {/* Header: Tier & Symbol Name */}
                   <div className="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-slate-800">
                     <div className="overflow-hidden">
@@ -779,6 +782,7 @@ export const CodeViewerContainer: React.FC<CodeViewerContainerProps> = ({
                   </button>
                 </div>
               )}
+              </div>
             </div>
           ) : (
             /* Standard Code Display with Prism Highlighting */

@@ -220,8 +220,8 @@ export const AgenticLoopBanner: React.FC<AgenticLoopBannerProps> = ({
           </div>
         )}
 
-        {/* Active Definitions Badge */}
-        {chunkCount !== undefined && chunkCount > 0 && (
+        {/* Active Definitions Badge (shown once a query runs or completes) */}
+        {status.state !== 'Idle' && chunkCount !== undefined && chunkCount > 0 && (
           <div
             data-testid="banner-chunk-count"
             className="hidden @[480px]:flex items-center space-x-1 text-[11px] font-mono text-sky-300 bg-sky-950/60 px-2 py-0.5 rounded border border-sky-700/60 shrink-0"
