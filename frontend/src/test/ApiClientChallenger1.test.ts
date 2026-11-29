@@ -461,18 +461,41 @@ describe('Empirical Challenger 1: ApiClient Dynamic Routing, Error Handling & Ab
       expect(chunks[0].identifier).toBe('TestClass');
     });
 
-    it('executeWorkflow returns deterministic workflow signature', async () => {
+    it('executeWorkflow runs compiled CodeRetrievalAgent workflow through @nemoir/web-runtime', async () => {
+      vi.spyOn(apiClient, 'searchAstChunks').mockResolvedValue([
+        {
+          id: 'chunk-exec-1',
+          filePath: 'requests/sessions.py',
+          fileName: 'sessions.py',
+          astNodeType: 'ClassDef',
+          identifier: 'Session',
+          startLine: 100,
+          endLine: 250,
+          code: 'class Session:\n    pass',
+          relevanceScore: 0.96,
+          docstring: 'A Requests session.',
+        } as AstCodeChunk,
+      ]);
+
       const { result } = renderHook(() => useNemoIR());
 
-      const wfResult = (await result.current.executeWorkflow({ test: 123 })) as {
+      const wfResult = (await result.current.executeWorkflow({
+        query: 'Explain Session',
+      })) as {
         success: boolean;
         workflow: string;
-        output: Record<string, unknown>;
+        stages: string[];
+        provenance: { irSha256: string | null };
+        output: { answer: string };
+        traceBytes: Uint8Array | null;
       };
 
       expect(wfResult.success).toBe(true);
-      expect(wfResult.workflow).toBe('.nemo-vector-search-v1');
-      expect(wfResult.output).toEqual({ test: 123 });
+      expect(wfResult.workflow).toBe('CodeRetrievalAgent');
+      expect(wfResult.stages).toEqual(['SearchingAST', 'EnrichCallees', 'Synthesizing']);
+      expect(wfResult.provenance?.irSha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+      expect(wfResult.output.answer).toContain('Session');
+      expect(wfResult.traceBytes).toBeInstanceOf(Uint8Array);
     });
   });
 });

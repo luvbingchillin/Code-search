@@ -110,19 +110,21 @@ describe('NemoIR WebAssembly Compiler Suite (AC1)', () => {
 
     const ir = res.ir as any;
     expect(ir.workflow.id).toBe('CodeRetrievalAgent');
-    expect(ir.workflow.entry).toBe('Thinking');
-    expect(ir.workflow.exits).toContain('Complete');
+    expect(ir.workflow.entry).toBe('SearchingAST');
+    expect(ir.workflow.exits).toEqual(expect.arrayContaining(['Synthesizing', 'EmptyFallback']));
 
-    // Verify all ReAct loop stages exist
+    // Verify all executable workflow stages & policies exist
     const nodeMap = new Map(ir.nodes.map((n: any) => [n.id, n]));
-    expect(nodeMap.has('Thinking')).toBe(true);
     expect(nodeMap.has('SearchingAST')).toBe(true);
+    expect(nodeMap.has('EnrichCallees')).toBe(true);
     expect(nodeMap.has('Synthesizing')).toBe(true);
-    expect(nodeMap.has('Complete')).toBe(true);
+    expect(nodeMap.has('EmptyFallback')).toBe(true);
+    expect(ir.capabilities).toEqual(expect.arrayContaining(['http.fetch', 'browser.storage.write']));
+    expect(ir.policies.length).toBeGreaterThanOrEqual(1);
 
-    // Verify conditional transitions in Thinking node
-    const thinkingNode: any = nodeMap.get('Thinking');
-    expect(thinkingNode.transitions.length).toBeGreaterThanOrEqual(2);
+    // Verify conditional transitions in SearchingAST node
+    const searchingNode: any = nodeMap.get('SearchingAST');
+    expect(searchingNode.transitions.length).toBeGreaterThanOrEqual(2);
   });
 
   it('compiles default code retrieval workflow via helper', async () => {

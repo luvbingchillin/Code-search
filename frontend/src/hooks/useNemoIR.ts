@@ -1,24 +1,63 @@
-import { useState, useCallback } from 'react';
-import { AstCodeChunk, NemoSearchOptions, NemoWasmStatus, UseNemoIRReturn } from '../types';
+import { useState, useCallback, useRef } from 'react';
+import {
+  canDownloadTraceArchive,
+  downloadTraceArchive,
+  type HostProvenance,
+  type WorkflowEvent,
+} from '@nemoir/web-runtime';
+import {
+  AstCodeChunk,
+  CodeRetrievalWorkflowRunParams,
+  NemoSearchOptions,
+  NemoWasmStatus,
+  UseNemoIRReturn,
+} from '../types';
 import { apiClient } from '../services/apiClient';
-import { compileCodeRetrievalWorkflow, initNemoCompiler } from '../services/nemoCompiler';
+import { AgentSimulator } from '../services/agentSimulator';
+import {
+  executeCodeRetrievalWorkflowStream,
+  prepareCodeRetrievalWorkflow,
+  type CompiledWorkflowBundle,
+} from '../services/nemoRuntimeBridge';
 
 export function useNemoIR(): UseNemoIRReturn {
   const [wasmStatus, setWasmStatus] = useState<NemoWasmStatus>('ready');
+  const [provenance, setProvenance] = useState<HostProvenance | null>(null);
+  const [compiledIr, setCompiledIr] = useState<unknown>(null);
+  const [lastTraceBytes, setLastTraceBytes] = useState<Uint8Array | null>(null);
 
-  const initNemo = useCallback(async (_wasmUrl?: string, _workflowUrl?: string) => {
-    setWasmStatus('initializing');
-    try {
-      await Promise.allSettled([
-        apiClient.getHealth(),
-        initNemoCompiler(),
-      ]);
-      setWasmStatus('ready');
-    } catch {
-      // Backend or wasm may be starting up; preserve ready state
-      setWasmStatus('ready');
-    }
+  const bundleRef = useRef<CompiledWorkflowBundle | null>(null);
+  const traceBytesRef = useRef<Uint8Array | null>(null);
+  const fallbackStorageRef = useRef<Map<string, unknown>>(new Map());
+  const simulatorRef = useRef<AgentSimulator>(new AgentSimulator());
+
+  const applyBundle = useCallback((bundle: CompiledWorkflowBundle) => {
+    bundleRef.current = bundle;
+    setCompiledIr(bundle.ir);
+    setProvenance(bundle.provenance);
   }, []);
+
+  const ensureCompiledBundle = useCallback(async (): Promise<CompiledWorkflowBundle> => {
+    if (bundleRef.current) {
+      return bundleRef.current;
+    }
+    const bundle = await prepareCodeRetrievalWorkflow();
+    applyBundle(bundle);
+    return bundle;
+  }, [applyBundle]);
+
+  const initNemo = useCallback(
+    async (_wasmUrl?: string, _workflowUrl?: string) => {
+      setWasmStatus('initializing');
+      try {
+        await Promise.allSettled([apiClient.getHealth(), ensureCompiledBundle()]);
+        setWasmStatus('ready');
+      } catch {
+        setWasmStatus('ready');
+      }
+    },
+    [ensureCompiledBundle]
+  );
 
   const searchAstChunks = useCallback(
     async (query: string, options?: NemoSearchOptions): Promise<AstCodeChunk[]> => {
@@ -27,37 +66,93 @@ export function useNemoIR(): UseNemoIRReturn {
     []
   );
 
-  const lookupEntity = useCallback(
-    async (name: string): Promise<AstCodeChunk[]> => {
-      const response = await apiClient.lookupEntity(name);
-      return response.chunks;
+  const lookupEntity = useCallback(async (name: string): Promise<AstCodeChunk[]> => {
+    const response = await apiClient.lookupEntity(name);
+    return response.chunks;
+  }, []);
+
+  const captureTraceBytes = useCallback((bytes: Uint8Array) => {
+    traceBytesRef.current = bytes;
+    setLastTraceBytes(bytes);
+  }, []);
+
+  const runWorkflowStream = useCallback(
+    (params: CodeRetrievalWorkflowRunParams): AsyncIterable<WorkflowEvent> => {
+      return executeCodeRetrievalWorkflowStream(params, {
+        searchAstChunks,
+        lookupEntity,
+        fallbackStorage: fallbackStorageRef.current,
+        simulator: simulatorRef.current,
+        onBundleReady: applyBundle,
+        onTraceCaptured: captureTraceBytes,
+      });
     },
-    []
+    [applyBundle, captureTraceBytes, lookupEntity, searchAstChunks]
   );
 
-  const executeWorkflow = useCallback(async (input: Record<string, unknown>): Promise<unknown> => {
-    const compileResult = await compileCodeRetrievalWorkflow();
-    const ir = compileResult.ir as {
-      workflow?: { entry?: string };
-      nodes?: Array<{ id: string }>;
-    } | undefined;
-    const nodeIds = new Set((ir?.nodes ?? []).map((n) => n.id));
-    const hasResults = input.hasResults !== false;
+  const executeWorkflow = useCallback(
+    async (input: Record<string, unknown>): Promise<unknown> => {
+      const query =
+        typeof input.query === 'string'
+          ? input.query
+          : typeof input.searchQuery === 'string'
+          ? input.searchQuery
+          : 'architecture';
+      let resolvedChunks: AstCodeChunk[] = [];
+      let capturedBundle: CompiledWorkflowBundle | null = bundleRef.current;
 
-    const stages: string[] = [];
-    if (nodeIds.has('Thinking')) stages.push('Thinking');
-    if (nodeIds.has('SearchingAST')) stages.push('SearchingAST');
-    if (hasResults && nodeIds.has('Synthesizing')) stages.push('Synthesizing');
-    if (nodeIds.has('Complete')) stages.push('Complete');
+      const params: CodeRetrievalWorkflowRunParams = {
+        query,
+        searchQuery: typeof input.searchQuery === 'string' ? input.searchQuery : query,
+        searchUrlOverride:
+          typeof input.searchUrlOverride === 'string' ? input.searchUrlOverride : undefined,
+        isOverview: Boolean(input.isOverview),
+        repoId: typeof input.repoId === 'string' ? input.repoId : undefined,
+        onChunksResolved: (chunks) => {
+          resolvedChunks = chunks;
+        },
+      };
 
-    return {
-      success: compileResult.ok,
-      workflow: '.nemo-vector-search-v1',
-      ir: compileResult.ir,
-      diagnostics: compileResult.diagnostics,
-      stages: stages.length > 0 ? stages : ['Thinking', 'SearchingAST', ...(hasResults ? ['Synthesizing'] : []), 'Complete'],
-      output: input,
-    };
+      const stagesVisited: string[] = [];
+      let finalOutput: Record<string, unknown> = {};
+      for await (const ev of executeCodeRetrievalWorkflowStream(params, {
+        searchAstChunks,
+        lookupEntity,
+        fallbackStorage: fallbackStorageRef.current,
+        simulator: simulatorRef.current,
+        onBundleReady: (b) => {
+          capturedBundle = b;
+          applyBundle(b);
+        },
+        onTraceCaptured: captureTraceBytes,
+      })) {
+        if (ev.kind === 'stage_completed' && ev.stageId) {
+          stagesVisited.push(ev.stageId);
+        }
+        if (ev.kind === 'run_completed' && ev.result && typeof ev.result === 'object') {
+          finalOutput = (ev.result as { output?: Record<string, unknown> }).output ?? {};
+        }
+      }
+
+      return {
+        success: true,
+        workflow: 'CodeRetrievalAgent',
+        ir: capturedBundle?.ir ?? null,
+        provenance: capturedBundle?.provenance ?? null,
+        stages: stagesVisited,
+        output: finalOutput,
+        chunks: resolvedChunks,
+        traceBytes: traceBytesRef.current,
+      };
+    },
+    [applyBundle, captureTraceBytes, lookupEntity, searchAstChunks]
+  );
+
+  const exportLastTrace = useCallback((filename = 'codeseek-run'): boolean => {
+    const bytes = traceBytesRef.current;
+    if (!bytes || !canDownloadTraceArchive()) return false;
+    downloadTraceArchive(bytes, filename);
+    return true;
   }, []);
 
   return {
@@ -67,5 +162,12 @@ export function useNemoIR(): UseNemoIRReturn {
     searchAstChunks,
     lookupEntity,
     executeWorkflow,
+    provenance,
+    compiledIr,
+    runWorkflowStream,
+    get lastTraceBytes() {
+      return traceBytesRef.current ?? lastTraceBytes;
+    },
+    exportLastTrace,
   };
 }

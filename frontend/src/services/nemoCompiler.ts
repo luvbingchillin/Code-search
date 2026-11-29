@@ -10,7 +10,14 @@ import init, {
   type AnalyzeResponse,
   type CompilerDiagnostic,
   type InitInput,
+  type Target,
 } from '@nemoir/compiler-wasm';
+import {
+  canonicalStringify,
+  incompleteProvenance,
+  sha256Hex,
+  type HostProvenance,
+} from '@nemoir/web-runtime';
 import codeRetrievalWorkflowDsl from '../workflows/codeRetrieval.nemo?raw';
 
 export interface NemoCompileResult {
@@ -90,11 +97,13 @@ export function clearJitCache(): void {
  */
 export async function compileNemoWorkflow(
   source: string,
-  filename = 'workflow.nemo'
+  filename = 'workflow.nemo',
+  target?: Target
 ): Promise<NemoCompileResult> {
   await initNemoCompiler();
 
-  const cacheKey = source.trim();
+  const normalizedSource = source.trim();
+  const cacheKey = target ? `${target}::${normalizedSource}` : normalizedSource;
   if (jitCache.has(cacheKey)) {
     const cached = jitCache.get(cacheKey)!;
     return {
@@ -107,6 +116,7 @@ export async function compileNemoWorkflow(
     const response: AnalyzeResponse = analyze({
       source,
       filename,
+      ...(target ? { target } : {}),
       includeIr: true,
     });
 
@@ -140,10 +150,35 @@ export async function compileNemoWorkflow(
 }
 
 /**
- * Compiles the default AST Code Retrieval workflow DSL.
+ * Compiles the default AST Code Retrieval workflow DSL with web-target validation.
  */
 export async function compileCodeRetrievalWorkflow(): Promise<NemoCompileResult> {
-  return compileNemoWorkflow(DEFAULT_CODE_RETRIEVAL_WORKFLOW, 'codeRetrieval.nemo');
+  return compileNemoWorkflow(DEFAULT_CODE_RETRIEVAL_WORKFLOW, 'codeRetrieval.nemo', 'web');
+}
+
+const utf8Encoder = new TextEncoder();
+
+/**
+ * Computes NemoTrace-compatible HostProvenance bound to the canonical SHA-256 of compiled IR.
+ */
+export async function computeWorkflowProvenance(
+  result: NemoCompileResult
+): Promise<HostProvenance> {
+  if (!result.ok || !result.ir || typeof result.ir !== 'object') {
+    return incompleteProvenance();
+  }
+  try {
+    const irSha256 = await sha256Hex(utf8Encoder.encode(canonicalStringify(result.ir)));
+    return {
+      frontend: 'nemo_dsl',
+      target: 'web',
+      compilerVersion: result.compilerVersion || 'unknown',
+      irVersion: result.irVersion || '0.1',
+      irSha256,
+    };
+  } catch {
+    return incompleteProvenance();
+  }
 }
 
 /**

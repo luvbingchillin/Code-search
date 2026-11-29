@@ -1,3 +1,17 @@
+import type {
+  DeleteAllModelArtifactsResult,
+  DeviceCapabilityReport,
+  HostProvenance,
+  ModelAdapter,
+  ModelFitAssessment,
+  RetryLoadOptions,
+  StorageCapacityAssessment,
+  WebLlmLoadFailure,
+  WebLlmModelInfo,
+  WorkflowEvent,
+} from '@nemoir/web-runtime';
+import type { CoalescedTimelineItem } from '@nemoir/web-ui';
+
 export interface RepositoryItem {
   id: string;
   name: string;
@@ -57,12 +71,18 @@ export interface AgentStatus {
   error?: string;
 }
 
+export type ChatSynthesisMode = 'slm' | 'ast-search' | 'chat' | 'no-match' | 'system';
+
+export type InputQueryMode = 'search' | 'chat';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
   reActState?: ReActState;
+  synthesisMode?: ChatSynthesisMode;
+  modelLabel?: string;
   thoughts?: string[];
   citedChunks?: string[]; // IDs of AstCodeChunk
   metrics?: {
@@ -103,6 +123,20 @@ export interface UseWebLLMReturn {
   initEngine: (modelId?: string) => Promise<void>;
   interrupt: () => void | Promise<void>;
   unload: () => Promise<void>;
+  models?: readonly WebLlmModelInfo[];
+  cachedModels?: readonly string[];
+  deviceCapabilities?: DeviceCapabilityReport | null;
+  modelFit?: ModelFitAssessment | null;
+  storageAssessment?: StorageCapacityAssessment | null;
+  classifiedError?: WebLlmLoadFailure | null;
+  selectModel?: (modelId: string) => Promise<void>;
+  refreshCatalogAndCache?: () => Promise<void>;
+  assessModelStorage?: (modelId: string) => Promise<StorageCapacityAssessment | null>;
+  getModelFit?: (modelId: string) => ModelFitAssessment | null;
+  retryLoad?: (modelId?: string, opts?: RetryLoadOptions) => Promise<void>;
+  deleteModelCache?: (modelId: string) => Promise<void>;
+  clearAllModelCaches?: () => Promise<DeleteAllModelArtifactsResult | null>;
+  createModelAdapter?: () => ModelAdapter;
 }
 
 export type NemoWasmStatus = 'uninitialized' | 'initializing' | 'ready' | 'error';
@@ -122,6 +156,28 @@ export interface NemoSearchOptions {
   repoId?: string;
 }
 
+export interface CodeRetrievalWorkflowRunParams {
+  query: string;
+  searchQuery?: string;
+  searchOptions?: NemoSearchOptions;
+  isOverview?: boolean;
+  repoId?: string;
+  repoName?: string;
+  repoManifest?: string | null;
+  followUpContext?: string;
+  maxPromptTokens?: number;
+  maxOutputTokens?: number;
+  focalMaxChars?: number;
+  maxCandidateChunks?: number;
+  temperature?: number;
+  activeModelId?: string | null;
+  modelAdapter?: ModelAdapter;
+  searchUrlOverride?: string;
+  onChunksResolved?: (chunks: AstCodeChunk[]) => void;
+  onCalleeLoaded?: (callee: AstCodeChunk, focalIdentifier: string) => void;
+  signal?: AbortSignal;
+}
+
 export interface UseNemoIRReturn {
   wasmStatus: NemoWasmStatus;
   isReady: boolean;
@@ -129,6 +185,11 @@ export interface UseNemoIRReturn {
   searchAstChunks: (query: string, options?: NemoSearchOptions) => Promise<AstCodeChunk[]>;
   lookupEntity?: (name: string) => Promise<AstCodeChunk[]>;
   executeWorkflow: (input: Record<string, unknown>) => Promise<unknown>;
+  provenance?: HostProvenance | null;
+  compiledIr?: unknown;
+  runWorkflowStream?: (params: CodeRetrievalWorkflowRunParams) => AsyncIterable<WorkflowEvent>;
+  lastTraceBytes?: Uint8Array | null;
+  exportLastTrace?: (filename?: string) => boolean;
 }
 
 export interface RepositoryTreeResponse {
@@ -211,6 +272,10 @@ export interface UseReActAgentReturn {
   activeChunks: AstCodeChunk[];
   selectedChunkId: string | null;
   streamingTokens?: string;
+  workflowEvents?: readonly WorkflowEvent[];
+  timeline?: readonly CoalescedTimelineItem[];
+  traceBytes?: Uint8Array | null;
+  exportTrace?: () => boolean;
   submitQuery: (query: string) => Promise<void>;
   cancelQuery: () => void;
   setSelectedChunkId: (id: string) => void;

@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.core.embedding import MockEmbeddingModel
+from app.core.embedding import BaseEmbeddingModel, MockEmbeddingModel
 from app.main import create_app
 from app.parser.extractor import PythonAstExtractor
 from app.services.ingestion import VectorIngestionService
@@ -246,3 +246,48 @@ def test_extractor_extracts_bases_and_scopes_class_calls_for_strata():
     # External package call ext_lib.validate must NOT falsely link to unrelated other_module.validate
     ext_fn = ext_chunks[0]
     assert not any(e.source == order_method.id and e.target == ext_fn.id for e in graph.edges)
+
+
+def test_retrieval_semantic_floor_rejects_unrelated_nonexistent_symbols(tmp_path: Path):
+    """Real semantic embedder retrieval filters out low-similarity noise for nonexistent symbol queries."""
+    import numpy as np
+
+    class LowNoiseEmbedder(BaseEmbeddingModel):
+        @property
+        def dimension(self) -> int:
+            return 4
+
+        def embed_query(self, text: str) -> np.ndarray:
+            if "digest" in text.lower() or "http" in text.lower():
+                return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+            # Orthogonal/weak vector (~0.5 cosine distance -> ~0.55-0.58 relevance)
+            return np.array([0.3, 0.95, 0.0, 0.0], dtype=np.float32)
+
+        def embed_documents(self, texts: list[str]) -> np.ndarray:
+            return np.stack([np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32) for _ in texts])
+
+    embedder = LowNoiseEmbedder()
+    store = SQLiteVectorStore(db_path=":memory:", dimension=4)
+    store.initialize()
+    ingest = VectorIngestionService(embedder=embedder, vector_store=store)
+    retrieval = RetrievalService(vector_store=store, embedder=embedder)
+
+    src = 'class HTTPDigestAuth:\n    def build_digest_header(self, method, url):\n        """:rtype: str"""\n        return "Digest"\n'
+    chunks = PythonAstExtractor().parse_source(src, file_path="auth.py")
+    ingest.ingest_chunks(chunks)
+
+    # Nonexistent explicit symbol with zero token hits and low similarity must return 0 chunks
+    miss = retrieval.search_semantic("nonexistent_quantum_router_xyz", top_k=5)
+    assert miss.total_results == 0
+    assert miss.chunks == []
+
+    # Short typo tokens like "re" in "whoa re y" must NOT match substrings of "return"/"requests"
+    typo_miss = retrieval.search_semantic("whoa re y", top_k=5)
+    assert typo_miss.total_results == 0
+    assert typo_miss.chunks == []
+
+    # Relevant query must still match cleanly and include the method
+    hit = retrieval.search_semantic("how does build_digest_header work?", top_k=5)
+    assert hit.total_results >= 1
+    assert "HTTPDigestAuth.build_digest_header" in {c.identifier for c in hit.chunks}
+    store.close()

@@ -303,71 +303,86 @@ describe('Empirical Challenger 2: NemoIR Wasm JIT Compiler & IR Fidelity Suite',
       expect(decoded).toBeDefined();
       expect(decoded.kind).toBe('workflow_ir');
       expect(decoded.workflow.id).toBe('CodeRetrievalAgent');
-      expect(decoded.workflow.entry).toBe('Thinking');
-      expect(decoded.workflow.exits).toContain('Complete');
+      expect(decoded.workflow.entry).toBe('SearchingAST');
+      expect(decoded.workflow.exits).toEqual(expect.arrayContaining(['Synthesizing', 'EmptyFallback']));
       expect(decoded.nodes).toHaveLength(4);
     });
 
-    it('verifies exact node schemas and conditional branching fidelity in codeRetrieval.nemo', async () => {
+    it('verifies exact node schemas, data edges, and policy guards in codeRetrieval.nemo', async () => {
       const res = await compileCodeRetrievalWorkflow();
       const ir = res.ir as any;
 
+      expect(ir.capabilities).toEqual(expect.arrayContaining(['http.fetch', 'browser.storage.write']));
+      expect(ir.policies).toHaveLength(1);
+      expect(ir.policies[0].kind).toBe('deny');
+      expect(ir.policies[0].trigger.capability).toBe('http.fetch');
+
       const nodeMap = new Map(ir.nodes.map((n: any) => [n.id, n]));
 
-      // 1. Thinking Node
-      const thinking: any = nodeMap.get('Thinking');
-      expect(thinking).toBeDefined();
-      expect(thinking.annotations).toContain('entry');
-      expect(thinking.prompt).toBe('Analyze user query and formulate AST search strategy');
-      expect(thinking.writes).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ name: 'confidence', type: 'number' }),
-        ])
-      );
-      // Transitions in Thinking
-      expect(thinking.transitions).toHaveLength(2);
-      const toSearching = thinking.transitions.find((t: any) => t.to === 'SearchingAST');
-      expect(toSearching).toBeDefined();
-      expect(toSearching.guard.kind).toBe('if');
-      expect(toSearching.guard.cond.kind).toBe('compare');
-      expect(toSearching.guard.cond.op).toBe('gt');
-
-      const toSynthesizing = thinking.transitions.find((t: any) => t.to === 'Synthesizing');
-      expect(toSynthesizing).toBeDefined();
-      expect(toSynthesizing.guard.kind).toBe('always');
-
-      // 2. SearchingAST Node
+      // 1. SearchingAST Entry Node (deterministic http.fetch)
       const searching: any = nodeMap.get('SearchingAST');
       expect(searching).toBeDefined();
-      expect(searching.prompt).toBe('Search AST code chunks matching the query');
+      expect(searching.annotations).toContain('entry');
+      expect(searching.execution.kind).toBe('tool');
+      expect(searching.execution.capability).toBe('http.fetch');
       expect(searching.writes).toEqual(
         expect.arrayContaining([
+          expect.objectContaining({ name: 'ok', type: 'bool' }),
           expect.objectContaining({ name: 'hasResults', type: 'bool' }),
+          expect.objectContaining({ name: 'astContext', type: 'string' }),
         ])
       );
-      // Boolean branching transitions
       expect(searching.transitions).toHaveLength(2);
-      const searchToSynth = searching.transitions.find((t: any) => t.to === 'Synthesizing');
-      const searchToComplete = searching.transitions.find((t: any) => t.to === 'Complete');
-      expect(searchToSynth).toBeDefined();
-      expect(searchToComplete).toBeDefined();
-      expect(searchToSynth.guard.kind).toBe('if');
-      expect(searchToComplete.guard.kind).toBe('if');
+      const toEnrich = searching.transitions.find((t: any) => t.to === 'EnrichCallees');
+      const toFallback = searching.transitions.find((t: any) => t.to === 'EmptyFallback');
+      expect(toEnrich).toBeDefined();
+      expect(toEnrich.guard.kind).toBe('if');
+      expect(toEnrich.guard.cond.kind).toBe('and');
+      expect(toFallback).toBeDefined();
+      expect(toFallback.guard.kind).toBe('always');
 
-      // 3. Synthesizing Node
+      // 2. EnrichCallees Node (deterministic 1-hop enrichment)
+      const enrich: any = nodeMap.get('EnrichCallees');
+      expect(enrich).toBeDefined();
+      expect(enrich.execution.kind).toBe('tool');
+      expect(enrich.execution.capability).toBe('http.fetch');
+      expect(enrich.reads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            ref: { kind: 'node_output', node: 'SearchingAST', field: 'astContext' },
+          }),
+          expect.objectContaining({
+            ref: { kind: 'node_output', node: 'SearchingAST', field: 'primaryIdentifier' },
+          }),
+        ])
+      );
+      expect(enrich.transitions).toHaveLength(1);
+      expect(enrich.transitions[0].to).toBe('Synthesizing');
+      expect(enrich.transitions[0].guard.kind).toBe('always');
+
+      // 3. Synthesizing Exit Node (model stage reading EnrichCallees prompt & IDs)
       const synthesizing: any = nodeMap.get('Synthesizing');
       expect(synthesizing).toBeDefined();
-      expect(synthesizing.prompt).toBe('Synthesize explanation from retrieved AST chunks');
-      expect(synthesizing.transitions).toHaveLength(1);
-      expect(synthesizing.transitions[0].to).toBe('Complete');
-      expect(synthesizing.transitions[0].guard.kind).toBe('always');
+      expect(synthesizing.annotations).toContain('exit');
+      expect(synthesizing.reads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            ref: { kind: 'node_output', node: 'EnrichCallees', field: 'synthesisPrompt' },
+          }),
+        ])
+      );
+      expect(synthesizing.writes).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'answer', type: 'string' })])
+      );
+      expect(synthesizing.transitions).toHaveLength(0);
 
-      // 4. Complete Node (Exit)
-      const complete: any = nodeMap.get('Complete');
-      expect(complete).toBeDefined();
-      expect(complete.annotations).toContain('exit');
-      expect(complete.prompt).toBe('Return code retrieval results to user');
-      expect(complete.transitions).toHaveLength(0); // Terminal stage
+      // 4. EmptyFallback Exit Node (deterministic storage write + zero-match answer)
+      const fallback: any = nodeMap.get('EmptyFallback');
+      expect(fallback).toBeDefined();
+      expect(fallback.annotations).toContain('exit');
+      expect(fallback.execution.kind).toBe('tool');
+      expect(fallback.execution.capability).toBe('browser.storage.write');
+      expect(fallback.transitions).toHaveLength(0);
     });
 
     it('compiles cyclic workflow topologies (e.g. retry loops) without infinite recursion', async () => {

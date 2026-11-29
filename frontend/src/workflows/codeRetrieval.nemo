@@ -1,33 +1,64 @@
 workflow CodeRetrievalAgent {
   input {
     query: string
+    searchUrl: string
+    searchPayload: json
+    enrichUrl: string
+    enrichPayload: json
   }
 
-  stage @entry Thinking {
-    prompt: "Analyze user query and formulate AST search strategy"
+  policy {
+    deny http.fetch(url) if not url.starts_with("http://localhost:") and not url.starts_with("http://127.0.0.1:") and not url.starts_with("https://localhost:") and not url.starts_with("/")
+  }
+
+  stage @entry SearchingAST {
+    exec: http.fetch(
+      url: searchUrl,
+      method: "POST",
+      body: searchPayload
+    )
     output: {
-      confidence: number
+      ok: bool
+      hasResults: bool
+      retrievedCount: number
+      primaryIdentifier: string
+      astContext: string
     }
-    transition if confidence > 0.5 => SearchingAST
+    transition if ok and hasResults => EnrichCallees
+    transition else => EmptyFallback
+  }
+
+  stage EnrichCallees {
+    input: SearchingAST.astContext, SearchingAST.primaryIdentifier
+    exec: http.fetch(
+      url: enrichUrl,
+      method: "POST",
+      body: enrichPayload
+    )
+    output: {
+      enrichedContext: string
+      enrichedCount: number
+      primaryIdentifiers: string[]
+      synthesisPrompt: string
+    }
     transition else => Synthesizing
   }
 
-  stage SearchingAST {
-    prompt: "Search AST code chunks matching the query"
+  stage @exit Synthesizing {
+    input: EnrichCallees.primaryIdentifiers, EnrichCallees.synthesisPrompt
+    prompt: "Analyze ONLY the Python AST context provided in EnrichCallees.synthesisPrompt. Produce a clear, concise technical explanation referencing exact function/class identifiers, file paths, and line ranges."
     output: {
-      hasResults: bool {
-        true => Synthesizing
-        false => Complete
-      }
+      answer: string
     }
   }
 
-  stage Synthesizing {
-    prompt: "Synthesize explanation from retrieved AST chunks"
-    transition else => Complete
-  }
-
-  stage @exit Complete {
-    prompt: "Return code retrieval results to user"
+  stage @exit EmptyFallback {
+    exec: browser.storage.write(
+      key: "last_empty_query",
+      value: searchPayload
+    )
+    output: {
+      answer: string
+    }
   }
 }

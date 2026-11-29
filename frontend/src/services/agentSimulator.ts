@@ -1,6 +1,7 @@
 import { AstCodeChunk, ChatMessage, ReActState } from '../types';
 import { mockAstChunks } from './mockAstData';
 import { detectOverviewIntent } from '../utils/intentDetection';
+import { cleanDocstringSummary } from '../utils/astDistillation';
 
 export function formatNodeType(nodeType: string): string {
   switch (nodeType) {
@@ -74,6 +75,113 @@ export class AgentSimulator {
     return results.length > 0 ? results : mockAstChunks.slice(0, 2);
   }
 
+  public formatDeterministicSummary(query: string, matchedChunks: AstCodeChunk[]): string {
+    if (matchedChunks.length === 0) {
+      return `### 🔍 No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo Python functions, classes, or methods in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Explorer** sidebar to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
+    }
+
+    const topChunk = matchedChunks[0];
+    const citedSummary = matchedChunks
+      .map((c) => {
+        const summary = cleanDocstringSummary(c.docstring, formatNodeType(c.astNodeType), 140);
+        return `- **\`${c.identifier}\`** in \`${c.filePath}\` (lines ${c.startLine}–${c.endLine}): ${summary}`;
+      })
+      .join('\n');
+
+    const isOverviewQuery = detectOverviewIntent(query);
+
+    const hasRequestsChunks = matchedChunks.some(
+      (c) =>
+        c.filePath.includes('sessions.py') ||
+        c.filePath.includes('models.py') ||
+        c.filePath.includes('adapters.py') ||
+        c.filePath.includes('auth.py') ||
+        c.filePath.includes('exceptions.py') ||
+        c.filePath.includes('status_codes.py') ||
+        c.filePath.includes('api.py') ||
+        c.repoFullName?.includes('requests')
+    );
+    const hasSampleChunks = matchedChunks.some(
+      (c) =>
+        c.filePath.includes('sample_service.py') ||
+        c.filePath.includes('sample_codebase') ||
+        c.identifier.includes('DataProcessingService') ||
+        c.identifier.includes('BaseEntity') ||
+        c.identifier === 'calculate_statistics'
+    );
+
+    if (isOverviewQuery) {
+      if (hasRequestsChunks) {
+        return (
+          `### 🌐 Architectural Overview: **psf/requests**\n\n` +
+          `**\`psf/requests\`** is the premier Python HTTP client library (*"HTTP for Humans"*). It provides an elegant, synchronous interface for issuing HTTP requests, managing persistent sessions, handling authentication, and negotiating response payloads without low-level socket plumbing.\n\n` +
+          `---\n\n` +
+          `### 🏛️ Core Architecture & Pipeline\n` +
+          `1. **Session & Connection Lifecycle (\`sessions.py\`)**\n` +
+          `   - **\`Session\`**: Central orchestrator providing cookie persistence across multiple requests, connection pooling (via urllib3), auth persistence, and transport adapter mounting.\n` +
+          `2. **Request Encapsulation (\`models.py\`)**\n` +
+          `   - **\`Request\` & \`PreparedRequest\`**: Configures HTTP method, headers, parameters, and compiles wire-ready network payloads.\n` +
+          `3. **Response Handling (\`models.py\`)**\n` +
+          `   - **\`Response\`**: Container for server responses, encapsulating HTTP status codes, headers, cookie jars, and lazy content decoders (\`.content\`, \`.text\`, \`.json()\`).\n` +
+          `4. **Transport Adapters (\`adapters.py\`)**\n` +
+          `   - **\`HTTPAdapter\`**: Transport abstraction layer mounting urllib3 connection pool managers, socket retries, and TLS/SSL verification.\n\n` +
+          `---\n\n` +
+          `### 🔑 Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}`
+        );
+      }
+      if (hasSampleChunks) {
+        return (
+          `### ⚡ Architectural Overview: **sample_codebase**\n\n` +
+          `**\`sample_codebase\`** (\`sample_service.py\`) is a modular Python data processing and asynchronous service module demonstrating entity inheritance, batch stream transformations, statistical utilities, and decorator-based telemetry.\n\n` +
+          `---\n\n` +
+          `### 🏛️ Core Architecture & Modules\n` +
+          `1. **Batch & Stream Processing Engine (\`DataProcessingService\`)**\n` +
+          `   - Coordinates synchronous record normalization (\`transform_batch\`), asynchronous generator stream pipelines (\`process_stream\`), and inner configuration validation (\`ProcessingConfig\`).\n` +
+          `2. **Domain Entity Foundation (\`BaseEntity\`)**\n` +
+          `   - Base class providing unique identity encapsulation (\`entity_id\`), validated property setters (\`name\`), and lifecycle deactivation (\`deactivate\`).\n` +
+          `3. **Statistical & Async Network Utilities (\`calculate_statistics\`, \`fetch_remote_resource\`)**\n` +
+          `   - Computes mean/variance/standard deviation and executes retry-bounded async endpoint fetching wrapped with \`@log_execution\` and \`@validate_positive\` decorators.\n\n` +
+          `---\n\n` +
+          `### 🔑 Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}`
+        );
+      }
+      return (
+        `### 📦 Architectural Overview\n\n` +
+        `This repository is a structured Python project with ${matchedChunks.length} foundational code components indexed.\n\n` +
+        `---\n\n` +
+        `### 🏛️ Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}\n\n` +
+        `### Code Architecture\n` +
+        `The primary architectural anchor identified is \`${topChunk.identifier}\` (${formatNodeType(topChunk.astNodeType)}) in \`${topChunk.filePath}:${topChunk.startLine}-${topChunk.endLine}\`.`
+      );
+    }
+
+    const paramsLine =
+      topChunk.parameters && topChunk.parameters.length > 0
+        ? `- **Parameters:** \`(${topChunk.parameters.join(', ')})\`\n`
+        : '';
+    const decoratorsLine =
+      topChunk.decorators && topChunk.decorators.length > 0
+        ? `- **Decorators:** ${topChunk.decorators.map((d) => `\`${d}\``).join(', ')}\n`
+        : '';
+    const callsLine =
+      topChunk.calls && topChunk.calls.length > 0
+        ? `- **Calls:** ${topChunk.calls.slice(0, 6).map((c) => `\`${c}\``).join(', ')}\n`
+        : '';
+    const rawPurpose = cleanDocstringSummary(topChunk.docstring, '', 180);
+    const docSummary = rawPurpose ? `\n**Purpose:** ${rawPurpose}\n` : '';
+
+    return (
+      `Based on the codebase analysis, here are the implementation details for **"${query}"**:\n\n` +
+      `### Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}\n\n` +
+      `### Code Breakdown: \`${topChunk.identifier}\`\n` +
+      `- **Location:** \`${topChunk.filePath}:${topChunk.startLine}–${topChunk.endLine}\` (${formatNodeType(topChunk.astNodeType)}, ${(topChunk.relevanceScore * 100).toFixed(0)}% match)\n` +
+      paramsLine +
+      decoratorsLine +
+      callsLine +
+      docSummary
+    );
+  }
+
   public async runReActCycle(
     query: string,
     onStateChange: (state: ReActState, message: string, chunks?: AstCodeChunk[]) => void,
@@ -100,9 +208,8 @@ export class AgentSimulator {
 
     if (matchedChunks.length === 0) {
       onStateChange('Complete', 'No matching code definitions found', []);
-      const emptyResponse = `### 🔍 No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo Python functions, classes, or methods in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Explorer** sidebar to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
       return {
-        response: emptyResponse,
+        response: this.formatDeterministicSummary(query, []),
         citedChunks: [],
       };
     }
@@ -115,104 +222,7 @@ export class AgentSimulator {
     await this.delay(60);
     if (this.isCancelled) throw new Error('Query cancelled by user');
 
-    const topChunk = matchedChunks[0];
-    const citedSummary = matchedChunks
-      .map(
-        (c) =>
-          `- **\`${c.identifier}\`** in \`${c.filePath}\` (lines ${c.startLine}–${c.endLine}): ${c.docstring ?? formatNodeType(c.astNodeType)}`
-      )
-      .join('\n');
-
-    const isOverviewQuery = detectOverviewIntent(query);
-
-    const hasRequestsChunks = matchedChunks.some(
-      (c) =>
-        c.filePath.includes('sessions.py') ||
-        c.filePath.includes('models.py') ||
-        c.filePath.includes('adapters.py') ||
-        c.filePath.includes('auth.py') ||
-        c.filePath.includes('exceptions.py') ||
-        c.filePath.includes('status_codes.py') ||
-        c.filePath.includes('api.py') ||
-        c.repoFullName?.includes('requests')
-    );
-    const hasSampleChunks = matchedChunks.some(
-      (c) =>
-        c.filePath.includes('sample_service.py') ||
-        c.filePath.includes('sample_codebase') ||
-        c.identifier.includes('DataProcessingService') ||
-        c.identifier.includes('BaseEntity') ||
-        c.identifier === 'calculate_statistics'
-    );
-
-    let response = '';
-    if (isOverviewQuery) {
-      if (hasRequestsChunks) {
-        response =
-          `### 🌐 Architectural Overview: **psf/requests**\n\n` +
-          `**\`psf/requests\`** is the premier Python HTTP client library (*"HTTP for Humans"*). It provides an elegant, synchronous interface for issuing HTTP requests, managing persistent sessions, handling authentication, and negotiating response payloads without low-level socket plumbing.\n\n` +
-          `---\n\n` +
-          `### 🏛️ Core Architecture & Pipeline\n` +
-          `1. **Session & Connection Lifecycle (\`sessions.py\`)**\n` +
-          `   - **\`Session\`**: Central orchestrator providing cookie persistence across multiple requests, connection pooling (via urllib3), auth persistence, and transport adapter mounting.\n` +
-          `2. **Request Encapsulation (\`models.py\`)**\n` +
-          `   - **\`Request\` & \`PreparedRequest\`**: Configures HTTP method, headers, parameters, and compiles wire-ready network payloads.\n` +
-          `3. **Response Handling (\`models.py\`)**\n` +
-          `   - **\`Response\`**: Container for server responses, encapsulating HTTP status codes, headers, cookie jars, and lazy content decoders (\`.content\`, \`.text\`, \`.json()\`).\n` +
-          `4. **Transport Adapters (\`adapters.py\`)**\n` +
-          `   - **\`HTTPAdapter\`**: Transport abstraction layer mounting urllib3 connection pool managers, socket retries, and TLS/SSL verification.\n\n` +
-          `---\n\n` +
-          `### 🔑 Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}`;
-      } else if (hasSampleChunks) {
-        response =
-          `### ⚡ Architectural Overview: **sample_codebase**\n\n` +
-          `**\`sample_codebase\`** (\`sample_service.py\`) is a modular Python data processing and asynchronous service module demonstrating entity inheritance, batch stream transformations, statistical utilities, and decorator-based telemetry.\n\n` +
-          `---\n\n` +
-          `### 🏛️ Core Architecture & Modules\n` +
-          `1. **Batch & Stream Processing Engine (\`DataProcessingService\`)**\n` +
-          `   - Coordinates synchronous record normalization (\`transform_batch\`), asynchronous generator stream pipelines (\`process_stream\`), and inner configuration validation (\`ProcessingConfig\`).\n` +
-          `2. **Domain Entity Foundation (\`BaseEntity\`)**\n` +
-          `   - Base class providing unique identity encapsulation (\`entity_id\`), validated property setters (\`name\`), and lifecycle deactivation (\`deactivate\`).\n` +
-          `3. **Statistical & Async Network Utilities (\`calculate_statistics\`, \`fetch_remote_resource\`)**\n` +
-          `   - Computes mean/variance/standard deviation and executes retry-bounded async endpoint fetching wrapped with \`@log_execution\` and \`@validate_positive\` decorators.\n\n` +
-          `---\n\n` +
-          `### 🔑 Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}`;
-      } else {
-        response =
-          `### 📦 Architectural Overview\n\n` +
-          `This repository is a structured Python project with ${matchedChunks.length} foundational code components indexed.\n\n` +
-          `---\n\n` +
-          `### 🏛️ Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}\n\n` +
-          `### Code Architecture\n` +
-          `The primary architectural anchor identified is \`${topChunk.identifier}\` (${formatNodeType(topChunk.astNodeType)}) in \`${topChunk.filePath}:${topChunk.startLine}-${topChunk.endLine}\`.`;
-      }
-    } else {
-      const paramsLine =
-        topChunk.parameters && topChunk.parameters.length > 0
-          ? `- **Parameters:** \`(${topChunk.parameters.join(', ')})\`\n`
-          : '';
-      const decoratorsLine =
-        topChunk.decorators && topChunk.decorators.length > 0
-          ? `- **Decorators:** ${topChunk.decorators.map((d) => `\`${d}\``).join(', ')}\n`
-          : '';
-      const callsLine =
-        topChunk.calls && topChunk.calls.length > 0
-          ? `- **Calls:** ${topChunk.calls.slice(0, 6).map((c) => `\`${c}\``).join(', ')}\n`
-          : '';
-      const docSummary = topChunk.docstring
-        ? `\n**Purpose:** ${topChunk.docstring.split('\n')[0].trim()}\n`
-        : '';
-
-      response =
-        `Based on the codebase analysis, here are the implementation details for **"${query}"**:\n\n` +
-        `### Key Code Definitions<!-- Key AST Definitions -->\n${citedSummary}\n\n` +
-        `### Code Breakdown: \`${topChunk.identifier}\`\n` +
-        `- **Location:** \`${topChunk.filePath}:${topChunk.startLine}–${topChunk.endLine}\` (${formatNodeType(topChunk.astNodeType)}, ${(topChunk.relevanceScore * 100).toFixed(0)}% match)\n` +
-        paramsLine +
-        decoratorsLine +
-        callsLine +
-        docSummary;
-    }
+    const response = this.formatDeterministicSummary(query, matchedChunks);
 
     // 3. Synthesizing
     onStateChange('Synthesizing', 'Formatting code summary...');

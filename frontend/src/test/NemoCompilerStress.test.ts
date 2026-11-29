@@ -570,36 +570,34 @@ workflow CommentedWorkflow {
       expect(ir.kind).toBe('workflow_ir');
       expect(ir.ir_version).toBeDefined();
       expect(ir.workflow.id).toBe('CodeRetrievalAgent');
-      expect(ir.workflow.entry).toBe('Thinking');
-      expect(ir.workflow.exits).toContain('Complete');
+      expect(ir.workflow.entry).toBe('SearchingAST');
+      expect(ir.workflow.exits).toEqual(expect.arrayContaining(['Synthesizing', 'EmptyFallback']));
 
       // Verify node count & IDs
       const nodes = ir.nodes;
       expect(nodes).toHaveLength(4);
       const nodeIds = nodes.map((n: any) => n.id);
-      expect(nodeIds).toEqual(['Thinking', 'SearchingAST', 'Synthesizing', 'Complete']);
-
-      // Check Thinking transitions
-      const thinking = nodes.find((n: any) => n.id === 'Thinking');
-      expect(thinking.transitions.length).toBeGreaterThanOrEqual(2);
-      expect(thinking.transitions.some((t: any) => t.to === 'SearchingAST')).toBe(true);
-      expect(thinking.transitions.some((t: any) => t.to === 'Synthesizing')).toBe(true);
+      expect(nodeIds).toEqual(['SearchingAST', 'EnrichCallees', 'Synthesizing', 'EmptyFallback']);
 
       // Check SearchingAST transitions
       const searching = nodes.find((n: any) => n.id === 'SearchingAST');
       expect(searching.transitions.length).toBeGreaterThanOrEqual(2);
-      expect(searching.transitions.some((t: any) => t.to === 'Synthesizing')).toBe(true);
-      expect(searching.transitions.some((t: any) => t.to === 'Complete')).toBe(true);
+      expect(searching.transitions.some((t: any) => t.to === 'EnrichCallees')).toBe(true);
+      expect(searching.transitions.some((t: any) => t.to === 'EmptyFallback')).toBe(true);
 
-      // Check Synthesizing transitions
+      // Check EnrichCallees transitions
+      const enrich = nodes.find((n: any) => n.id === 'EnrichCallees');
+      expect(enrich.transitions.length).toBeGreaterThanOrEqual(1);
+      expect(enrich.transitions[0].to).toBe('Synthesizing');
+
+      // Check terminal exit annotations
       const synthesizing = nodes.find((n: any) => n.id === 'Synthesizing');
-      expect(synthesizing.transitions.length).toBeGreaterThanOrEqual(1);
-      expect(synthesizing.transitions[0].to).toBe('Complete');
+      expect(synthesizing.annotations).toContain('exit');
+      expect(synthesizing.transitions).toHaveLength(0);
 
-      // Check Complete exit annotations
-      const complete = nodes.find((n: any) => n.id === 'Complete');
-      expect(complete.annotations).toContain('exit');
-      expect(complete.transitions).toHaveLength(0);
+      const fallback = nodes.find((n: any) => n.id === 'EmptyFallback');
+      expect(fallback.annotations).toContain('exit');
+      expect(fallback.transitions).toHaveLength(0);
     });
   });
 });

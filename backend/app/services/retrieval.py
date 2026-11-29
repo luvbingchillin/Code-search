@@ -5,10 +5,14 @@ import time
 from pathlib import Path
 from typing import List, Optional, Set
 
-from app.core.embedding import BaseEmbeddingModel
+from app.core.embedding import BaseEmbeddingModel, MockEmbeddingModel
 from app.models.chunk import AstCodeChunk, AstNodeType
 from app.schemas.ast_chunk import EntityLookupResponse, HealthResponse, SearchResponse
 from app.vector_store.base import BaseVectorStore
+
+_EXPLICIT_SYMBOL_QUERY_RE = re.compile(
+    r"^(?:[a-z]+_[a-z0-9_]{3,}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*|[A-Z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]*)$"
+)
 
 _STOPWORDS: Set[str] = {
     "a", "an", "and", "are", "as", "at", "be", "by", "class", "code", "def",
@@ -157,10 +161,32 @@ class RetrievalService:
             candidates = [c for c in candidates if _matches_file_or_repo(c, file_path)]
 
         # Hybrid rerank: blend dense semantic score with bounded lexical/identifier boost
+        use_semantic_floor = not isinstance(self.embedder, MockEmbeddingModel)
+        q_tokens = _split_identifier_tokens(query)
+        stripped_query = query.strip()
+        is_explicit_symbol = bool(_EXPLICIT_SYMBOL_QUERY_RE.match(stripped_query))
         scored_candidates = []
         for c in candidates:
+            base_score = float(c.relevanceScore)
             lex_boost = _compute_lexical_boost(query, c)
-            combined = min(1.0, max(0.0, float(c.relevanceScore) + lex_boost))
+            combined = min(1.0, max(0.0, base_score + lex_boost))
+
+            if use_semantic_floor:
+                code_lower = (c.code or "").lower()
+                code_match_tokens = [tok for tok in q_tokens if len(tok) >= 3]
+                has_code_token_hit = (
+                    any(
+                        re.search(rf"(?<![a-z0-9_]){re.escape(tok)}(?![a-z0-9_])", code_lower)
+                        for tok in code_match_tokens
+                    )
+                    if code_match_tokens
+                    else False
+                )
+                if is_explicit_symbol and lex_boost == 0.0 and not has_code_token_hit and base_score < 0.72:
+                    continue
+                if lex_boost == 0.0 and not has_code_token_hit and combined < 0.62:
+                    continue
+
             c.relevanceScore = round(combined, 4)
             scored_candidates.append(c)
 

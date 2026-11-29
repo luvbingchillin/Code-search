@@ -15,6 +15,7 @@ import {
   Sparkles,
   Zap,
   Code2,
+  Download,
 } from 'lucide-react';
 import { AgentStatus, ReActState } from '../../types';
 import { WorkflowTraceDrawer } from '@nemoir/web-ui';
@@ -46,6 +47,8 @@ export interface AgentRunnerProps {
   streamingTokens?: string;
   steps?: AgentExecutionStep[];
   timeline?: readonly CoalescedTimelineItem[];
+  traceBytes?: Uint8Array | null;
+  onExportTrace?: () => void;
   onCancel?: () => void;
   onReset?: () => void;
   compact?: boolean;
@@ -96,6 +99,8 @@ export const AgentRunner: React.FC<AgentRunnerProps> = ({
   streamingTokens,
   steps: customSteps,
   timeline,
+  traceBytes,
+  onExportTrace,
   onCancel,
   onReset,
   compact = false,
@@ -507,10 +512,25 @@ export const AgentRunner: React.FC<AgentRunnerProps> = ({
             </div>
           )}
 
-          {/* Optional NemoIR Web UI Trace Drawer Integration */}
+          {/* Live NemoIR WorkflowTraceDrawer Integration */}
           {timeline && timeline.length > 0 && (
-            <div data-testid="agent-trace-drawer" className="pt-1 border-t border-slate-800">
-              <WorkflowTraceDrawer items={timeline} maxHeight="180px" />
+            <div data-testid="agent-trace-drawer" className="pt-2 border-t border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span className="text-sky-300 font-semibold">NemoIR Event Trace</span>
+                {traceBytes && onExportTrace && (
+                  <button
+                    type="button"
+                    data-testid="export-nemotrace-btn"
+                    onClick={onExportTrace}
+                    className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-300 hover:text-sky-200 transition-colors cursor-pointer emil-press"
+                    title="Download verifiable NemoTrace audit archive (.nemotrace)"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Export .nemotrace</span>
+                  </button>
+                )}
+              </div>
+              <WorkflowTraceDrawer items={timeline} maxHeight="180px" className="nemoir-trace-dark" />
             </div>
           )}
         </div>
