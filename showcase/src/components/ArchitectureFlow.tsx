@@ -30,12 +30,12 @@ export const ArchitectureFlow: React.FC = () => {
     {
       id: 'nemoir',
       stepNum: '02',
-      name: 'NemoIR Harness',
-      role: 'Wasm Orchestrator',
+      name: 'NemoIR Runtime',
+      role: 'Compiled .nemo IR',
       x: 235,
       y: 130,
-      summary: 'A fast compiled WebAssembly harness coordinates the search steps and enforces memory safety so your browser never freezes.',
-      liveData: 'State: Planning • NemoIR Token Budget: 4,096 safe'
+      summary: 'JIT-compiles codeRetrieval.nemo via WebAssembly with SHA-256 provenance, enforcing localhost-only http.fetch egress policies and structured state transitions.',
+      liveData: 'Workflow: SearchingAST → EnrichCallees • Local-only policy'
     },
     {
       id: 'lancedb',
@@ -45,7 +45,7 @@ export const ArchitectureFlow: React.FC = () => {
       x: 425,
       y: 65,
       summary: 'Scans your locally stored vector database for files that semantically match the meaning of your question.',
-      liveData: 'Matched: sessions.py (similarity 0.84)'
+      liveData: 'Matched: sessions.py (repo-scoped search)'
     },
     {
       id: 'treesitter',
@@ -54,7 +54,7 @@ export const ArchitectureFlow: React.FC = () => {
       role: 'Syntax Parser',
       x: 425,
       y: 195,
-      summary: 'Parses the actual Python grammar to extract the complete, intact function node without cutting through signatures or decorators.',
+      summary: 'Parses the actual Python grammar to extract complete, intact function and class nodes with decorators, docstrings, and base classes.',
       liveData: 'Intact: HTTPAdapter.send (Lines 728–765)'
     },
     {
@@ -64,28 +64,28 @@ export const ArchitectureFlow: React.FC = () => {
       role: 'Dependency Resolver',
       x: 615,
       y: 130,
-      summary: 'Automatically follows how functions connect across modules: traces callers, helper utilities, and parent classes.',
+      summary: 'Enriches 1-hop callees and inheritance links across modules while scaling AST context budgets to the active SLM tier.',
       liveData: 'Resolved: sessions.py -> adapters.py -> pool'
     },
     {
       id: 'webgpu',
       stepNum: '06',
-      name: 'WebGPU AI Model',
-      role: 'Local SLM Engine',
+      name: 'WebGPU Multi-SLM',
+      role: 'Web Worker Engine',
       x: 800,
       y: 130,
-      summary: 'Executes the AI model directly against your device graphics card (GPU) shaders to write the explanation with zero cloud leaks.',
-      liveData: 'Running Qwen2.5-Coder locally on GPU'
+      summary: 'Executes your chosen local SLM (Qwen2.5-Coder 0.5B–7B, Llama 3.2, Phi-3.5) inside a dedicated Web Worker with hardware-fit checks and zero cloud calls.',
+      liveData: 'Web Worker active • Curated WebGPU SLM + retry validation'
     },
     {
       id: 'workspace',
       stepNum: '07',
-      name: 'Split-Pane UI',
-      role: 'Code & Explanation',
+      name: 'IDE & 3D Strata',
+      role: 'Code, Trace & Map',
       x: 970,
       y: 130,
-      summary: 'Presents the AI\'s compiler-accurate architectural explanation side-by-side with the verified, syntax-highlighted source code.',
-      liveData: 'Explanation ready • Line-numbered code synced'
+      summary: 'Presents cited explanations alongside syntax-highlighted AST nodes, an interactive Three.js 3D Strata Map, and verifiable .nemotrace audit exports.',
+      liveData: 'Citations synced • 3D Strata & .nemotrace ready'
     }
   ];
 

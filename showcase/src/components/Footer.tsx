@@ -73,8 +73,8 @@ export const Footer: React.FC = () => {
             <ul className="space-y-2.5 text-[#dad0a7] font-mono text-xs">
               <li>Final Year Project (FYP)</li>
               <li>Pure Browser (React 19 / Vite 6)</li>
-              <li>WebGPU SLM (Qwen2.5-Coder)</li>
-              <li>NemoIR Wasm Loop Governor</li>
+              <li>Curated WebGPU SLMs (Qwen / Llama / Phi)</li>
+              <li>Compiled NemoIR IR &amp; .nemotrace</li>
               <li>Zero External Cloud Transmission</li>
             </ul>
           </div>

@@ -38,11 +38,11 @@ export const ArchitecturePillars: React.FC = () => {
     },
     {
       number: '04',
-      simpleTitle: 'Fast & Crash-Proof in Your Browser',
+      simpleTitle: 'Policy-Guarded & Auditable in Browser',
       techTitle: 'Deterministic Wasm Agentic Loop',
       simpleDescription:
-        'Prevents the AI from getting stuck in endless thinking loops or freezing your web browser, using a fast NemoIR WebAssembly harness with a strict 4,096 token safety cap.',
-      impactHighlight: 'NemoIR Wasm protects browser memory with strict token caps'
+        'Compiles your retrieval graph to WebAssembly Workflow IR (@nemoir/compiler-wasm), enforcing localhost-only network egress policies, semantic output retries, and downloadable .nemotrace execution audits inside a dedicated Web Worker.',
+      impactHighlight: 'Compiled .nemo IR + localhost egress guard + .nemotrace export'
     }
   ];
 

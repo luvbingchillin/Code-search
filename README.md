@@ -1,38 +1,43 @@
 # Generative Code Retrieval: Search Engine for Open Source Software
 
-An autonomous, privacy-first developer onboarding tool that retrieves and explains Python codebase architectures using Edge AI. 
+An autonomous, privacy-first developer onboarding tool that retrieves, visualizes, and explains Python codebase architectures using local Edge AI.
 
 This project evolved from the CodeOrient baseline to solve its three critical flaws: semantic fragmentation, cloud latency, and lack of data privacy.
 
 ## Features
 
-- **100% Edge-Computed Privacy**: Zero cloud API dependencies. All inference, AST embedding, and vector retrieval execute locally on user hardware.
-- **Dual-Tier WebGPU SLM Architecture**:
-  - `⚡ Turbo 0.5B` (`Qwen2.5-Coder-0.5B`): Ultra-fast ~3–5s inference for rapid exploration.
-  - `🎯 Precision 1.5B` (`Qwen2.5-Coder-1.5B`): Deep multi-hop technical reasoning.
-  - One-click tier switching directly from the header with background WGSL compute shader warmup (Time to First Token < 1.5s).
-- **Structural AST-Driven Ingestion**: Tree-sitter Python parser extracting complete function/class nodes with decorators, docstrings, and call-graph metadata to eliminate semantic fragmentation.
-- **Index-Time Architecture Manifests**: Pre-computed architectural summaries delivering instant (< 5ms) codebase overview retrieval for `/overview` queries.
-- **Autonomous Multi-Hop Retrieval**: The agent traverses internal dependency call graphs, enabling users to click AST badge references and navigate deep call stacks.
-- **Deterministic Agentic Loop**: WebAssembly workflows (`@nemoir/compiler-wasm`) coordinate the ReAct loop (`Thinking` $\to$ `Searching AST` $\to$ `Synthesizing` $\to$ `Complete`) with bounded token budgeting.
-- **Split-Pane Developer Workspace**: Neo-tactile brutalist interface featuring an interactive chat pane, dynamic query suggestions, a hierarchical file & symbol explorer, and a PrismJS AST code viewer with aligned file line numbers.
+- **100% Edge-Computed Privacy**: Zero cloud API dependencies. All local WebGPU LLM inference runs inside the browser via a dedicated Web Worker (`webllm.worker.ts`), while AST indexing, embeddings, and LanceDB search run on your local FastAPI service (`localhost:8000`) guarded by a declarative NemoIR `deny http.fetch` policy that permits only local/relative endpoints.
+- **Curated Multi-SLM WebGPU Runtime (`@nemoir/web-runtime`)**:
+  - Powered by `@nemoir/web-runtime`'s `createWebllmSession()` lifecycle manager with off-main-thread Web Worker inference.
+  - **Curated Coding Shortlist**: `Qwen2.5-Coder` (`0.5B` Turbo, `1.5B` Balanced default, `3B` Code Pro, `7B` Workstation), `Llama-3.2-3B-Instruct`, and `Phi-3.5-mini-instruct (1K)`—plus an optional **Show all WebLLM models** toggle to inspect the full prebuilt WebLLM LLM catalog.
+  - **Hardware Fit & Cache Control**: Pre-flight WebGPU probing (`shader-f16`, adapter info, `navigator.storage.estimate()`), hardware fit badges, OPFS/IndexedDB cached-model grouping, per-model & Clear-All cache deletion, corrupt-shard recovery (`retryLoad`), async WGSL warmup, and adaptive AST prompt/output token budgets (with `<think>` sanitization for reasoning models).
+- **Structural AST-Driven Ingestion**: Tree-sitter Python parser extracting complete function, async function, method, and class nodes with decorators, docstrings, base-class inheritance (`bases`), and call-graph metadata to eliminate semantic fragmentation.
+- **Index-Time Architecture Manifests**: Pre-computed architectural summaries stored per repository for instant (`< 5ms`) `/overview` retrieval.
+- **End-to-End Deterministic NemoIR Orchestration**:
+  - `@nemoir/compiler-wasm` JIT-compiles `codeRetrieval.nemo` (`target: 'web'`) with SHA-256 IR provenance (`irSha256`).
+  - `@nemoir/web-runtime` `WorkflowAgent` executes the 4-stage retrieval workflow (`SearchingAST` $\to$ `EnrichCallees` $\to$ `Synthesizing` / `EmptyFallback`) with `modelOutputValidators` semantic retries and structured event streaming.
+  - `@nemoir/web-ui` `WorkflowTraceDrawer` coalesces live stage/tool telemetry in the chat runner and supports verifiable `.nemotrace` ZIP audit archive export (`TraceRecorder`).
+- **Precision Dark Slate Developer Workspace & 3D Strata Map**: Split-pane developer IDE (`Inter` + `JetBrains Mono`) featuring interactive chat, hierarchical file/class/method Explorer (`class` $\to$ `method` nesting), interactive `Calls & Refs` relationship inspector (`Inherits`, `Subclasses`, `Methods`, `Called By`, `Calls`), PrismJS Python AST viewer, local folder upload indexing, and an interactive Three.js **3D Strata Map** (module-clustered CodeCity monoliths/pillars with directional call and inheritance arcs).
 
 ## Tech Stack
 
-**Frontend (Edge Inference & UI)**
+**Frontend (Developer IDE App — `frontend/`)**
 - **Core Framework**: React 19, TypeScript, Vite 6
-- **Styling**: TailwindCSS v4 with Neo-Tactile Brutalist Design Tokens (Phudu / Inter / JetBrains Mono)
-- **Edge Inference Engine**: `@mlc-ai/web-llm` (WebGPU quantized SLM execution)
-- **Agent Orchestration**: `@nemoir/compiler-wasm`, `@nemoir/web-runtime`, `@nemoir/web-ui`
-- **Code Visualization**: PrismJS (Python syntax highlighting with token-preserving keyword search)
-- **Automated Testing**: Vitest 3, React Testing Library (547 automated tests)
+- **Design System**: TailwindCSS v4 (**Precision Dark Slate IDE** — `Inter` & `JetBrains Mono`, `#070a12` obsidian canvas, Electric Sky `#38bdf8` primary/citation accent)
+- **Edge Inference Engine**: `@mlc-ai/web-llm` (WebGPU quantized SLM execution in Web Worker via `createWebllmSession`)
+- **Agent Orchestration & Trace Audit**: `@nemoir/compiler-wasm`, `@nemoir/web-runtime`, `@nemoir/web-ui`
+- **3D & Code Visualization**: Three.js (3D Strata Map) & PrismJS (Python syntax highlighting with search)
+- **Automated Testing**: Vitest 3, React Testing Library (**570 passed tests**)
 
-**Backend (Retrieval & Ingestion Engine)**
+**Backend (Retrieval & Ingestion Engine — `backend/`)**
 - **Language & Framework**: Python 3.12, FastAPI, Uvicorn
 - **AST Parser**: Tree-sitter (`tree-sitter-python`)
 - **Embeddings**: SentenceTransformers (`all-MiniLM-L6-v2`, 384 dimensions)
 - **Vector Storage**: LanceDB (primary columnar vector storage) & SQLite Vector Store (testing fallback)
-- **Automated Testing**: Pytest 9 (306 automated tests)
+- **Automated Testing**: Pytest 9 (**335 passed tests**)
+
+**Showcase Landing Page (`showcase/`)**
+- **Design System**: React 19 + TailwindCSS v4 (**Neo-Tactile Editorial Brutalism** — `Phudu` / `Inter` / `JetBrains Mono`, parchment `#f4f3eb`, forest moss `#0a1f10`, electric acid lime `#68f12b`), featuring interactive AST vs. naive chunking comparisons and empirical benchmark scorecards.
 
 ## Getting Started
 
@@ -46,11 +51,11 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
 ### Running the Backend Server
 1. Navigate to the backend directory and install dependencies:
    ```bash
-   pip install -r requirements.txt
+   pip install -r backend/requirements.txt
    ```
 2. Start the FastAPI retrieval server on port 8000:
    ```bash
-   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+   python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
    ```
    *(On startup, the server automatically initializes LanceDB at `data/lancedb` and pre-warms embedding weights.)*
 
@@ -71,7 +76,7 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
 ---
 
 ### Showcase & Interactive Demo Website
-A dedicated showcase website featuring the **Casino Roulette Table** theme, interactive AST vs. naive chunking comparisons, and benchmark scorecards is located in `showcase/`:
+A dedicated landing showcase in `showcase/` highlights Tree-sitter AST preservation vs. naive character chunking and the local pipeline:
 ```bash
 cd showcase
 npm install
@@ -82,16 +87,19 @@ npm run dev
 
 ## Testing & Quality Assurance
 
-CodeSeek AI features a comprehensive regression and adversarial test suite with **853 passed tests** across frontend and backend:
+Run the automated suites for frontend, showcase, and backend:
 
-- **Frontend Vitest Suite** (547 tests):
+- **Frontend Vitest Suite** (`frontend/`, **570 passed**):
   ```bash
-  cd frontend
-  npm test
+  npm --prefix frontend test -- --run
   ```
-- **Backend Pytest Suite** (306 tests):
+- **Showcase Vitest Suite** (`showcase/`, **7 passed**):
   ```bash
-  pytest backend/app/tests
+  npm --prefix showcase test -- --run
+  ```
+- **Backend Pytest Suite** (`backend/`, **335 passed**):
+  ```bash
+  pytest backend/app/tests -q
   ```
 
 ---
@@ -100,11 +108,13 @@ CodeSeek AI features a comprehensive regression and adversarial test suite with 
 
 1. **Connect & Index Codebases**:
    - Click the **Repositories** button in the header.
-   - Choose a pre-indexed codebase (`psf/requests`, `sample_codebase`) or enter a local filesystem directory to scan and ingest new Python source files.
-2. **Select Inference Model Tier**:
-   - In the header, toggle between `⚡ Turbo 0.5B` (recommended for ultra-fast exploration) and `🎯 Precision 1.5B` (for deep logic analysis).
-   - Click **WebLLM: Click to Load** to initialize the WebGPU engine.
+   - Choose a pre-indexed codebase (`psf/requests`, `sample_codebase`), browse a local folder from your file explorer to upload `.py` sources, or enter a local filesystem directory to ingest.
+2. **Select & Load an Edge SLM (Optional)**:
+   - Queries work immediately out of the box using live backend AST retrieval and deterministic summaries.
+   - Click the model picker in the header (e.g., `Qwen 1.5B`) to open the **Edge SLM Model Manager**, compare curated coding SLMs or the full WebLLM catalog, inspect hardware fit and browser cache status, or clear cached shards.
+   - Click **WebLLM: Offline → Click to Load** to initialize your chosen model on WebGPU.
 3. **Query Code Architecture**:
-   - Ask overview questions (e.g. *"what does this codebase do"*, `"/overview"`) or specific logic questions (e.g. *"How does Session.send handle retries?"*).
-4. **Inspect Structural AST**:
-   - The right-hand pane renders exact syntax-highlighted AST functions and classes, with docstrings, decorators, parameters, and interactive callee navigation badges.
+   - Ask overview questions (e.g., *"what does this codebase do"*, `"/overview"`) or targeted logic questions (e.g., *"How does Session.send handle retries?"*).
+   - Expand the **NemoIR Workflow Trace** drawer on any active or completed run and export the verifiable `.nemotrace` ZIP audit archive.
+4. **Inspect AST & 3D Strata Map**:
+   - The right-hand pane renders syntax-highlighted Python definitions, hierarchical file/class/method trees, clickable `Calls & Refs` relationships, and the interactive Three.js **3D Strata Map**.

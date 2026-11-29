@@ -97,7 +97,7 @@ export const Hero: React.FC = () => {
             </div>
             <div className="flex items-center space-x-2 text-[11px] text-[#68f12b] font-bold">
               <span className="w-2 h-2 rounded-full bg-[#68f12b] animate-pulse" />
-              <span>Qwen2.5-Coder • WebGPU Active</span>
+              <span>Multi-SLM Worker • WebGPU Active</span>
             </div>
           </div>
 
@@ -110,7 +110,7 @@ export const Hero: React.FC = () => {
                   ReAct Agent State Loop
                 </span>
                 <span className="px-2 py-0.5 rounded bg-[#143520] text-[#68f12b] text-[11px] font-bold border border-[#68f12b]/30">
-                  NemoIR Wasm
+                  NemoIR Workflow IR
                 </span>
               </div>
 
@@ -119,30 +119,30 @@ export const Hero: React.FC = () => {
                 <div className="p-2.5 rounded-xl bg-[#0d2614] border border-[#dad0a7]/20">
                   <div className="flex items-center space-x-2 text-[#68f12b] font-bold mb-1 text-[11px]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#68f12b]" />
-                    <span>01. Thinking (Query Decomposition)</span>
+                    <span>01. Thinking (Query &amp; Policy Gate)</span>
                   </div>
                   <p className="text-[11px] text-[#dad0a7] font-sans">
-                    Extracted intent: Locate routing initialization logic and path parameter parsing.
+                    Compiled `.nemo` IR validates stage transitions and enforces a localhost-only `http.fetch` policy before querying.
                   </p>
                 </div>
 
                 <div className="p-2.5 rounded-xl bg-[#0d2614] border border-[#dad0a7]/20">
                   <div className="flex items-center space-x-2 text-[#68f12b] font-bold mb-1 text-[11px]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#68f12b]" />
-                    <span>02. Searching AST (Vector & Grammar)</span>
+                    <span>02. Searching AST (LanceDB + 1-Hop Callees)</span>
                   </div>
                   <p className="text-[11px] text-[#dad0a7] font-sans">
-                    LanceDB 0.84 cosine match + Tree-sitter node extraction: <code className="text-[#68f12b]">APIRoute.__init__</code> (Lines 52–98, 24ms).
+                    Tree-sitter node retrieval + call-graph enrichment: <code className="text-[#68f12b]">APIRoute.__init__</code> (Lines 52–98, ~24ms).
                   </p>
                 </div>
 
                 <div className="p-2.5 rounded-xl bg-[#0d2614] border border-[#68f12b]/40 shadow-inner">
                   <div className="flex items-center space-x-2 text-[#68f12b] font-bold mb-1 text-[11px]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#68f12b] animate-pulse" />
-                    <span>03. Explaining (NemoIR Wasm Harness)</span>
+                    <span>03. Explaining (NemoIR WorkflowAgent)</span>
                   </div>
                   <p className="text-[11px] text-[#dad0a7] font-sans">
-                    NemoIR enforces a safe 4,096 token cap while WebGPU generates a compiler-accurate explanation with zero cloud calls.
+                    NemoIR validates structured output and records a `.nemotrace` audit bundle while your selected WebGPU SLM synthesizes in a dedicated Web Worker.
                   </p>
                 </div>
               </div>
