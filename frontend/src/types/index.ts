@@ -75,6 +75,8 @@ export type ChatSynthesisMode = 'slm' | 'ast-search' | 'chat' | 'no-match' | 'sy
 
 export type InputQueryMode = 'search' | 'chat';
 
+export type InspectorMode = 'closed' | 'source' | 'strata';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';

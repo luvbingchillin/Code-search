@@ -3,8 +3,7 @@ import React, { useState } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
-import { CodeViewerPane } from '../components/viewer/CodeViewerPane';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { ASTMetadataInspector } from '../components/viewer/ASTMetadataInspector';
 import { apiClient } from '../services/apiClient';
 import { AstCodeChunk } from '../types';
@@ -96,13 +95,18 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
    * Suite 1: onSelectCall Prop Plumbing and Defensive Fallback in CodeViewerContainer & CodeViewerPane
    * ========================================================================= */
   describe('Suite 1: onSelectCall Prop Plumbing and Defensive Fallback', () => {
-    it('1.1 forwards onSelectCall when provided to CodeViewerContainer', async () => {
+    it('1.1 forwards onSelectCall when provided to EvidenceInspector', async () => {
       const user = userEvent.setup();
       const mockOnSelectCall = vi.fn();
       const mockOnSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha, chunkBeta]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={mockOnSelectChunk}
@@ -121,17 +125,21 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
 
       expect(mockOnSelectCall).toHaveBeenCalledTimes(1);
       expect(mockOnSelectCall).toHaveBeenCalledWith('check_fuel');
-      // Because onSelectCall was provided, onSelectChunk fallback is NOT invoked directly by container
       expect(mockOnSelectChunk).not.toHaveBeenCalled();
     });
 
-    it('1.2 works identically via CodeViewerPane re-export alias', async () => {
+    it('1.2 works identically when switching inspector chunks dynamically', async () => {
       const user = userEvent.setup();
       const mockOnSelectCall = vi.fn();
       const mockOnSelectChunk = vi.fn();
 
       render(
-        <CodeViewerPane
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha, chunkBeta]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={mockOnSelectChunk}
@@ -151,7 +159,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       const mockOnSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha, chunkBeta]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={mockOnSelectChunk}
@@ -171,7 +184,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       const mockOnSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha, chunkGamma]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={mockOnSelectChunk}
@@ -179,7 +197,6 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       );
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      // chunkAlpha calls 'self.verify_ignition', chunkGamma identifier is 'verify_ignition'
       const selfCallBadge = screen.getByTestId('call-badge-self.verify_ignition');
       await user.click(selfCallBadge);
 
@@ -192,7 +209,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       const mockOnSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha, chunkDelta]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={mockOnSelectChunk}
@@ -217,7 +239,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       };
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkWithUnknownCall]}
           selectedChunkId={chunkWithUnknownCall.id}
           onSelectChunk={mockOnSelectChunk}
@@ -233,15 +260,14 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
   });
 
   /* =========================================================================
-   * Suite 2: Active Tab Selection and Code Display View Updates upon Call Badge Click
+   * Suite 2: Active Selection and Code Display View Updates upon Call Badge Click
    * ========================================================================= */
-  describe('Suite 2: Active Tab Selection and Code Display View Updates', () => {
-    // Harness component simulating stateful container parent
+  describe('Suite 2: Active Selection and Code Display View Updates', () => {
     const InteractiveViewerHarness: React.FC<{
       initialChunks: AstCodeChunk[];
       initialSelectedId: string;
     }> = ({ initialChunks, initialSelectedId }) => {
-      const [chunks, setChunks] = useState<AstCodeChunk[]>(initialChunks);
+      const [chunks] = useState<AstCodeChunk[]>(initialChunks);
       const [selectedId, setSelectedId] = useState<string>(initialSelectedId);
 
       const handleSelectCall = (callIdentifier: string) => {
@@ -259,7 +285,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       };
 
       return (
-        <CodeViewerPane
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={chunks}
           selectedChunkId={selectedId}
           onSelectChunk={setSelectedId}
@@ -268,7 +299,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       );
     };
 
-    it('2.1 clicking call badge updates active tab selection and code display view (Local match)', async () => {
+    it('2.1 clicking call badge updates active selection and code display view (Local match)', async () => {
       const user = userEvent.setup();
 
       render(
@@ -278,11 +309,8 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
         />
       );
 
-      // Verify initial state: chunkAlpha is active
-      const tabAlpha = screen.getByTestId(`chunk-tab-${chunkAlpha.id}`);
-      const tabBeta = screen.getByTestId(`chunk-tab-${chunkBeta.id}`);
-      expect(tabAlpha).toHaveAttribute('aria-selected', 'true');
-      expect(tabBeta).toHaveAttribute('aria-selected', 'false');
+      const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(trailSelect.value).toBe(chunkAlpha.id);
       expect(screen.getByText(/# Alpha code content/)).toBeInTheDocument();
 
       // Open inspector drawer
@@ -290,25 +318,25 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
 
       // Click on check_fuel call badge
-      const callBadge = screen.getByTestId('call-badge-check_fuel');
-      await user.click(callBadge);
+      await user.click(screen.getByTestId('call-badge-check_fuel'));
 
-      // Tab selection should update to chunkBeta
-      expect(tabAlpha).toHaveAttribute('aria-selected', 'false');
-      expect(tabBeta).toHaveAttribute('aria-selected', 'true');
-
-      // Code display view should update to chunkBeta's code
+      expect(trailSelect.value).toBe(chunkBeta.id);
       expect(screen.getByText(/# Beta code content/)).toBeInTheDocument();
       expect(screen.queryByText(/# Alpha code content/)).not.toBeInTheDocument();
     });
 
-    it('2.2 clicking call badge with fallback updates active tab and code display when onSelectCall is omitted', async () => {
+    it('2.2 clicking call badge with fallback updates active selection and code display when onSelectCall is omitted', async () => {
       const user = userEvent.setup();
 
       const FallbackViewerHarness: React.FC = () => {
         const [selectedId, setSelectedId] = useState<string>(chunkAlpha.id);
         return (
-          <CodeViewerPane
+          <EvidenceInspector
+            mode="source"
+            onChangeMode={vi.fn()}
+            onClose={vi.fn()}
+            isExpanded={false}
+            onToggleExpand={vi.fn()}
             chunks={[chunkAlpha, chunkBeta]}
             selectedChunkId={selectedId}
             onSelectChunk={setSelectedId}
@@ -318,13 +346,14 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
 
       render(<FallbackViewerHarness />);
 
-      expect(screen.getByTestId(`chunk-tab-${chunkAlpha.id}`)).toHaveAttribute('aria-selected', 'true');
+      const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(trailSelect.value).toBe(chunkAlpha.id);
       expect(screen.getByText(/# Alpha code content/)).toBeInTheDocument();
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
       await user.click(screen.getByTestId('call-badge-check_fuel'));
 
-      expect(screen.getByTestId(`chunk-tab-${chunkBeta.id}`)).toHaveAttribute('aria-selected', 'true');
+      expect(trailSelect.value).toBe(chunkBeta.id);
       expect(screen.getByText(/# Beta code content/)).toBeInTheDocument();
     });
 
@@ -386,9 +415,11 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('connect-repo-btn'));
       const openBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openBtn);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${chunkWithExternalCall.id}`)).toBeInTheDocument();
+        const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+        expect(sel.value).toBe(chunkWithExternalCall.id);
       });
 
       // Verify initial code view
@@ -402,15 +433,14 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       const callBadge = screen.getByTestId('call-badge-verify_system_clock');
       await user.click(callBadge);
 
-      // Wait for lookupEntity to resolve and new tab to be added
+      // Wait for lookupEntity to resolve and new option to be selected
       await waitFor(() => {
         expect(lookupSpy).toHaveBeenCalledWith('verify_system_clock');
       });
 
       await waitFor(() => {
-        const newTab = screen.getByTestId(`chunk-tab-${externalCallee.id}`);
-        expect(newTab).toBeInTheDocument();
-        expect(newTab).toHaveAttribute('aria-selected', 'true');
+        const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+        expect(sel.value).toBe(externalCallee.id);
       });
 
       // Code view should now show the newly fetched code
@@ -419,7 +449,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       });
     });
 
-    it('2.4 App handles lookupEntity rejection gracefully without breaking UI or active tabs', async () => {
+    it('2.4 App handles lookupEntity rejection gracefully without breaking UI or active selection', async () => {
       const user = userEvent.setup();
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -452,9 +482,11 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('connect-repo-btn'));
       const openBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openBtn);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${chunkWithBrokenCall.id}`)).toBeInTheDocument();
+        const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+        expect(sel.value).toBe(chunkWithBrokenCall.id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
@@ -467,8 +499,8 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
         expect(warnSpy).toHaveBeenCalled();
       });
 
-      // Existing tab remains active and UI does not crash
-      expect(screen.getByTestId(`chunk-tab-${chunkWithBrokenCall.id}`)).toHaveAttribute('aria-selected', 'true');
+      // Existing selection remains active and UI does not crash
+      expect((screen.getByTestId('definition-trail-select') as HTMLSelectElement).value).toBe(chunkWithBrokenCall.id);
       expect(screen.getByText(/# Unbroken code/)).toBeInTheDocument();
 
       warnSpy.mockRestore();
@@ -479,11 +511,16 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
    * Suite 3: ASTMetadataInspector Open/Close Toggle Smoothness & Section Rendering
    * ========================================================================= */
   describe('Suite 3: ASTMetadataInspector Open/Close Toggle Smoothness', () => {
-    it('3.1 toggles open and closed via CodeViewerHeader button', async () => {
+    it('3.1 toggles open and closed via EvidenceInspector header button', async () => {
       const user = userEvent.setup();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={vi.fn()}
@@ -509,7 +546,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       const user = userEvent.setup();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkAlpha]}
           selectedChunkId={chunkAlpha.id}
           onSelectChunk={vi.fn()}
@@ -521,7 +563,9 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
 
       // Click Close button inside drawer
-      const closeBtn = screen.getByRole('button', { name: /close/i });
+      const closeBtn = within(screen.getByTestId('ast-metadata-inspector')).getByRole('button', {
+        name: /close/i,
+      });
       await user.click(closeBtn);
 
       expect(screen.queryByTestId('ast-metadata-inspector')).not.toBeInTheDocument();
@@ -575,7 +619,12 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       const DynamicChunkHarness: React.FC = () => {
         const [selectedId, setSelectedId] = useState<string>(chunkAlpha.id);
         return (
-          <CodeViewerContainer
+          <EvidenceInspector
+            mode="source"
+            onChangeMode={vi.fn()}
+            onClose={vi.fn()}
+            isExpanded={false}
+            onToggleExpand={vi.fn()}
             chunks={[chunkAlpha, chunkGamma]}
             selectedChunkId={selectedId}
             onSelectChunk={setSelectedId}
@@ -591,9 +640,8 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       expect(screen.getByText('Calls (3):')).toBeInTheDocument();
       expect(screen.getByText('File Imports (3):')).toBeInTheDocument();
 
-      // Switch to chunkGamma via tab click (chunkGamma has 0 calls, 0 imports)
-      const gammaTab = screen.getByTestId(`chunk-tab-${chunkGamma.id}`);
-      await user.click(gammaTab);
+      // Switch to chunkGamma via selector
+      await user.selectOptions(screen.getByTestId('definition-trail-select'), chunkGamma.id);
 
       // Inspector remains open and updates smoothly
       const inspector = screen.getByTestId('ast-metadata-inspector');
@@ -701,9 +749,10 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('connect-repo-btn'));
       const openBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openBtn);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${chunkEmptyLookup.id}`)).toBeInTheDocument();
+        expect((screen.getByTestId('definition-trail-select') as HTMLSelectElement).value).toBe(chunkEmptyLookup.id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
@@ -712,7 +761,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(badge);
 
       // Verify original chunk remains selected and active
-      expect(screen.getByTestId(`chunk-tab-${chunkEmptyLookup.id}`)).toHaveAttribute('aria-selected', 'true');
+      expect((screen.getByTestId('definition-trail-select') as HTMLSelectElement).value).toBe(chunkEmptyLookup.id);
     });
   });
 });

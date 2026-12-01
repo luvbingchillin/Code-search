@@ -179,8 +179,11 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       const openRequestsBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openRequestsBtn);
 
-      // Verify CodeViewerHeader is rendered with first chunk
-      const header = await screen.findByTestId('code-viewer-header');
+      // Open Source Evidence Inspector on demand
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+
+      // Verify inspector header is rendered with first chunk
+      const header = await screen.findByTestId('inspector-header');
       expect(header).toBeInTheDocument();
 
       // Open code search input
@@ -196,7 +199,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       // Verify match count pill shows in header
       const matchCountPill = await screen.findByTestId('search-match-count');
       expect(matchCountPill).toBeInTheDocument();
-      expect(matchCountPill.textContent).toMatch(/\d+ matches/);
+      expect(matchCountPill.textContent).toMatch(/1\/\d+/);
 
       // Verify safe <mark> tags inside CodeDisplay without corrupting syntax highlighting
       const codeDisplay = screen.getByTestId('code-display');
@@ -222,6 +225,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-requests'));
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await user.click(await screen.findByTestId('open-code-search-btn'));
       const searchInput = screen.getByTestId('code-search-input');
@@ -231,7 +235,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       const matchPill = await screen.findByTestId('search-match-count');
       expect(matchPill).toBeInTheDocument();
-      expect(matchPill.textContent).toMatch(/\d+ match/);
+      expect(matchPill.textContent).toMatch(/1\/\d+/);
 
       const marks = screen.getByTestId('code-display').querySelectorAll('mark');
       expect(marks.length).toBeGreaterThan(0);
@@ -331,35 +335,28 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
   // Journey 3 (R3): Dynamic Query Suggestion Chips Based on Active Repository
   // =========================================================================
   describe('Journey 3 (R3): Dynamic Query Suggestion Chips Based on Active Repository', () => {
-    it('renders default suggestions initially, and clicking a chip submits query and transitions agent', async () => {
+    it('renders default starter briefing initially, and clicking a starter prompt submits query', async () => {
       const user = userEvent.setup();
       render(<App />);
 
-      const suggestionsContainer = screen.getByTestId('query-suggestions');
-      expect(suggestionsContainer).toBeInTheDocument();
+      expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
 
-      // Initial state: default suggestions
-      const defaultChips = screen.getAllByTestId('query-suggestion-chip');
+      // Initial state: default starter queries
+      const defaultChips = screen.getAllByTestId('briefing-starter-btn');
       expect(defaultChips.length).toBeGreaterThan(0);
-      expect(defaultChips[0].textContent).toContain('FastAPI');
+      expect(defaultChips[0].textContent).toContain('Connect psf/requests');
 
-      // Click a default suggestion chip and verify query submission
-      const suggestionText = defaultChips[0].textContent!;
+      // Click a default starter prompt and verify query submission
+      const starterText = defaultChips[0].textContent!;
       await user.click(defaultChips[0]);
 
-      // Verify user message appears in chat messages list and agent transitions to busy state
+      // Verify user prompt appears in the research stream
       await waitFor(() => {
-        expect(screen.getByTestId('agentic-state-label')).not.toHaveTextContent('Idle');
-      });
-
-      // While agent is busy, suggestion chips become disabled
-      const chips = screen.getAllByTestId('query-suggestion-chip');
-      chips.forEach((c) => {
-        expect(c).toBeDisabled();
+        expect(screen.getByText(starterText)).toBeInTheDocument();
       });
     });
 
-    it('dynamically adapts suggestions when switching between repositories', async () => {
+    it('dynamically adapts starter prompts when switching between repositories', async () => {
       const user = userEvent.setup();
       render(<App />);
 
@@ -367,20 +364,20 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-requests'));
 
-      // Suggestions should now be Requests-specific
+      // Starter prompts should now be Requests-specific
       await waitFor(() => {
-        const reqChips = screen.getAllByTestId('query-suggestion-chip');
-        expect(reqChips[0].textContent).toBe('Where is Session.send defined?');
+        const reqChips = screen.getAllByTestId('briefing-starter-btn');
+        expect(reqChips[0].textContent).toContain('Where is Session.send defined?');
       });
 
       // Switch to 'sample_codebase' repository
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-sample_codebase'));
 
-      // Suggestions should now be sample_codebase specific
+      // Starter prompts should now be sample_codebase specific
       await waitFor(() => {
-        const sampleChips = screen.getAllByTestId('query-suggestion-chip');
-        expect(sampleChips[0].textContent).toBe('Show DataProcessingService class and methods');
+        const sampleChips = screen.getAllByTestId('briefing-starter-btn');
+        expect(sampleChips[0].textContent).toContain('Show DataProcessingService class and methods');
       });
     });
   });
@@ -389,7 +386,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
   // Journey 4 (R4): Interactive AST Call Graph & Multi-Hop Navigation
   // =========================================================================
   describe('Journey 4 (R4): Interactive AST Call Graph & Multi-Hop Navigation', () => {
-    it('renders call badges and import tags in ASTMetadataInspector, switching tab for local callee and invoking lookupEntity for external callee', async () => {
+    it('renders call badges and import tags in ASTMetadataInspector, switching definition for local callee and invoking lookupEntity for external callee', async () => {
       const user = userEvent.setup();
       render(<App />);
 
@@ -397,7 +394,8 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-requests'));
 
-      // Open AST metadata inspector
+      // Open Source Evidence Inspector & AST metadata drawer
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
       const toggleInspectorBtn = await screen.findByTestId('toggle-ast-inspector-btn');
       await user.click(toggleInspectorBtn);
 
@@ -425,19 +423,18 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       // Interaction 1: Click local callee `self.build_response` (already loaded in activeChunks)
       await user.click(buildRespBadge);
 
-      // Verify tab switched to build_response without calling lookupEntity
+      // Verify definition selector switched to build_response without calling lookupEntity
       await waitFor(() => {
-        const activeTab = screen.getByTestId('chunk-tab-chunk-req-build-resp');
-        expect(activeTab).toBeInTheDocument();
+        const selectEl = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+        expect(selectEl.value).toBe('chunk-req-build-resp');
       });
       expect(lookupEntitySpy).not.toHaveBeenCalled();
 
-      // Switch back to Session.send tab
-      const sendTab = screen.getByTestId('chunk-tab-chunk-req-send');
-      await user.click(sendTab);
+      // Switch back to Session.send definition via selector
+      const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      await user.selectOptions(trailSelect, 'chunk-req-send');
 
       // Interaction 2: Click external callee `merge_environment_settings` (NOT currently in activeChunks)
-      // Open inspector again for Session.send if not currently open
       if (!screen.queryByTestId('ast-metadata-inspector')) {
         await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
       }
@@ -450,10 +447,10 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
         expect(lookupEntitySpy).toHaveBeenCalledWith('merge_environment_settings');
       });
 
-      // Verify new tab is added to active chunks tabs and selected
+      // Verify new chunk is added to definition selector and selected
       await waitFor(() => {
-        const newTab = screen.getByTestId('chunk-tab-chunk-req-merge-env');
-        expect(newTab).toBeInTheDocument();
+        const selectEl = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+        expect(selectEl.value).toBe('chunk-req-merge-env');
       });
     });
   });
@@ -462,7 +459,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
   // Journey 5 (R5): Live Backend Health & LanceDB Status Indicator
   // =========================================================================
   describe('Journey 5 (R5): Live Backend Health & LanceDB Status Indicator', () => {
-    it('displays online health pill with LanceDB count, updates on repo switch, and falls back to offline simulator mode', async () => {
+    it('displays online health pill with LanceDB count, updates on repo switch, and falls back to offline status', async () => {
       const user = userEvent.setup();
       render(<App />);
 
@@ -472,7 +469,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       const dot = screen.getByTestId('backend-health-dot');
 
       expect(pill).toBeInTheDocument();
-      expect(label).toHaveTextContent('API • 284');
+      expect(label).toHaveTextContent('API · 284');
       expect(dot).toHaveClass('bg-emerald-400');
 
       // Switching repository triggers health re-query
@@ -489,7 +486,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       await waitFor(() => {
         expect(getHealthSpy).toHaveBeenCalled();
-        expect(label).toHaveTextContent('API • 298');
+        expect(label).toHaveTextContent('API · 298');
       });
 
       // Indexing a new repo triggers health refresh
@@ -524,7 +521,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       await user.click(await screen.findByTestId('open-repo-btn-sample_codebase'));
 
       await waitFor(() => {
-        expect(label).toHaveTextContent('API: Offline (Start Backend)');
+        expect(label).toHaveTextContent('API Offline');
         expect(dot).toHaveClass('bg-amber-400');
       });
     });

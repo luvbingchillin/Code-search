@@ -1,36 +1,41 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import App from '../App';
 
-describe('SplitPaneLayout Acceptance Suite', () => {
-  it('renders the split-pane layout container', () => {
+describe('StudioShell Layout & Progressive Workspace Suite', () => {
+  it('renders the calm studio shell with topbar and centered research canvas', () => {
     render(<App />);
-    const layoutContainer = screen.getByTestId('split-pane-layout');
-    expect(layoutContainer).toBeInTheDocument();
+    expect(screen.getByTestId('studio-topbar')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-shell')).toBeInTheDocument();
+    expect(screen.getByTestId('research-canvas')).toBeInTheDocument();
   });
 
-  it('renders the left chat pane with chat input, suggestions, and banner', () => {
+  it('renders starter briefing and research composer with closed inspector by default', () => {
     render(<App />);
-    const chatPane = screen.getByTestId('chat-pane');
-    expect(chatPane).toBeInTheDocument();
+    expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
     expect(screen.getByTestId('chat-input-textarea')).toBeInTheDocument();
     expect(screen.getByTestId('chat-send-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('agentic-loop-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-mode-selector')).toBeInTheDocument();
+
+    // Progressive disclosure: Files rail and Evidence Inspector start closed
+    expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 
-  it('renders the right code viewer pane with header and code display area', () => {
+  it('opens Source Evidence Inspector, 3D Atlas, and Files rail on topbar toggle clicks', async () => {
+    const user = userEvent.setup();
     render(<App />);
-    const codeViewerPane = screen.getByTestId('code-viewer-pane');
-    expect(codeViewerPane).toBeInTheDocument();
-    expect(screen.getByTestId('code-viewer-header')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('toggle-files-rail-btn'));
+    expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
+    expect(screen.getByTestId('repo-file-tree')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+    expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
     expect(screen.getByTestId('code-display')).toBeInTheDocument();
-  });
 
-  it('maintains split-pane structure across viewport dimensions', () => {
-    render(<App />);
-    const leftPane = screen.getByTestId('chat-pane');
-    const rightPane = screen.getByTestId('code-viewer-pane');
-    expect(leftPane).toBeInTheDocument();
-    expect(rightPane).toBeInTheDocument();
+    await user.click(screen.getByTestId('toggle-atlas-inspector-btn'));
+    expect(screen.getByTestId('toggle-atlas-inspector-btn')).toHaveAttribute('aria-pressed', 'true');
   });
 });

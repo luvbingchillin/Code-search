@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
-import { Header } from '../components/layout/Header';
+import { StudioTopbar } from '../components/studio/StudioTopbar';
 import { App } from '../App';
 import { apiClient, HealthResponse } from '../services/apiClient';
 import { UseWebLLMReturn, UseNemoIRReturn, AgentStatus, RepositoryItem } from '../types';
@@ -61,7 +61,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     vi.spyOn(apiClient, 'getHealth').mockResolvedValue(healthData);
 
     render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -72,16 +72,16 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthPill).toBeInTheDocument();
 
     const healthLabel = screen.getByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API • 284');
+    expect(healthLabel).toHaveTextContent('API · 284');
 
     const healthDot = screen.getByTestId('backend-health-dot');
     expect(healthDot.className).toContain('bg-emerald-400');
     expect(healthDot.className).not.toContain('animate-pulse');
 
-    // Precision Dark Slate IDE status tokens
-    expect(healthPill.className).toContain('bg-emerald-950/50');
-    expect(healthPill.className).toContain('text-emerald-300');
-    expect(healthPill.className).toContain('border-emerald-600/70');
+    // Calm Precision Studio healthy surface tokens
+    expect(healthPill.className).toContain('bg-[#0c111d]');
+    expect(healthPill.className).toContain('text-slate-300');
+    expect(healthPill.className).toContain('border-slate-800');
   });
 
   it('renders online status pill when backend returns status "ok" and handles undefined total_chunks as 0', async () => {
@@ -94,7 +94,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     vi.spyOn(apiClient, 'getHealth').mockResolvedValue(healthData);
 
     render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -102,17 +102,17 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     const healthLabel = await screen.findByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API • 0');
+    expect(healthLabel).toHaveTextContent('API · 0');
 
     const healthDot = screen.getByTestId('backend-health-dot');
     expect(healthDot.className).toContain('bg-emerald-400');
   });
 
-  it('renders offline status pill with API: Offline (Start Backend) when getHealth() rejects', async () => {
+  it('renders offline status pill with API Offline when getHealth() rejects', async () => {
     vi.spyOn(apiClient, 'getHealth').mockRejectedValue(new Error('Connection refused: localhost:8000'));
 
     render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -120,12 +120,12 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     const healthLabel = await screen.findByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API: Offline (Start Backend)');
+    expect(healthLabel).toHaveTextContent('API Offline');
 
     const healthPill = screen.getByTestId('backend-health-pill');
     expect(healthPill.className).toContain('bg-amber-950/50');
     expect(healthPill.className).toContain('text-amber-300');
-    expect(healthPill.className).toContain('border-amber-600/70');
+    expect(healthPill.className).toContain('border-amber-600/60');
 
     const healthDot = screen.getByTestId('backend-health-dot');
     expect(healthDot.className).toContain('bg-amber-400');
@@ -143,7 +143,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     vi.spyOn(apiClient, 'getHealth').mockResolvedValue(degradedData);
 
     render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -151,7 +151,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     const healthLabel = await screen.findByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API: Offline (Start Backend)');
+    expect(healthLabel).toHaveTextContent('API Offline');
 
     const healthPill = screen.getByTestId('backend-health-pill');
     expect(healthPill.className).toContain('bg-amber-950/50');
@@ -176,7 +176,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
     const { rerender } = render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -185,12 +185,12 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     const healthLabel = await screen.findByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API • 10');
+    expect(healthLabel).toHaveTextContent('API · 10');
     expect(getHealthSpy).toHaveBeenCalledTimes(1);
 
     // Increment trigger to simulate post-indexing event
     rerender(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -200,7 +200,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
 
     await waitFor(() => {
       expect(getHealthSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 125');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API · 125');
     });
   });
 
@@ -237,7 +237,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     };
 
     const { rerender } = render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -246,13 +246,13 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 50');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API · 50');
     });
     expect(getHealthSpy).toHaveBeenCalledTimes(1);
 
     // Switch repo
     rerender(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -262,7 +262,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
 
     await waitFor(() => {
       expect(getHealthSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 284');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API · 284');
     });
   });
 
@@ -279,7 +279,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
     const { rerender } = render(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -288,12 +288,12 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API: Offline (Start Backend)');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API Offline');
     });
 
     // Trigger refresh after backend comes online
     rerender(
-      <Header
+      <StudioTopbar
         webLLM={mockWebLLM}
         nemoIR={mockNemoIR}
         agentStatus={mockAgentStatus}
@@ -302,12 +302,11 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 99');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API · 99');
     });
   });
 
   it('integrates cleanly in full App component and mounts live health indicator', async () => {
-    const user = userEvent.setup();
     const getHealthSpy = vi.spyOn(apiClient, 'getHealth').mockResolvedValue({
       status: 'healthy',
       vector_db: 'lancedb',
@@ -322,17 +321,17 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthPill).toBeInTheDocument();
 
     const healthLabel = screen.getByTestId('backend-health-label');
-    expect(healthLabel).toHaveTextContent('API • 284');
+    expect(healthLabel).toHaveTextContent('API · 284');
 
     expect(getHealthSpy).toHaveBeenCalled();
   });
 
-  it('renders active SLM short label on model-picker-btn once (without duplicate model-indicator-badge) and invokes onOpenModelManager on click', async () => {
+  it('renders active SLM short label on model-picker-btn once and invokes onOpenModelManager on click', async () => {
     const user = userEvent.setup();
     const openModelManagerSpy = vi.fn();
 
     const { rerender } = render(
-      <Header
+      <StudioTopbar
         webLLM={{
           ...mockWebLLM,
           currentModel: 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
@@ -352,7 +351,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(openModelManagerSpy).toHaveBeenCalledTimes(1);
 
     rerender(
-      <Header
+      <StudioTopbar
         webLLM={{
           ...mockWebLLM,
           currentModel: 'Llama-3.2-3B-Instruct-q4f16_1-MLC',
@@ -375,7 +374,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       vi.spyOn(apiClient, 'getHealth').mockResolvedValue(malformed);
 
       render(
-        <Header
+        <StudioTopbar
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
@@ -383,7 +382,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       );
 
       const healthLabel = await screen.findByTestId('backend-health-label');
-      expect(healthLabel).toHaveTextContent('API • 0');
+      expect(healthLabel).toHaveTextContent('API · 0');
       const healthDot = screen.getByTestId('backend-health-dot');
       expect(healthDot.className).toContain('bg-emerald-400');
     });
@@ -396,7 +395,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       vi.spyOn(apiClient, 'getHealth').mockResolvedValue(upperCaseStatus);
 
       render(
-        <Header
+        <StudioTopbar
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
@@ -404,7 +403,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       );
 
       const healthLabel = await screen.findByTestId('backend-health-label');
-      expect(healthLabel).toHaveTextContent('API: Offline (Start Backend)');
+      expect(healthLabel).toHaveTextContent('API Offline');
       const healthPill = screen.getByTestId('backend-health-pill');
       expect(healthPill.className).toContain('bg-amber-950/50');
     });
@@ -445,7 +444,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
       const { rerender } = render(
-        <Header
+        <StudioTopbar
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
@@ -455,7 +454,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
 
       act(() => {
         rerender(
-          <Header
+          <StudioTopbar
             webLLM={mockWebLLM}
             nemoIR={mockNemoIR}
             agentStatus={mockAgentStatus}
@@ -465,11 +464,11 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
       await waitFor(() => {
-        expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 999');
+        expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API · 999');
       });
     });
 
-    it('preserves backend health pill across layout pane minimize/restore toggles', async () => {
+    it('preserves backend health pill across studio workspace rail & inspector toggles', async () => {
       vi.spyOn(apiClient, 'getHealth').mockResolvedValue({
         status: 'healthy',
         vector_db: 'lancedb',
@@ -479,12 +478,12 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
       const { rerender } = render(
-        <Header
+        <StudioTopbar
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
-          isChatMinimized={false}
-          isCodeMinimized={false}
+          isFilesOpen={false}
+          inspectorMode="closed"
         />
       );
 
@@ -493,17 +492,17 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       });
 
       rerender(
-        <Header
+        <StudioTopbar
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
-          isChatMinimized={true}
-          isCodeMinimized={false}
+          isFilesOpen={true}
+          inspectorMode="source"
         />
       );
 
       expect(screen.getByTestId('backend-health-pill')).toBeInTheDocument();
-      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API • 284');
+      expect(screen.getByTestId('backend-health-label')).toHaveTextContent('API · 284');
     });
   });
 });

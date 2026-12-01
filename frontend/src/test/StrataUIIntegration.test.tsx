@@ -1,11 +1,49 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import React, { useState } from 'react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
-import { CodeViewerHeader } from '../components/viewer/CodeViewerHeader';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { mockAstChunks } from './fixtures/mockData';
 import { apiClient } from '../services/apiClient';
 import { getMockStrataGraph } from '../services/mockStrataData';
+import { AstCodeChunk } from '../types';
+
+const InspectorHarness: React.FC<{
+  chunks?: AstCodeChunk[];
+  selectedChunkId?: string | null;
+  onSelectChunk?: (id: string) => void;
+  activeRepoId?: string | null;
+  citedChunks?: string[];
+  initialMode?: 'source' | 'strata';
+  onModeChanged?: (mode: 'source' | 'strata') => void;
+}> = ({
+  chunks = mockAstChunks,
+  selectedChunkId = mockAstChunks[0].id,
+  onSelectChunk = () => {},
+  activeRepoId,
+  citedChunks,
+  initialMode = 'source',
+  onModeChanged,
+}) => {
+  const [mode, setMode] = useState<'source' | 'strata'>(initialMode);
+  return (
+    <EvidenceInspector
+      mode={mode}
+      onChangeMode={(next) => {
+        setMode(next);
+        onModeChanged?.(next);
+      }}
+      onClose={vi.fn()}
+      isExpanded={false}
+      onToggleExpand={vi.fn()}
+      chunks={chunks}
+      selectedChunkId={selectedChunkId}
+      onSelectChunk={onSelectChunk}
+      activeRepoId={activeRepoId}
+      citedChunks={citedChunks}
+    />
+  );
+};
 
 describe('3D Strata Code Dependency Model UI Integration Suite', () => {
   beforeEach(() => {
@@ -15,18 +53,11 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
     );
   });
 
-  describe('1. CodeViewerHeader View Mode Toggle', () => {
-    it('renders view mode toggle with Code View and 3D Strata Map buttons', () => {
-      const handleToggle = vi.fn();
-      render(
-        <CodeViewerHeader
-          chunk={mockAstChunks[0]}
-          viewMode="code"
-          onToggleViewMode={handleToggle}
-        />
-      );
+  describe('1. EvidenceInspector View Mode Toggle', () => {
+    it('renders view mode toggle with Source and 3D Strata buttons', () => {
+      render(<InspectorHarness />);
 
-      const toggle = screen.getByTestId('view-mode-toggle');
+      const toggle = screen.getByRole('group', { name: 'Inspector mode' });
       expect(toggle).toBeInTheDocument();
 
       const codeBtn = screen.getByTestId('view-mode-code-btn');
@@ -34,51 +65,33 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
 
       expect(codeBtn).toBeInTheDocument();
       expect(strataBtn).toBeInTheDocument();
-      expect(codeBtn).toHaveTextContent('Code View');
-      expect(strataBtn).toHaveTextContent('3D Strata Map');
+      expect(codeBtn).toHaveTextContent('Source');
+      expect(strataBtn).toHaveTextContent('3D Strata');
     });
 
-    it('invokes onToggleViewMode when clicking toggle buttons', async () => {
+    it('invokes onChangeMode when clicking toggle buttons', async () => {
       const user = userEvent.setup();
-      const handleToggle = vi.fn();
-      render(
-        <CodeViewerHeader
-          chunk={mockAstChunks[0]}
-          viewMode="code"
-          onToggleViewMode={handleToggle}
-        />
-      );
+      const handleMode = vi.fn();
+      render(<InspectorHarness onModeChanged={handleMode} />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
-      expect(handleToggle).toHaveBeenCalledWith('strata');
+      expect(handleMode).toHaveBeenCalledWith('strata');
 
       await user.click(screen.getByTestId('view-mode-code-btn'));
-      expect(handleToggle).toHaveBeenCalledWith('code');
+      expect(handleMode).toHaveBeenCalledWith('source');
     });
 
-    it('renders 3D Strata Architecture Map heading in header when viewMode is strata', () => {
-      render(
-        <CodeViewerHeader
-          chunk={mockAstChunks[0]}
-          viewMode="strata"
-          onToggleViewMode={() => {}}
-        />
-      );
+    it('sets aria-pressed correctly when mode is strata', () => {
+      render(<InspectorHarness initialMode="strata" />);
 
-      const filePathEl = screen.getByTestId('chunk-file-path');
-      expect(filePathEl).toHaveTextContent('3D Strata Architecture Map');
+      expect(screen.getByTestId('view-mode-code-btn')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('view-mode-strata-btn')).toHaveAttribute('aria-pressed', 'true');
     });
   });
 
-  describe('2. CodeViewerContainer View Switching & Rendering', () => {
-    it('defaults to code view rendering CodeDisplay', () => {
-      render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
-          onSelectChunk={() => {}}
-        />
-      );
+  describe('2. EvidenceInspector View Switching & Rendering', () => {
+    it('defaults to source view rendering CodeDisplay', () => {
+      render(<InspectorHarness />);
 
       expect(screen.getByTestId('code-display')).toBeInTheDocument();
       expect(screen.queryByTestId('strata-canvas')).not.toBeInTheDocument();
@@ -86,73 +99,50 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
 
     it('switches to 3D Strata view when clicking Strata Map toggle button', async () => {
       const user = userEvent.setup();
-      render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
-          onSelectChunk={() => {}}
-          activeRepoId="requests"
-        />
-      );
+      render(<InspectorHarness activeRepoId="requests" />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
 
-      // Strata view elements are rendered (lazy-loaded on first switch)
       expect(await screen.findByTestId('strata-canvas')).toBeInTheDocument();
       expect(screen.queryByTestId('code-display')).not.toBeInTheDocument();
 
-      // Displays mandatory call references label
       const label = screen.getByTestId('strata-call-reference-label');
       expect(label).toBeInTheDocument();
       expect(label).toHaveTextContent('Static Lexical Call References (Tree-sitter AST)');
     });
 
-    it('switches back to code view when clicking Code View toggle button', async () => {
+    it('switches back to source view when clicking Source toggle button', async () => {
       const user = userEvent.setup();
-      render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
-          onSelectChunk={() => {}}
-        />
-      );
+      render(<InspectorHarness />);
 
-      // Switch to strata
       await user.click(screen.getByTestId('view-mode-strata-btn'));
       expect(screen.getByTestId('strata-canvas')).toBeInTheDocument();
 
-      // Switch back to code
       await user.click(screen.getByTestId('view-mode-code-btn'));
       expect(screen.getByTestId('code-display')).toBeInTheDocument();
     });
   });
 
   describe('3. Agent Citation Highlighting in Strata View', () => {
-    it('illuminates cited nodes and dims unreferenced nodes in baseline moss', async () => {
+    it('illuminates cited nodes and dims unreferenced nodes in baseline slate', async () => {
       const user = userEvent.setup();
       render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
-          onSelectChunk={() => {}}
+        <InspectorHarness
           activeRepoId="requests"
-          citedChunks={['requests:Session']} // ONLY Session is cited by AI agent
+          citedChunks={['requests:Session']}
         />
       );
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
       expect(screen.getByTestId('strata-canvas')).toBeInTheDocument();
 
-      // In JSDOM test fallback:
-      // Cited node: requests:Session
       const sessionNode = screen.getByTestId('strata-node-requests:Session');
       expect(sessionNode).toBeInTheDocument();
-      expect(sessionNode.className).toContain('text-[#38bdf8]'); // Electric Sky citation highlight
+      expect(sessionNode.className).toContain('text-[#38bdf8]');
 
-      // Unreferenced node: requests:HTTPAdapter
       const adapterNode = screen.getByTestId('strata-node-requests:HTTPAdapter');
       expect(adapterNode).toBeInTheDocument();
-      expect(adapterNode.className).toContain('text-[#64748b]'); // Calm slate dimmed baseline
+      expect(adapterNode.className).toContain('text-[#64748b]');
     });
   });
 
@@ -162,8 +152,7 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       const handleSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
+        <InspectorHarness
           selectedChunkId={null}
           onSelectChunk={handleSelectChunk}
           activeRepoId="requests"
@@ -172,13 +161,11 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
 
-      // Click on Session node
       const sessionNode = screen.getByTestId('strata-node-requests:Session');
       await user.click(sessionNode);
 
       expect(handleSelectChunk).toHaveBeenCalledWith('requests:Session');
 
-      // Inspector popup appears
       const inspector = screen.getByTestId('strata-node-inspector');
       expect(inspector).toBeInTheDocument();
       expect(inspector).toHaveTextContent('Session');
@@ -187,20 +174,17 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       expect(inspector).toHaveTextContent('Called By');
       expect(inspector).toHaveTextContent('Call References');
 
-      // Displays "Open in Code Viewer" action button
       const openBtn = screen.getByTestId('open-in-code-viewer-btn');
       expect(openBtn).toBeInTheDocument();
-      expect(openBtn).toHaveTextContent('Open in Code Viewer');
+      expect(openBtn).toHaveTextContent('Open in Source View');
     });
 
-    it('clicking "Open in Code Viewer" switches back to Code View and selects the chunk', async () => {
+    it('clicking "Open in Code Viewer" switches back to Source View and selects the chunk', async () => {
       const user = userEvent.setup();
       const handleSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
+        <InspectorHarness
           onSelectChunk={handleSelectChunk}
           activeRepoId="requests"
         />
@@ -212,22 +196,13 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       const openBtn = screen.getByTestId('open-in-code-viewer-btn');
       await user.click(openBtn);
 
-      // Successfully switched back to Code View!
       expect(screen.getByTestId('code-display')).toBeInTheDocument();
       expect(handleSelectChunk).toHaveBeenCalledWith('requests:Session');
     });
 
     it('closes node inspector popup when clicking close button', async () => {
       const user = userEvent.setup();
-
-      render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
-          onSelectChunk={() => {}}
-          activeRepoId="requests"
-        />
-      );
+      render(<InspectorHarness activeRepoId="requests" />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
       await user.click(screen.getByTestId('strata-node-requests:Session'));
@@ -244,14 +219,7 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       const spy = vi.spyOn(apiClient, 'getRepoStrataGraph').mockRejectedValueOnce(new Error('Network offline'));
       const user = userEvent.setup();
 
-      render(
-        <CodeViewerContainer
-          chunks={mockAstChunks}
-          selectedChunkId={mockAstChunks[0].id}
-          onSelectChunk={() => {}}
-          activeRepoId="sample_codebase"
-        />
-      );
+      render(<InspectorHarness activeRepoId="sample_codebase" />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
       expect(await screen.findByTestId('strata-backend-offline')).toBeInTheDocument();

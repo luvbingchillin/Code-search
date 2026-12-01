@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { renderHook } from '@testing-library/react';
 import { useWebLLM, DEFAULT_MODEL, checkWebGPUSupport } from '../hooks/useWebLLM';
 import { useReActAgent } from '../hooks/useReActAgent';
-import { AgentRunner } from '../components/agent/AgentRunner';
-import { ChatPane } from '../components/chat/ChatPane';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
+import { ResearchComposer } from '../components/studio/ResearchComposer';
 import App from '../App';
 import * as webllm from '@mlc-ai/web-llm';
 
@@ -575,26 +575,36 @@ describe('WebLLM Edge Inference & NemoIR Session Lifecycle Suite', () => {
   });
 
   // =========================================================================
-  // 6. End-to-End DOM Wiring with AgentRunner / ChatPane / useReActAgent
+  // 6. End-to-End DOM Wiring with ResearchFeed / ResearchComposer / useReActAgent
   // =========================================================================
-  describe('6. End-to-End DOM Wiring with AgentRunner / ChatPane / useReActAgent', () => {
-    it('renders live streaming tokens and pulsing cursor in AgentRunner DOM', () => {
+  describe('6. End-to-End DOM Wiring with ResearchFeed / ResearchComposer / useReActAgent', () => {
+    it('shows loading animation and hides raw streaming tokens inside ResearchFeed until synthesis completes', () => {
       render(
-        <AgentRunner
-          state="synthesizing"
+        <ResearchFeed
+          messages={[]}
+          chunks={[]}
+          status={{
+            state: 'Synthesizing',
+            currentStepMessage: 'Synthesizing via WebLLM...',
+            elapsedMs: 420,
+            activeChunkCount: 1,
+          }}
           streamingTokens="def calculate_relevance_score(ast_node):"
+          onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
         />
       );
 
-      expect(screen.getByTestId('agent-streaming-output')).toBeInTheDocument();
-      expect(screen.getByTestId('agent-streaming-tokens')).toHaveTextContent(
-        'def calculate_relevance_score(ast_node):'
-      );
-      expect(screen.getByTestId('streaming-cursor')).toBeInTheDocument();
-      expect(screen.getByTestId('agent-token-count')).toHaveTextContent('2 tokens');
+      const progress = screen.getByTestId('studio-progress-status');
+      expect(progress).toHaveTextContent('Synthesizing');
+      expect(progress).not.toHaveTextContent('calculate_relevance_score');
+      expect(screen.queryByTestId('studio-streaming-preview')).not.toBeInTheDocument();
     });
 
-    it('streams tokens into AgentRunner via ChatPane when wired with useReActAgent and WebLLM', async () => {
+    it('streams tokens into ResearchFeed via useReActAgent and WebLLM', async () => {
       mockEngineInstance = createMockEngine({
         tokens: ['{"answer": "Qwen2.5-Coder analyzed JWT validation."}'],
       });
@@ -609,20 +619,27 @@ describe('WebLLM Edge Inference & NemoIR Session Lifecycle Suite', () => {
       );
 
       render(
-        <ChatPane
-          status={agentResult.current.agentStatus}
-          messages={agentResult.current.messages}
-          chunks={agentResult.current.activeChunks}
-          onSelectChunk={agentResult.current.setSelectedChunkId}
-          onSubmit={agentResult.current.submitQuery}
-          onCancel={agentResult.current.cancelQuery}
-          streamingTokens={agentResult.current.streamingTokens}
-          onReset={agentResult.current.reset}
-        />
+        <>
+          <ResearchFeed
+            messages={agentResult.current.messages}
+            chunks={agentResult.current.activeChunks}
+            status={agentResult.current.agentStatus}
+            streamingTokens={agentResult.current.streamingTokens}
+            onSelectChunk={agentResult.current.setSelectedChunkId}
+            onSelectPrompt={agentResult.current.submitQuery}
+            onOpenConnectRepo={vi.fn()}
+            onOpenFiles={vi.fn()}
+            onOpenAtlas={vi.fn()}
+          />
+          <ResearchComposer
+            status={agentResult.current.agentStatus}
+            onSubmit={agentResult.current.submitQuery}
+            onCancel={agentResult.current.cancelQuery}
+          />
+        </>
       );
 
-      expect(screen.getByTestId('agent-runner')).toBeInTheDocument();
-      expect(screen.getByTestId('agent-status-label')).toHaveTextContent('Idle');
+      expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
 
       await act(async () => {
         await agentResult.current.submitQuery('Find JWT validation method');
@@ -648,7 +665,7 @@ describe('WebLLM Edge Inference & NemoIR Session Lifecycle Suite', () => {
       await user.type(input, 'Retrieve AST connection pool');
       await user.click(sendBtn);
 
-      expect(screen.getByTestId('agent-runner')).toBeInTheDocument();
+      expect(screen.getByTestId('message-list')).toBeInTheDocument();
     });
 
     it('stops WebLLM stream and resets agent state when cancel button is clicked', async () => {

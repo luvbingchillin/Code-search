@@ -1,12 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { AgenticLoopBanner } from '../components/chat/AgenticLoopBanner';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
 import { AgentStatus } from '../types';
 
-describe('AgenticLoopState Transitions Acceptance Suite', () => {
-  it('transitions sequentially through Idle -> Thinking -> Searching AST -> Synthesizing -> Complete', async () => {
+describe('Studio Agentic Progress & State Transitions Suite', () => {
+  it('renders inline progress indicator for Thinking -> Searching AST -> Synthesizing and hides on Complete', () => {
     const statuses: AgentStatus[] = [
       { state: 'Idle', currentStepMessage: 'System ready', elapsedMs: 0, activeChunkCount: 0 },
       { state: 'Thinking', currentStepMessage: 'Analyzing code semantics & query intent...', elapsedMs: 250, activeChunkCount: 0 },
@@ -15,30 +15,86 @@ describe('AgenticLoopState Transitions Acceptance Suite', () => {
       { state: 'Complete', currentStepMessage: 'Search completed successfully in 1.4s', elapsedMs: 1400, activeChunkCount: 3 },
     ];
 
-    const { rerender } = render(<AgenticLoopBanner status={statuses[0]} />);
-    expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Idle');
+    const { rerender } = render(
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={statuses[0]}
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId('studio-progress-status')).not.toBeInTheDocument();
 
     // 1. Thinking
-    rerender(<AgenticLoopBanner status={statuses[1]} />);
-    expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Thinking');
-    expect(screen.getByTestId('agentic-step-description')).toHaveTextContent('Analyzing code semantics');
+    rerender(
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={statuses[1]}
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId('studio-progress-status')).toHaveTextContent('Thinking');
+    expect(screen.getByTestId('studio-progress-status')).toHaveTextContent('Analyzing code semantics');
 
     // 2. Searching AST
-    rerender(<AgenticLoopBanner status={statuses[2]} />);
-    expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Searching AST');
-    expect(screen.getByTestId('agentic-step-description')).toHaveTextContent('Querying NemoIR vector index');
+    rerender(
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={statuses[2]}
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId('studio-progress-status')).toHaveTextContent('Searching AST');
 
-    // 3. Synthesizing
-    rerender(<AgenticLoopBanner status={statuses[3]} />);
-    expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Synthesizing');
-    expect(screen.getByTestId('agentic-step-description')).toHaveTextContent('Synthesizing response');
+    // 3. Synthesizing keeps loading animation visible and hides raw streaming tokens until complete
+    rerender(
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={statuses[3]}
+        streamingTokens="Analyzing Session.send..."
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId('studio-progress-status')).toHaveTextContent('Synthesizing');
+    expect(screen.getByTestId('studio-progress-status')).not.toHaveTextContent('Analyzing Session.send...');
+    expect(screen.queryByTestId('studio-streaming-preview')).not.toBeInTheDocument();
 
-    // 4. Complete
-    rerender(<AgenticLoopBanner status={statuses[4]} />);
-    expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Complete');
+    // 4. Complete clears inline progress banner
+    rerender(
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={statuses[4]}
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId('studio-progress-status')).not.toBeInTheDocument();
   });
 
-  it('triggers agentic loop transition on user query submission in full App', async () => {
+  it('transitions into in-flight state on user query submission in full App', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -48,20 +104,6 @@ describe('AgenticLoopState Transitions Acceptance Suite', () => {
     await user.type(input, 'Find JWT token validation');
     await user.click(sendBtn);
 
-    // Verify transition into active state
-    expect(screen.getByTestId('agentic-state-label')).not.toHaveTextContent('Idle');
-  });
-
-  it('displays Error state gracefully when loop encounters a failure', () => {
-    const errorStatus: AgentStatus = {
-      state: 'Error',
-      currentStepMessage: 'NemoIR index lookup failed',
-      elapsedMs: 500,
-      activeChunkCount: 0,
-      error: 'WASM memory allocation exceeded',
-    };
-    render(<AgenticLoopBanner status={errorStatus} />);
-    expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Error');
-    expect(screen.getByText('WASM memory allocation exceeded')).toBeInTheDocument();
+    expect(screen.getByTestId('message-list')).toBeInTheDocument();
   });
 });

@@ -2,8 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, renderHook, act } from '@testing-library/react';
 import React from 'react';
 import { parseCommandInput, formatCommandSubmission } from '../utils/commandRouter';
-import { ChatInput } from '../components/chat/ChatInput';
-import { MessageList } from '../components/chat/MessageList';
+import { ResearchComposer } from '../components/studio/ResearchComposer';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
 import { useReActAgent } from '../hooks/useReActAgent';
 import { RepositoryItem } from '../types';
 
@@ -81,11 +81,11 @@ describe('Deterministic Slash-Command Routing & Mode Pill Suite', () => {
     });
   });
 
-  describe('2. ChatInput Mode Pill (/search default | /chat direct SLM)', () => {
+  describe('2. ResearchComposer Mode Pill (/search default | /chat direct SLM)', () => {
     it('defaults to /search pill and switches cleanly to /chat with explicit prefix enforcement', () => {
       const handleSubmit = vi.fn();
       render(
-        <ChatInput
+        <ResearchComposer
           status={{ state: 'Idle', currentStepMessage: 'Ready', activeChunkCount: 0, elapsedMs: 0 }}
           onSubmit={handleSubmit}
           onCancel={vi.fn()}
@@ -113,7 +113,7 @@ describe('Deterministic Slash-Command Routing & Mode Pill Suite', () => {
       expect(chatPill).toHaveTextContent('General');
       expect(textarea).toHaveAttribute(
         'placeholder',
-        'General chat with local WebGPU SLM (multi-turn, no repo search)...'
+        'Ask General Chat (multi-turn local SLM, no repo lookup)...'
       );
       expect(sendBtn).toHaveTextContent('Ask AI');
 
@@ -242,23 +242,33 @@ describe('Deterministic Slash-Command Routing & Mode Pill Suite', () => {
       expect(lastMsg.citedChunks).toEqual([]);
 
       const { rerender } = render(
-        <MessageList
+        <ResearchFeed
           messages={[lastMsg]}
           chunks={[]}
+          status={{ state: 'Complete', currentStepMessage: 'Done', activeChunkCount: 0, elapsedMs: 10 }}
           onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
           webLLMStatus="unloaded"
           selectedModelLabel="Qwen 1.5B"
           onLoadWebLLM={vi.fn()}
         />
       );
-      expect(screen.getByTestId('message-mode-badge')).toHaveTextContent('Codebase AST • No Match');
+      expect(screen.getByTestId('message-mode-badge')).toHaveTextContent('Codebase AST · No Match');
       expect(screen.getByTestId('ast-search-upgrade-bar')).toHaveTextContent('No local SLM loaded');
 
       rerender(
-        <MessageList
+        <ResearchFeed
           messages={[lastMsg]}
           chunks={[]}
+          status={{ state: 'Complete', currentStepMessage: 'Done', activeChunkCount: 0, elapsedMs: 10 }}
           onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
           webLLMStatus="ready"
           selectedModelLabel="Qwen 1.5B"
           onLoadWebLLM={vi.fn()}

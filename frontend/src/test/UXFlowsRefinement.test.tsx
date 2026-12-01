@@ -4,10 +4,9 @@ import React from 'react';
 import { useReActAgent } from '../hooks/useReActAgent';
 import { CodeDisplay } from '../components/viewer/CodeDisplay';
 import { ASTMetadataInspector, PYTHON_BUILTINS } from '../components/viewer/ASTMetadataInspector';
-import { MessageList } from '../components/chat/MessageList';
-import { ChunkSelectorTabs } from '../components/viewer/ChunkSelectorTabs';
-import { AgentRunner } from '../components/agent/AgentRunner';
-import { DEFAULT_SUGGESTIONS } from '../components/chat/QuerySuggestions';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
+import { DEFAULT_SUGGESTIONS } from '../utils/repoSuggestions';
 import { cleanDocstringSummary } from '../utils/astDistillation';
 import { AgentSimulator } from '../services/agentSimulator';
 import { AstCodeChunk, RepositoryItem, ChatMessage } from '../types';
@@ -128,7 +127,7 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       expect(handleConnect).toHaveBeenCalledTimes(1);
     });
 
-    it('renders "No AST code tabs open" and file explorer button when hasActiveRepo is true', () => {
+    it('renders "No AST definition selected" and Open Files button when hasActiveRepo is true', () => {
       const handleToggleExplorer = vi.fn();
       render(
         <CodeDisplay
@@ -138,13 +137,14 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
         />
       );
 
-      expect(screen.getByText('No AST code tabs open')).toBeInTheDocument();
+      expect(screen.getByText('No AST definition selected')).toBeInTheDocument();
       expect(
-        screen.getByText(/Select a Python file or symbol from the Explorer/i)
+        screen.getByText(/Select a Python file or symbol from the Files rail/i)
       ).toBeInTheDocument();
 
       const btn = screen.getByTestId('empty-state-open-explorer-btn');
       expect(btn).toBeInTheDocument();
+      expect(btn).toHaveTextContent('Open Files');
       fireEvent.click(btn);
       expect(handleToggleExplorer).toHaveBeenCalledTimes(1);
     });
@@ -203,7 +203,7 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
     });
   });
 
-  describe('5. MessageList Historical Citation Formatting and Selection', () => {
+  describe('5. ResearchFeed Historical Citation Formatting and Selection', () => {
     it('renders citation button and triggers onSelectChunk when clicked', () => {
       const handleSelectChunk = vi.fn();
       const messages: ChatMessage[] = [
@@ -217,10 +217,15 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       ];
 
       render(
-        <MessageList
+        <ResearchFeed
           messages={messages}
           chunks={[]}
+          status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 10, activeChunkCount: 0 }}
           onSelectChunk={handleSelectChunk}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
         />
       );
 
@@ -228,8 +233,8 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
         'chunk-citation-historical_file.py:legacy_function:45'
       );
       expect(citationBtn).toBeInTheDocument();
-      // Should format cleanly to file:function without trailing line numbers
-      expect(citationBtn).toHaveTextContent('historical_file.py:legacy_function');
+      expect(citationBtn).toHaveTextContent('legacy_function');
+      expect(citationBtn).toHaveTextContent('historical_file.py');
 
       fireEvent.click(citationBtn);
       expect(handleSelectChunk).toHaveBeenCalledWith(
@@ -238,22 +243,25 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
     });
   });
 
-  describe('6. MessageList Empty Chat Welcome Card', () => {
-    it('renders clean onboarding card when message list is empty', () => {
+  describe('6. ResearchFeed Empty Studio Briefing', () => {
+    it('renders clean starter briefing when message list is empty', () => {
       render(
-        <MessageList
+        <ResearchFeed
           messages={[]}
           chunks={[]}
+          status={{ state: 'Idle', currentStepMessage: 'Ready', elapsedMs: 0, activeChunkCount: 0 }}
           onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
         />
       );
 
-      const welcomeCard = screen.getByTestId('chat-empty-welcome');
-      expect(welcomeCard).toBeInTheDocument();
-      expect(welcomeCard).toHaveTextContent('CodeSeek AI Developer Assistant');
-      expect(welcomeCard).toHaveTextContent('1. Connect');
-      expect(welcomeCard).toHaveTextContent('2. Query');
-      expect(welcomeCard).toHaveTextContent('3. Inspect');
+      const briefing = screen.getByTestId('studio-empty-briefing');
+      expect(briefing).toBeInTheDocument();
+      expect(briefing).toHaveTextContent('CodeSeek AI');
+      expect(screen.getByTestId('briefing-connect-repo-btn')).toBeInTheDocument();
     });
   });
 
@@ -276,10 +284,10 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       expect(firstMsg.content).not.toContain('Click **WebLLM: Offline -> Click to Load**');
     });
 
-    it('renders explicit AST Search vs WebGPU badges and 1-click Load CTA in MessageList', () => {
+    it('renders explicit AST Search vs WebGPU badges and 1-click Load CTA in ResearchFeed', () => {
       const handleLoad = vi.fn();
       render(
-        <MessageList
+        <ResearchFeed
           messages={[
             {
               id: 'u1',
@@ -304,7 +312,12 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
             },
           ]}
           chunks={[sampleChunk]}
+          status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 10, activeChunkCount: 1 }}
           onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
           webLLMStatus="unloaded"
           selectedModelLabel="Qwen 3B"
           onLoadWebLLM={handleLoad}
@@ -312,8 +325,8 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       );
 
       const badges = screen.getAllByTestId('message-mode-badge');
-      expect(badges[0]).toHaveTextContent('Codebase AST • No SLM');
-      expect(badges[1]).toHaveTextContent('Qwen 3B • Codebase RAG');
+      expect(badges[0]).toHaveTextContent('Codebase AST · No SLM');
+      expect(badges[1]).toHaveTextContent('Qwen 3B · Codebase RAG');
 
       const loadBtn = screen.getByTestId('inline-load-slm-btn');
       expect(loadBtn).toHaveTextContent('Load Qwen 3B');
@@ -373,9 +386,9 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
     });
   });
 
-  describe('9. ChunkSelectorTabs Close All Action', () => {
-    it('displays "Close All" button when there are more than 2 tabs and calls onCloseAllChunks', () => {
-      const handleCloseAll = vi.fn();
+  describe('9. EvidenceInspector Definition Trail Selector', () => {
+    it('switches active definition cleanly via definition-trail-select when multiple chunks are loaded', () => {
+      const handleSelect = vi.fn();
       const chunks: AstCodeChunk[] = [
         { ...sampleChunk, id: 'c1', identifier: 'func1' },
         { ...sampleChunk, id: 'c2', identifier: 'func2' },
@@ -383,19 +396,22 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       ];
 
       render(
-        <ChunkSelectorTabs
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={chunks}
           selectedChunkId="c1"
-          onSelectChunk={vi.fn()}
-          onCloseChunk={vi.fn()}
-          onCloseAllChunks={handleCloseAll}
+          onSelectChunk={handleSelect}
         />
       );
 
-      const closeAllBtn = screen.getByTestId('close-all-tabs-btn');
-      expect(closeAllBtn).toBeInTheDocument();
-      fireEvent.click(closeAllBtn);
-      expect(handleCloseAll).toHaveBeenCalledTimes(1);
+      const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(trailSelect.options).toHaveLength(3);
+      fireEvent.change(trailSelect, { target: { value: 'c2' } });
+      expect(handleSelect).toHaveBeenCalledWith('c2');
     });
   });
 
@@ -535,30 +551,32 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
     });
   });
 
-  describe('11. AgentRunner Raw Token Stream Collapsible By Default', () => {
-    it('hides token stream by default when embedded={true} and toggles visibility on click', () => {
+  describe('11. ResearchFeed Reasoning Accordion Collapsed By Default', () => {
+    it('renders reasoning <think> blocks collapsed inside thought-accordion and toggles open cleanly', () => {
       render(
-        <AgentRunner
-          state="synthesizing"
-          streamingTokens="def solve(): pass"
-          embedded={true}
+        <ResearchFeed
+          messages={[
+            {
+              id: 'm-think',
+              role: 'assistant',
+              content: 'Session.send dispatches requests.',
+              thoughts: ['Inspecting Session.send callees.'],
+              timestamp: '14:00',
+            },
+          ]}
+          chunks={[]}
+          status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 10, activeChunkCount: 0 }}
+          onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
         />
       );
 
-      // In embedded mode, traces are expanded when busy so streaming output is mounted
-      expect(screen.getByTestId('agent-streaming-output')).toBeInTheDocument();
-      const tokensContainer = screen.getByTestId('agent-streaming-tokens');
-      // Hidden by default when embedded
-      expect(tokensContainer.className).toContain('hidden');
-
-      // Click toggle button
-      const toggleBtn = screen.getByTestId('agent-toggle-token-stream-btn');
-      expect(toggleBtn).toHaveTextContent('Show stream');
-      fireEvent.click(toggleBtn);
-
-      // Now stream is visible
-      expect(tokensContainer.className).toContain('block');
-      expect(toggleBtn).toHaveTextContent('Hide stream');
+      const accordion = screen.getByTestId('thought-accordion') as HTMLDetailsElement;
+      expect(accordion.open).toBe(false);
+      expect(accordion).toHaveTextContent('Inspecting Session.send callees.');
     });
   });
 
@@ -638,9 +656,9 @@ Basic Usage::
       expect(summary).not.toContain('Purpose:');
     });
 
-    it('hides HTML marker comments and renders horizontal dividers cleanly in MessageList', () => {
+    it('hides HTML marker comments and renders horizontal dividers cleanly in ResearchFeed', () => {
       render(
-        <MessageList
+        <ResearchFeed
           messages={[
             {
               id: 'm1',
@@ -650,7 +668,12 @@ Basic Usage::
             },
           ]}
           chunks={[]}
+          status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 10, activeChunkCount: 0 }}
           onSelectChunk={vi.fn()}
+          onSelectPrompt={vi.fn()}
+          onOpenConnectRepo={vi.fn()}
+          onOpenFiles={vi.fn()}
+          onOpenAtlas={vi.fn()}
         />
       );
 

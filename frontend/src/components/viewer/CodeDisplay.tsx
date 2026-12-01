@@ -128,15 +128,15 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
           data-testid="code-display"
           className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#070a12] select-none"
         >
-          <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mb-3 shadow-inner text-emerald-400">
+          <div className="w-14 h-14 rounded-2xl bg-[#0c111d] border border-slate-800/90 flex items-center justify-center mb-3 shadow-inner text-emerald-400">
             <FolderCode className="w-7 h-7 opacity-80" />
           </div>
           <h3 className="text-sm font-semibold text-slate-200 mb-1 font-sans">
-            No open code tabs
+            No definition selected
           </h3>
           <p className="text-xs text-slate-400 max-w-xs mb-5 leading-relaxed">
-            Select a Python file or symbol from the Explorer sidebar on the left, or ask a question in chat.
-            <span className="sr-only">No AST code tabs open</span>
+            Select a Python file or symbol from the Files rail on the left, or click a citation card in your answer.
+            <span className="sr-only">No AST definition selected</span>
           </p>
           {onToggleExplorer && (
             <button
@@ -146,7 +146,7 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
               className="px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-medium transition-colors shadow-md shadow-sky-950/40 flex items-center space-x-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press"
             >
               <FolderTree className="w-3.5 h-3.5" />
-              <span>Open File Explorer</span>
+              <span>Open Files</span>
             </button>
           )}
         </div>

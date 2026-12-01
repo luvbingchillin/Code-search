@@ -187,12 +187,12 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
     });
   });
 
-  describe('4. ChatInput Slash Command Menu & Dynamic Placeholders', () => {
+  describe('4. ResearchComposer Slash Command Menu & Dynamic Placeholders', () => {
     it('displays disconnected repository placeholder when hasActiveRepo is false', async () => {
       const { render, screen } = await import('@testing-library/react');
-      const { ChatInput } = await import('../components/chat/ChatInput');
+      const { ResearchComposer } = await import('../components/studio/ResearchComposer');
       render(
-        <ChatInput
+        <ResearchComposer
           status={{ state: 'Idle', currentStepMessage: 'Idle', activeChunkCount: 0, elapsedMs: 0 }}
           onSubmit={vi.fn()}
           onCancel={vi.fn()}
@@ -203,15 +203,15 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
 
       const textarea = screen.getByTestId('chat-input-textarea');
       expect(textarea.getAttribute('placeholder')).toMatch(
-        /Connect a repository (to search (AST )?code|for Codebase RAG)/
+        /Connect a repository for Codebase RAG/
       );
     });
 
     it('displays connected repository placeholder when activeRepoName is provided', async () => {
       const { render, screen } = await import('@testing-library/react');
-      const { ChatInput } = await import('../components/chat/ChatInput');
+      const { ResearchComposer } = await import('../components/studio/ResearchComposer');
       render(
-        <ChatInput
+        <ResearchComposer
           status={{ state: 'Idle', currentStepMessage: 'Idle', activeChunkCount: 0, elapsedMs: 0 }}
           onSubmit={vi.fn()}
           onCancel={vi.fn()}
@@ -223,17 +223,17 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       const textarea = screen.getByTestId('chat-input-textarea');
       expect(textarea).toHaveAttribute(
         'placeholder',
-        'Ask about psf/requests via LanceDB + AST (or /overview, /help)...'
+        'Research psf/requests via LanceDB + AST (type / for commands)...'
       );
     });
 
     it('opens slash command popover menu when input starts with "/" and selects command', async () => {
       const { render, screen, fireEvent } = await import('@testing-library/react');
-      const { ChatInput } = await import('../components/chat/ChatInput');
+      const { ResearchComposer } = await import('../components/studio/ResearchComposer');
       const handleSubmit = vi.fn();
 
       render(
-        <ChatInput
+        <ResearchComposer
           status={{ state: 'Idle', currentStepMessage: 'Idle', activeChunkCount: 0, elapsedMs: 0 }}
           onSubmit={handleSubmit}
           onCancel={vi.fn()}
@@ -254,11 +254,11 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
 
     it('navigates popover with ArrowDown and selects with Enter', async () => {
       const { render, screen, fireEvent } = await import('@testing-library/react');
-      const { ChatInput } = await import('../components/chat/ChatInput');
+      const { ResearchComposer } = await import('../components/studio/ResearchComposer');
       const handleSubmit = vi.fn();
 
       render(
-        <ChatInput
+        <ResearchComposer
           status={{ state: 'Idle', currentStepMessage: 'Idle', activeChunkCount: 0, elapsedMs: 0 }}
           onSubmit={handleSubmit}
           onCancel={vi.fn()}
@@ -279,10 +279,10 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
 
     it('dismisses popover on Escape key', async () => {
       const { render, screen, fireEvent } = await import('@testing-library/react');
-      const { ChatInput } = await import('../components/chat/ChatInput');
+      const { ResearchComposer } = await import('../components/studio/ResearchComposer');
 
       render(
-        <ChatInput
+        <ResearchComposer
           status={{ state: 'Idle', currentStepMessage: 'Idle', activeChunkCount: 0, elapsedMs: 0 }}
           onSubmit={vi.fn()}
           onCancel={vi.fn()}
@@ -298,10 +298,10 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
     });
   });
 
-  describe('5. WebLLM Status Guidance in Header', () => {
-    it('shows "WebLLM: Offline" with "Click to Load" and explanatory tooltip when unloaded', async () => {
+  describe('5. WebLLM Status Guidance in StudioTopbar', () => {
+    it('shows "SLM: Offline" with "Load" and explanatory tooltip when unloaded', async () => {
       const { render, screen } = await import('@testing-library/react');
-      const { Header } = await import('../components/layout/Header');
+      const { StudioTopbar } = await import('../components/studio/StudioTopbar');
       const mockWebLLM = {
         status: 'unloaded' as const,
         progress: 0,
@@ -333,22 +333,22 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       };
 
       render(
-        <Header webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
+        <StudioTopbar webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
       );
 
       const btn = screen.getByTestId('webllm-load-toggle-btn');
-      expect(btn).toHaveTextContent('WebLLM:');
+      expect(btn).toHaveTextContent('SLM:');
       expect(btn).toHaveTextContent('Offline');
-      expect(btn).toHaveTextContent('Click to Load');
+      expect(btn).toHaveTextContent('Load');
       expect(btn).toHaveAttribute(
         'title',
-        expect.stringContaining('WebLLM is currently offline')
+        expect.stringContaining('Local SLM offline')
       );
     });
 
-    it('shows "WebLLM: Ready" when ready', async () => {
+    it('shows "SLM: Ready" when ready', async () => {
       const { render, screen } = await import('@testing-library/react');
-      const { Header } = await import('../components/layout/Header');
+      const { StudioTopbar } = await import('../components/studio/StudioTopbar');
       const mockWebLLM = {
         status: 'ready' as const,
         progress: 100,
@@ -380,11 +380,11 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       };
 
       render(
-        <Header webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
+        <StudioTopbar webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
       );
 
       const btn = screen.getByTestId('webllm-load-toggle-btn');
-      expect(btn).toHaveTextContent('WebLLM:');
+      expect(btn).toHaveTextContent('SLM:');
       expect(btn).toHaveTextContent('Ready');
     });
   });

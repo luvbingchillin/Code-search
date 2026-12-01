@@ -5,10 +5,9 @@ import { renderHook, act } from '@testing-library/react';
 import { useReActAgent } from '../hooks/useReActAgent';
 import { AgentSimulator } from '../services/agentSimulator';
 import { CodeDisplay } from '../components/viewer/CodeDisplay';
-import { ChunkSelectorTabs } from '../components/viewer/ChunkSelectorTabs';
 import { ASTMetadataInspector } from '../components/viewer/ASTMetadataInspector';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
-import { ChatInput } from '../components/chat/ChatInput';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
+import { ResearchComposer } from '../components/studio/ResearchComposer';
 import { AstCodeChunk, AgentStatus } from '../types';
 
 describe('Adversarial Stress & Edge Case Challenge Suite', () => {
@@ -133,18 +132,21 @@ describe('Adversarial Stress & Edge Case Challenge Suite', () => {
       expect(codeDisplay.innerHTML).toContain('class="token keyword"');
     });
 
-    it('handles zero chunks gracefully in ChunkSelectorTabs and CodeViewerContainer', () => {
+    it('handles zero chunks gracefully in EvidenceInspector', () => {
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={() => {}}
+          onClose={() => {}}
+          isExpanded={false}
+          onToggleExpand={() => {}}
           chunks={[]}
           selectedChunkId={null}
           onSelectChunk={() => {}}
         />
       );
 
-      expect(screen.getByTestId('chunk-tabs-empty')).toHaveTextContent(
-        'No AST code chunks retrieved yet'
-      );
+      expect(screen.queryByTestId('definition-trail-select')).not.toBeInTheDocument();
       expect(screen.getByTestId('code-display')).toHaveTextContent(
         'No AST code chunk selected'
       );
@@ -244,7 +246,7 @@ describe('Adversarial Stress & Edge Case Challenge Suite', () => {
   });
 
   describe('4. Rapid Queries & UI Concurrency Guard', () => {
-    it('disables ChatInput and renders Stop button when status is busy', async () => {
+    it('disables ResearchComposer and renders Stop button when status is busy', async () => {
       const busyStatus: AgentStatus = {
         state: 'Searching AST',
         currentStepMessage: 'Querying vector index...',
@@ -253,7 +255,7 @@ describe('Adversarial Stress & Edge Case Challenge Suite', () => {
       };
 
       render(
-        <ChatInput
+        <ResearchComposer
           status={busyStatus}
           onSubmit={() => {}}
           onCancel={() => {}}
@@ -279,7 +281,7 @@ describe('Adversarial Stress & Edge Case Challenge Suite', () => {
       };
 
       render(
-        <ChatInput
+        <ResearchComposer
           status={busyStatus}
           onSubmit={() => {}}
           onCancel={handleCancel}

@@ -6,7 +6,7 @@ import { coalesceTimeline } from '@nemoir/web-ui';
 import { useNemoIR } from '../hooks/useNemoIR';
 import { useReActAgent } from '../hooks/useReActAgent';
 import { apiClient } from '../services/apiClient';
-import { AgentRunner } from '../components/agent/AgentRunner';
+import { TraceAuditModal } from '../components/studio/TraceAuditModal';
 import { unwrapWebLLMSynthesisRequest } from '../services/nemoRuntimeBridge';
 import { AstCodeChunk } from '../types';
 
@@ -87,23 +87,22 @@ describe('NemoIR Real Runtime, Policy Enforcement & Audit Trace Integration Suit
     expect(report.integrity).toBe('passed');
     expect(report.structural).toBe('passed');
 
-    // Timeline renders cleanly inside AgentRunner with Export .nemotrace button
+    // Timeline renders cleanly inside TraceAuditModal with Export .nemotrace button
     const timeline = coalesceTimeline(events);
     const exportSpy = vi.fn();
     render(
-      <AgentRunner
-        state="Complete"
-        currentStepMessage="Completed analysis"
+      <TraceAuditModal
+        isOpen={true}
+        onClose={vi.fn()}
         timeline={timeline}
         traceBytes={result.current.lastTraceBytes}
         onExportTrace={exportSpy}
-        isExpanded={true}
       />
     );
 
-    const drawer = screen.getByTestId('agent-trace-drawer');
-    expect(drawer).toBeInTheDocument();
-    expect(drawer.querySelector('.nemoir-trace-dark')).not.toBeNull();
+    const modal = screen.getByTestId('trace-audit-modal');
+    expect(modal).toBeInTheDocument();
+    expect(modal.querySelector('.nemoir-trace-dark')).not.toBeNull();
 
     const exportBtn = screen.getByTestId('export-nemotrace-btn');
     await userEvent.click(exportBtn);

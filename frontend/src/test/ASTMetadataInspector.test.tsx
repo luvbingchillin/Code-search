@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { App } from '../App';
 import { apiClient } from '../services/apiClient';
 import { ASTMetadataInspector } from '../components/viewer/ASTMetadataInspector';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { mockAstChunks } from '../services/mockAstData';
 import { AstCodeChunk } from '../types';
 
@@ -241,14 +241,19 @@ describe('ASTMetadataInspector Component Suite', () => {
   });
 });
 
-describe('CodeViewerContainer AST Call Graph Integration', () => {
-  it('forwards onSelectCall from CodeViewerContainer down to ASTMetadataInspector', async () => {
+describe('EvidenceInspector AST Call Graph Integration', () => {
+  it('forwards onSelectCall from EvidenceInspector down to ASTMetadataInspector', async () => {
     const user = userEvent.setup();
     const handleSelectCall = vi.fn();
     const handleSelectChunk = vi.fn();
 
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={handleSelectChunk}
@@ -288,7 +293,12 @@ describe('CodeViewerContainer AST Call Graph Integration', () => {
     };
 
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={[chunkA, chunkB]}
         selectedChunkId={chunkA.id}
         onSelectChunk={handleSelectChunk}
@@ -325,7 +335,12 @@ describe('CodeViewerContainer AST Call Graph Integration', () => {
     };
 
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={[chunkA, chunkB]}
         selectedChunkId={chunkA.id}
         onSelectChunk={handleSelectChunk}
@@ -350,9 +365,13 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
     const repoCard = await screen.findByTestId('repo-card-requests');
     await user.click(repoCard);
 
-    // Wait for active chunks to load in code viewer tabs
+    // Open Source Evidence Inspector in Studio topbar
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+
+    // Wait for active chunks to load in definition trail selector
     await waitFor(() => {
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+      const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(sel.value).toBe(mockAstChunks[0].id);
     });
 
     // Open inspector drawer
@@ -367,8 +386,8 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
 
     // Should NOT have called lookupEntity because it's locally present
     expect(lookupSpy).not.toHaveBeenCalled();
-    // And chunk 0 remains or is selected
-    expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toHaveAttribute('aria-selected', 'true');
+    // And chunk 0 remains selected
+    expect((screen.getByTestId('definition-trail-select') as HTMLSelectElement).value).toBe(mockAstChunks[0].id);
   });
 
   it('invokes apiClient.lookupEntity and appends newly retrieved chunk when not in activeChunks', async () => {
@@ -400,8 +419,11 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
     const repoCard = await screen.findByTestId('repo-card-requests');
     await user.click(repoCard);
 
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+
     await waitFor(() => {
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+      const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(sel.value).toBe(mockAstChunks[0].id);
     });
 
     // Open inspector drawer
@@ -419,8 +441,8 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
 
     // Verify externalChunk was appended to activeChunks and selected
     await waitFor(() => {
-      expect(screen.getByTestId(`chunk-tab-${externalChunk.id}`)).toBeInTheDocument();
-      expect(screen.getByTestId(`chunk-tab-${externalChunk.id}`)).toHaveAttribute('aria-selected', 'true');
+      const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(sel.value).toBe(externalChunk.id);
     });
   });
 
@@ -452,9 +474,11 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
     const repoCard = await screen.findByTestId('repo-card-requests');
     await user.click(repoCard);
 
-    // Switch to WebSocketEndpoint tab (mockAstChunks[1])
-    const wsTab = await screen.findByTestId(`chunk-tab-${mockAstChunks[1].id}`);
-    await user.click(wsTab);
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+
+    // Switch to WebSocketEndpoint chunk (mockAstChunks[1])
+    const trailSelect = (await screen.findByTestId('definition-trail-select')) as HTMLSelectElement;
+    await user.selectOptions(trailSelect, mockAstChunks[1].id);
 
     // Open inspector
     await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
@@ -469,8 +493,8 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId(`chunk-tab-${externalChunk.id}`)).toBeInTheDocument();
-      expect(screen.getByTestId(`chunk-tab-${externalChunk.id}`)).toHaveAttribute('aria-selected', 'true');
+      const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+      expect(sel.value).toBe(externalChunk.id);
     });
   });
 

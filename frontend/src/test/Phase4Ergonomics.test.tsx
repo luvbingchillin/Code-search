@@ -1,15 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
-import { ChatInput } from '../components/chat/ChatInput';
-import { QuerySuggestions } from '../components/chat/QuerySuggestions';
-import { MessageList } from '../components/chat/MessageList';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
+import { ResearchComposer } from '../components/studio/ResearchComposer';
+import { RepoBriefing } from '../components/studio/RepoBriefing';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
 import { apiClient } from '../services/apiClient';
 import { mockAstChunks } from '../services/mockAstData';
 
 describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
-  it('toggles Full File view in CodeViewerContainer and renders complete file lines', async () => {
+  it('toggles Full File view in EvidenceInspector and renders complete file lines', async () => {
     const user = userEvent.setup();
     const fullFileSpy = vi.spyOn(apiClient, 'getRepoFileContent').mockResolvedValueOnce({
       repo_id: 'requests',
@@ -19,7 +19,12 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     });
 
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={[mockAstChunks[0]]}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={vi.fn()}
@@ -38,7 +43,6 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
       expect(screen.getByTestId('code-display')).toHaveTextContent('CONSTANT = 42');
     });
 
-    // Toggle back to isolated symbol view
     await user.click(toggleBtn);
     await waitFor(() => {
       expect(screen.getByTestId('code-display')).not.toHaveTextContent('CONSTANT = 42');
@@ -55,7 +59,12 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     };
 
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={[multiMatchChunk]}
         selectedChunkId={multiMatchChunk.id}
         onSelectChunk={vi.fn()}
@@ -68,22 +77,22 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     await user.type(input, 'token');
 
     await waitFor(() => {
-      expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/3 matches');
+      expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/3');
     });
 
     await user.click(screen.getByTestId('search-next-match-btn'));
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('2/3 matches');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('2/3');
 
     await user.click(screen.getByTestId('search-prev-match-btn'));
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/3 matches');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/3');
   });
 
-  it('includes /overview in ChatInput slash command autocomplete', async () => {
+  it('includes /overview in ResearchComposer slash command autocomplete', async () => {
     const user = userEvent.setup();
     const handleSubmit = vi.fn();
 
     render(
-      <ChatInput
+      <ResearchComposer
         status={{ state: 'Idle', currentStepMessage: 'Ready', elapsedMs: 0, activeChunkCount: 0 }}
         onSubmit={handleSubmit}
         onCancel={vi.fn()}
@@ -98,18 +107,29 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     const overviewOption = await screen.findByTestId('slash-cmd-overview');
     expect(overviewOption).toBeInTheDocument();
     await user.click(overviewOption);
+
     expect(handleSubmit).toHaveBeenCalledWith('/overview');
   });
 
-  it('generates dynamic suggestions from manifest for custom repositories', () => {
+  it('generates dynamic starter prompts from manifest for custom repositories in RepoBriefing', () => {
     const manifest =
       'billing_engine is a Python codebase.\nCore Components:\n- InvoiceLedger: Tracks invoices.\n- PaymentGateway: Charges cards.';
     render(
-      <QuerySuggestions
-        onSelectSuggestion={vi.fn()}
-        activeRepoId="billing_engine"
-        activeRepoName="billing_engine"
-        activeRepoManifest={manifest}
+      <RepoBriefing
+        activeRepo={{
+          id: 'billing_engine',
+          name: 'billing_engine',
+          path: 'repos/billing_engine',
+          chunksCount: 12,
+          manifest,
+        }}
+        webLLMStatus="unloaded"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+        onLoadWebLLM={vi.fn()}
       />
     );
 
@@ -118,25 +138,35 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     expect(screen.getByText('Explain PaymentGateway')).toBeInTheDocument();
   });
 
-  it('renders animated loading/thinking bubble in MessageList without leaking raw token text during synthesis', () => {
+  it('renders inline loading/thinking indicator without leaking raw streaming tokens during synthesis', () => {
     render(
-      <MessageList
+      <ResearchFeed
         messages={[]}
         chunks={[]}
-        onSelectChunk={vi.fn()}
-        isSynthesizing={true}
-        agentState="Synthesizing"
+        status={{
+          state: 'Synthesizing',
+          currentStepMessage: 'Synthesizing response...',
+          elapsedMs: 320,
+          activeChunkCount: 1,
+        }}
         streamingTokens="Session.send dispatches the PreparedRequest via HTTPAdapter."
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
       />
     );
 
-    const bubble = screen.getByTestId('agent-loading-bubble');
-    expect(bubble).toBeInTheDocument();
-    expect(bubble).toHaveTextContent('Synthesizing response...');
-    expect(bubble).not.toHaveTextContent('PreparedRequest via HTTPAdapter');
+    const progress = screen.getByTestId('studio-progress-status');
+    expect(progress).toBeInTheDocument();
+    expect(progress).toHaveTextContent('Synthesizing');
+    expect(progress).toHaveTextContent('Synthesizing response...');
+    expect(progress).not.toHaveTextContent('PreparedRequest via HTTPAdapter');
+    expect(screen.queryByTestId('studio-streaming-preview')).not.toBeInTheDocument();
   });
 
-  it('renders backticked active symbols in MessageList as clickable inline-symbol buttons', async () => {
+  it('renders backticked active symbols in ResearchFeed as clickable inline-symbol buttons', async () => {
     const user = userEvent.setup();
     const onSelectChunk = vi.fn();
     const targetChunk = {
@@ -146,7 +176,7 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     };
 
     render(
-      <MessageList
+      <ResearchFeed
         messages={[
           {
             id: 'msg-inline-1',
@@ -156,7 +186,12 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
           },
         ]}
         chunks={[targetChunk]}
+        status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 10, activeChunkCount: 1 }}
         onSelectChunk={onSelectChunk}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
       />
     );
 

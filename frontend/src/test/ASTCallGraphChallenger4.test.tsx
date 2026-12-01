@@ -3,8 +3,12 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App';
 import { apiClient } from '../services/apiClient';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { AstCodeChunk } from '../types';
+
+function getSelect(): HTMLSelectElement {
+  return screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+}
 
 describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation', () => {
   it('Challenger 1: Multi-hop cascading navigation (A -> B -> C)', async () => {
@@ -66,49 +70,43 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     render(<App />);
 
-    // Connect repository to load chunkA via open-repo-btn-requests
     await user.click(screen.getByTestId('connect-repo-btn'));
     const openBtn = await screen.findByTestId('open-repo-btn-requests');
     await user.click(openBtn);
 
-    // Verify chunkA is displayed
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+
     await waitFor(() => {
-      expect(screen.getByTestId('chunk-tab-chunk-a')).toBeInTheDocument();
+      expect(getSelect().value).toBe('chunk-a');
     });
 
-    // Open inspector drawer
     await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
     expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
 
-    // Hop 1: Click 'beta ↗' -> should fetch chunkB and switch to it
-    const betaBadge = screen.getByTestId('call-badge-beta');
-    await user.click(betaBadge);
+    // Hop 1: Click 'beta'
+    await user.click(screen.getByTestId('call-badge-beta'));
 
     await waitFor(() => {
       expect(lookupSpy).toHaveBeenCalledWith('beta');
-      expect(screen.getByTestId('chunk-tab-chunk-b')).toBeInTheDocument();
-      expect(screen.getByTestId('chunk-tab-chunk-b')).toHaveAttribute('aria-selected', 'true');
+      expect(getSelect().value).toBe('chunk-b');
     });
 
-    // In chunkB, the inspector now shows 'gamma ↗'
     await waitFor(() => {
       expect(screen.getByTestId('call-badge-gamma')).toBeInTheDocument();
     });
 
-    // Hop 2: Click 'gamma ↗' -> should fetch chunkC and switch to it
-    const gammaBadge = screen.getByTestId('call-badge-gamma');
-    await user.click(gammaBadge);
+    // Hop 2: Click 'gamma'
+    await user.click(screen.getByTestId('call-badge-gamma'));
 
     await waitFor(() => {
       expect(lookupSpy).toHaveBeenCalledWith('gamma');
-      expect(screen.getByTestId('chunk-tab-chunk-c')).toBeInTheDocument();
-      expect(screen.getByTestId('chunk-tab-chunk-c')).toHaveAttribute('aria-selected', 'true');
+      expect(getSelect().value).toBe('chunk-c');
     });
 
-    // All three chunks should now be co-present in active chunks tabs without duplicate accumulation
-    expect(screen.getByTestId('chunk-tab-chunk-a')).toBeInTheDocument();
-    expect(screen.getByTestId('chunk-tab-chunk-b')).toBeInTheDocument();
-    expect(screen.getByTestId('chunk-tab-chunk-c')).toBeInTheDocument();
+    const optionValues = Array.from(getSelect().options).map((o) => o.value);
+    expect(optionValues).toContain('chunk-a');
+    expect(optionValues).toContain('chunk-b');
+    expect(optionValues).toContain('chunk-c');
   });
 
   it('Challenger 2: Network error / 500 rejection in lookupEntity degrades gracefully', async () => {
@@ -139,16 +137,14 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('connect-repo-btn'));
     await user.click(await screen.findByTestId('open-repo-btn-requests'));
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('chunk-tab-chunk-root')).toBeInTheDocument();
+      expect(getSelect().value).toBe('chunk-root');
     });
 
     await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-    const badge = screen.getByTestId('call-badge-missing_service');
-
-    // Clicking should invoke lookupEntity, catch the error, log a warning, and NOT crash App
-    await user.click(badge);
+    await user.click(screen.getByTestId('call-badge-missing_service'));
 
     await waitFor(() => {
       expect(lookupSpy).toHaveBeenCalledWith('missing_service');
@@ -158,8 +154,7 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
       );
     });
 
-    // App and viewer remain completely responsive and intact
-    expect(screen.getByTestId('chunk-tab-chunk-root')).toHaveAttribute('aria-selected', 'true');
+    expect(getSelect().value).toBe('chunk-root');
     warnSpy.mockRestore();
   });
 
@@ -191,19 +186,19 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('connect-repo-btn'));
     await user.click(await screen.findByTestId('open-repo-btn-requests'));
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('chunk-tab-chunk-empty-res')).toBeInTheDocument();
+      expect(getSelect().value).toBe('chunk-empty-res');
     });
 
     await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
     await user.click(screen.getByTestId('call-badge-nonexistent'));
 
-    // Still selected on chunkA
-    expect(screen.getByTestId('chunk-tab-chunk-empty-res')).toHaveAttribute('aria-selected', 'true');
+    expect(getSelect().value).toBe('chunk-empty-res');
   });
 
-  it('Challenger 4: Rapid consecutive badge clicks do not corrupt chunk state or duplicate tabs', async () => {
+  it('Challenger 4: Rapid consecutive badge clicks do not corrupt chunk state or duplicate options', async () => {
     const user = userEvent.setup();
 
     const chunkTarget: AstCodeChunk = {
@@ -245,15 +240,15 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('connect-repo-btn'));
     await user.click(await screen.findByTestId('open-repo-btn-requests'));
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('chunk-tab-chunk-source')).toBeInTheDocument();
+      expect(getSelect().value).toBe('chunk-source');
     });
 
     await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
     const badge = screen.getByTestId('call-badge-target_func');
 
-    // Click 5 times in rapid succession
     await user.click(badge);
     await user.click(badge);
     await user.click(badge);
@@ -261,15 +256,16 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
     await user.click(badge);
 
     await waitFor(() => {
-      expect(screen.getByTestId('chunk-tab-chunk-target-unique')).toBeInTheDocument();
+      expect(getSelect().value).toBe('chunk-target-unique');
     });
 
-    // Verify there is exactly ONE tab for chunk-target-unique, not 5 duplicates
-    const tabs = screen.getAllByTestId('chunk-tab-chunk-target-unique');
-    expect(tabs).toHaveLength(1);
+    const matches = Array.from(getSelect().options).filter(
+      (o) => o.value === 'chunk-target-unique'
+    );
+    expect(matches).toHaveLength(1);
   });
 
-  it('Challenger 5: Fallback in CodeViewerContainer matches qualified method suffixes and self calls', async () => {
+  it('Challenger 5: Fallback in EvidenceInspector matches qualified method suffixes and self calls', async () => {
     const user = userEvent.setup();
     const handleSelectChunk = vi.fn();
 
@@ -316,7 +312,12 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
     };
 
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={[chunkCaller, chunkCart, chunkTax]}
         selectedChunkId={chunkCaller.id}
         onSelectChunk={handleSelectChunk}
@@ -325,11 +326,9 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
 
-    // Click self._validate_cart
     await user.click(screen.getByTestId('call-badge-self._validate_cart'));
     expect(handleSelectChunk).toHaveBeenCalledWith(chunkCart.id);
 
-    // Click tax_engine.compute
     await user.click(screen.getByTestId('call-badge-tax_engine.compute'));
     expect(handleSelectChunk).toHaveBeenCalledWith(chunkTax.id);
   });

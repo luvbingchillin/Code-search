@@ -2,35 +2,41 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Prism from 'prismjs';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { mockAstChunks } from './fixtures/mockData';
 
-describe('CodeViewerPane & Syntax Highlighting Suite', () => {
-  it('renders AST chunk tabs and switches active chunk on click', async () => {
-    const user = userEvent.setup();
+describe('EvidenceInspector & Syntax Highlighting Suite', () => {
+  it('renders definition trail selector and switches active chunk on change', () => {
     const handleSelect = vi.fn();
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={handleSelect}
       />
     );
 
-    // Tab presence
-    const tab1 = screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`);
-    const tab2 = screen.getByTestId(`chunk-tab-${mockAstChunks[1].id}`);
-    expect(tab1).toBeInTheDocument();
-    expect(tab2).toBeInTheDocument();
+    const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+    expect(trailSelect).toBeInTheDocument();
+    expect(trailSelect.value).toBe(mockAstChunks[0].id);
 
-    // Click tab 2
-    await user.click(tab2);
+    fireEvent.change(trailSelect, { target: { value: mockAstChunks[1].id } });
     expect(handleSelect).toHaveBeenCalledWith(mockAstChunks[1].id);
   });
 
   it('renders Python syntax tokens via Prism in code-display', () => {
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -46,7 +52,12 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
 
   it('displays accurate line numbers starting from AST startLine', () => {
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -60,7 +71,12 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
   it('copies code to clipboard when copy button is clicked', async () => {
     const user = userEvent.setup();
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -71,13 +87,19 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
     await user.click(copyBtn);
 
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(mockAstChunks[0].code);
-    expect(screen.getByText('Copied!')).toBeInTheDocument();
+    expect(copyBtn).toHaveAttribute('title', 'Copied!');
+    expect(copyBtn.className).toContain('text-emerald-300');
   });
 
   it('highlights matching search terms with <mark> tags inside code display without corrupting Prism tokens', async () => {
     const user = userEvent.setup();
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -96,7 +118,7 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
 
     // Match count pill reflects 7 occurrences in mockAstChunks[0]
     const matchCountPill = screen.getByTestId('search-match-count');
-    expect(matchCountPill).toHaveTextContent('7 matches');
+    expect(matchCountPill).toHaveTextContent('1/7');
 
     // Verify <mark> tags highlight occurrences in code display
     const codeDisplay = screen.getByTestId('code-display');
@@ -111,7 +133,12 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
   it('displays "1 match" for singular match and "0 matches" for non-matching search', async () => {
     const user = userEvent.setup();
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -123,12 +150,12 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
 
     // Singular match
     await user.type(searchInput, 'verify');
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1 match');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/1');
 
     // Clear and type non-matching term
     await user.clear(searchInput);
     await user.type(searchInput, 'nonexistent_symbol_123');
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('0 matches');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('0');
 
     const codeDisplay = screen.getByTestId('code-display');
     expect(codeDisplay.innerHTML).not.toContain('<mark');
@@ -137,7 +164,12 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
   it('safely handles special regex characters in search term without throwing errors', async () => {
     const user = userEvent.setup();
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -149,27 +181,32 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
 
     // Test bracket metacharacter '['
     fireEvent.change(searchInput, { target: { value: '[' } });
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1 match');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/1');
     const codeDisplay = screen.getByTestId('code-display');
     expect(codeDisplay.innerHTML).toContain('<mark class="bg-amber-400/30 text-amber-200 border-b border-amber-400 font-semibold px-0.5 rounded">[</mark>');
 
     // Test asterisk '*' (no match, does not throw SyntaxError)
     fireEvent.change(searchInput, { target: { value: '*' } });
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('0 matches');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('0');
 
     // Test parenthesis '(' (metacharacter, does not throw SyntaxError)
     fireEvent.change(searchInput, { target: { value: '(' } });
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('2 matches');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/2');
 
     // Test dot '.' (metacharacter, safely matches literal dots, not wildcard for every char)
     fireEvent.change(searchInput, { target: { value: '.' } });
-    expect(screen.getByTestId('search-match-count')).toHaveTextContent('4 matches');
+    expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/4');
   });
 
   it('clears highlights and match count when search is closed or cleared', async () => {
     const user = userEvent.setup();
     render(
-      <CodeViewerContainer
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockAstChunks}
         selectedChunkId={mockAstChunks[0].id}
         onSelectChunk={() => {}}
@@ -208,7 +245,12 @@ describe('CodeViewerPane & Syntax Highlighting Suite', () => {
 
     try {
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[xssChunk]}
           selectedChunkId={xssChunk.id}
           onSelectChunk={() => {}}

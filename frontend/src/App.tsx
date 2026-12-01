@@ -2,14 +2,18 @@ import React from 'react';
 import { useWebLLM } from './hooks/useWebLLM';
 import { useNemoIR } from './hooks/useNemoIR';
 import { useReActAgent } from './hooks/useReActAgent';
-import { Header } from './components/layout/Header';
-import { SplitPaneLayout } from './components/layout/SplitPaneLayout';
-import { ChatPane } from './components/chat/ChatPane';
-import { CodeViewerPane } from './components/viewer/CodeViewerPane';
+import { StudioTopbar } from './components/studio/StudioTopbar';
+import { StudioShell } from './components/studio/StudioShell';
+import { ResearchFeed } from './components/studio/ResearchFeed';
+import { ResearchComposer } from './components/studio/ResearchComposer';
+import { EvidenceInspector } from './components/studio/EvidenceInspector';
+import { TraceAuditModal } from './components/studio/TraceAuditModal';
+import { RepoFileTree } from './components/viewer/RepoFileTree';
 import { ConnectRepoModal } from './components/repo/ConnectRepoModal';
 import { ModelManagerModal } from './components/model/ModelManagerModal';
-import { RepositoryItem } from './types';
+import { FileSymbolNode, InspectorMode, RepositoryItem } from './types';
 import { apiClient } from './services/apiClient';
+import { getSlmShortLabel } from './utils/slmCatalog';
 
 export const LAST_REPO_STORAGE_KEY = 'codeseek_last_repo_id';
 
@@ -59,8 +63,11 @@ export const App: React.FC<AppProps> = ({
     onConnectRepo: (repoId: string) => connectRepoByIdRef.current?.(repoId),
   });
 
-  const [isChatMinimized, setIsChatMinimized] = React.useState<boolean>(false);
-  const [isCodeMinimized, setIsCodeMinimized] = React.useState<boolean>(false);
+  const [isFilesOpen, setIsFilesOpen] = React.useState<boolean>(false);
+  const [inspectorMode, setInspectorMode] = React.useState<InspectorMode>('closed');
+  const [isInspectorExpanded, setIsInspectorExpanded] = React.useState<boolean>(false);
+  const [isTraceOpen, setIsTraceOpen] = React.useState<boolean>(false);
+  const [composerMode, setComposerMode] = React.useState<'search' | 'chat'>('search');
   const [isConnectRepoOpen, setIsConnectRepoOpen] = React.useState<boolean>(false);
   const [isModelManagerOpen, setIsModelManagerOpen] = React.useState<boolean>(false);
 
@@ -173,6 +180,8 @@ export const App: React.FC<AppProps> = ({
 
   const handleSelectChunk = React.useCallback(
     async (chunkId: string) => {
+      setInspectorMode((prev) => (prev === 'closed' ? 'source' : prev));
+
       // 1. Direct match in activeChunks
       const directMatch = agent.activeChunks.find((c) => c.id === chunkId);
       if (directMatch) {
@@ -218,22 +227,71 @@ export const App: React.FC<AppProps> = ({
     [agent, triggerStrataFocus]
   );
 
-  const toggleChatMinimized = React.useCallback(() => {
-    setIsChatMinimized((prev) => !prev);
+  const handleToggleFiles = React.useCallback(() => {
+    setIsFilesOpen((prev) => !prev);
   }, []);
 
-  const toggleCodeMinimized = React.useCallback(() => {
-    setIsCodeMinimized((prev) => !prev);
-  }, []);
-
-  const toggleMaximizeCode = React.useCallback(() => {
-    setIsChatMinimized((prev) => {
-      // If chat is currently open, minimize chat to maximize code viewer.
-      // If chat is already minimized, restore chat.
-      return !prev;
+  const handleSelectInspectorMode = React.useCallback((mode: Exclude<InspectorMode, 'closed'>) => {
+    setInspectorMode((prev) => {
+      if (prev === mode) {
+        setIsInspectorExpanded(false);
+        return 'closed';
+      }
+      return mode;
     });
-    setIsCodeMinimized(false);
   }, []);
+
+  const handleCloseInspector = React.useCallback(() => {
+    setInspectorMode('closed');
+    setIsInspectorExpanded(false);
+  }, []);
+
+  const handleToggleExpandInspector = React.useCallback(() => {
+    setIsInspectorExpanded((prev) => !prev);
+  }, []);
+
+  const handleSelectTreeSymbol = React.useCallback(
+    async (symbol: FileSymbolNode) => {
+      setInspectorMode((prev) => (prev === 'closed' ? 'source' : prev));
+      const existing = agent.activeChunks.find(
+        (c) => c.id === symbol.id || c.identifier === symbol.identifier
+      );
+      if (existing) {
+        agent.setSelectedChunkId(existing.id);
+        triggerStrataFocus(existing.id);
+        return;
+      }
+
+      try {
+        const chunk = await apiClient.getChunkById(symbol.id);
+        if (chunk) {
+          if (agent.setActiveChunks && !agent.activeChunks.some((c) => c.id === chunk.id)) {
+            agent.setActiveChunks([...agent.activeChunks, chunk]);
+          }
+          agent.setSelectedChunkId(chunk.id);
+          triggerStrataFocus(chunk.id);
+          return;
+        }
+      } catch {
+        // Fallback to symbol identifier lookup below
+      }
+
+      try {
+        const resp = await apiClient.lookupEntity(symbol.identifier);
+        if (resp?.chunks && resp.chunks.length > 0) {
+          const target = resp.chunks.find((c) => c.id === symbol.id) ?? resp.chunks[0];
+          if (agent.setActiveChunks && !agent.activeChunks.some((c) => c.id === target.id)) {
+            agent.setActiveChunks([...agent.activeChunks, target]);
+          }
+          agent.setSelectedChunkId(target.id);
+          triggerStrataFocus(target.id);
+        }
+      } catch (err) {
+        console.warn('Unable to hydrate tree symbol:', err);
+      }
+    },
+    [agent, triggerStrataFocus]
+  );
 
   const handleSelectCall = React.useCallback(
     async (callIdentifier: string): Promise<boolean> => {
@@ -260,6 +318,7 @@ export const App: React.FC<AppProps> = ({
 
       if (localMatch) {
         agent.setSelectedChunkId(localMatch.id);
+        triggerStrataFocus(localMatch.id);
         return true;
       }
 
@@ -278,6 +337,7 @@ export const App: React.FC<AppProps> = ({
             agent.setActiveChunks([...agent.activeChunks, ...newChunks]);
           }
           agent.setSelectedChunkId(preferred.id);
+          triggerStrataFocus(preferred.id);
           return true;
         }
       } catch (err) {
@@ -285,29 +345,8 @@ export const App: React.FC<AppProps> = ({
       }
       return false;
     },
-    [agent]
+    [agent, triggerStrataFocus]
   );
-
-  const handleCloseChunk = React.useCallback(
-    (chunkIdToClose: string) => {
-      const remaining = agent.activeChunks.filter((c) => c.id !== chunkIdToClose);
-      if (agent.setActiveChunks) {
-        agent.setActiveChunks(remaining);
-      }
-      if (agent.selectedChunkId === chunkIdToClose) {
-        if (remaining.length > 0) {
-          agent.setSelectedChunkId(remaining[0].id);
-        }
-      }
-    },
-    [agent]
-  );
-
-  const handleCloseAllChunks = React.useCallback(() => {
-    if (agent.setActiveChunks) {
-      agent.setActiveChunks([]);
-    }
-  }, [agent]);
 
   const handleAddChunk = React.useCallback(
     (newChunk: any) => {
@@ -317,8 +356,9 @@ export const App: React.FC<AppProps> = ({
         }
       }
       agent.setSelectedChunkId(newChunk.id);
+      triggerStrataFocus(newChunk.id);
     },
-    [agent]
+    [agent, triggerStrataFocus]
   );
 
   // Scope 3D Strata highlights to the most recent assistant message with citations
@@ -333,51 +373,73 @@ export const App: React.FC<AppProps> = ({
     return [];
   }, [agent.messages]);
 
-  // Keyboard shortcut listener for developer efficiency (Cmd+K, Ctrl+B, etc.)
+  const selectedModelLabel = React.useMemo(
+    () => getSlmShortLabel(webLLM.currentModel),
+    [webLLM.currentModel]
+  );
+
+  const traceAvailable =
+    (agent.timeline?.length ?? 0) > 0 || Boolean(agent.traceBytes) || Boolean(nemoIR.provenance);
+
+  // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses prompt, Cmd/Ctrl+\ toggles Files, Cmd/Ctrl+E toggles Inspector
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const isCtrlOrMeta = e.metaKey || e.ctrlKey;
 
       if (isCtrlOrMeta && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (isChatMinimized) setIsChatMinimized(false);
+        if (isInspectorExpanded) setIsInspectorExpanded(false);
         setTimeout(() => {
           const textarea = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input-textarea"]');
           textarea?.focus();
         }, 50);
-      } else if (isCtrlOrMeta && e.key.toLowerCase() === 'b') {
+      } else if (isCtrlOrMeta && e.key === '\\') {
         e.preventDefault();
-        toggleChatMinimized();
-      } else if (isCtrlOrMeta && e.shiftKey && e.key.toLowerCase() === 'e') {
+        setIsFilesOpen((prev) => !prev);
+      } else if (isCtrlOrMeta && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        toggleCodeMinimized();
-      } else if (e.key === '/' && document.activeElement?.tagName !== 'TEXTAREA' && document.activeElement?.tagName !== 'INPUT') {
+        setInspectorMode((prev) => {
+          if (prev === 'closed') return 'source';
+          setIsInspectorExpanded(false);
+          return 'closed';
+        });
+      } else if (
+        e.key === '/' &&
+        document.activeElement?.tagName !== 'TEXTAREA' &&
+        document.activeElement?.tagName !== 'INPUT'
+      ) {
         e.preventDefault();
-        if (isChatMinimized) setIsChatMinimized(false);
+        if (isInspectorExpanded) setIsInspectorExpanded(false);
         setTimeout(() => {
           const textarea = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input-textarea"]');
           textarea?.focus();
         }, 50);
+      } else if (e.key === 'Escape' && isInspectorExpanded && !isTraceOpen && !isConnectRepoOpen && !isModelManagerOpen) {
+        setIsInspectorExpanded(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isChatMinimized, toggleChatMinimized, toggleCodeMinimized]);
+  }, [isInspectorExpanded, isTraceOpen, isConnectRepoOpen, isModelManagerOpen]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden select-text">
-      {/* Top Application Header with Layout Controls */}
-      <Header
+    <div className="h-screen w-screen flex flex-col bg-[#070a12] text-slate-100 overflow-hidden select-text font-sans">
+      <StudioTopbar
         webLLM={webLLM}
         nemoIR={nemoIR}
         agentStatus={agent.agentStatus}
         activeRepo={activeRepo}
         healthRefreshTrigger={healthRefreshTrigger}
         onBackendHealthChange={handleBackendHealthChange}
-        isChatMinimized={isChatMinimized}
-        onToggleChatMinimized={toggleChatMinimized}
-        isCodeMinimized={isCodeMinimized}
-        onToggleCodeMinimized={toggleCodeMinimized}
+        isFilesOpen={isFilesOpen}
+        onToggleFiles={handleToggleFiles}
+        inspectorMode={inspectorMode}
+        onSelectInspectorMode={handleSelectInspectorMode}
+        hasConversation={agent.messages.length > 0}
+        onClearSession={() => {
+          agent.clearMessages?.();
+          setIsTraceOpen(false);
+        }}
         onOpenConnectRepo={handleOpenConnectRepo}
         onOpenModelManager={handleOpenModelManager}
       />
@@ -387,12 +449,12 @@ export const App: React.FC<AppProps> = ({
         <div
           data-testid="backend-offline-banner"
           role="alert"
-          className="px-4 py-2 bg-amber-950/60 border-b border-amber-700/70 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="px-4 py-1.5 bg-amber-950/50 border-b border-amber-700/60 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
           <div className="flex flex-wrap items-center gap-2 text-amber-100">
             <span className="font-semibold text-amber-300">Local Backend Required:</span>
             <span>Start the FastAPI server on port 8000 to index &amp; search repositories:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-sky-300 select-all">
+            <code className="px-2 py-0.5 rounded bg-[#070a12] border border-slate-800 font-mono text-[11px] text-sky-300 select-all">
               uvicorn app.main:app --app-dir backend --port 8000
             </code>
             <button
@@ -406,7 +468,7 @@ export const App: React.FC<AppProps> = ({
                   // Ignore clipboard restrictions
                 }
               }}
-              className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded bg-[#121929] hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] cursor-pointer transition-colors"
             >
               {copiedBackendCmd ? 'Copied!' : 'Copy'}
             </button>
@@ -415,66 +477,99 @@ export const App: React.FC<AppProps> = ({
             type="button"
             data-testid="retry-backend-btn"
             onClick={() => setHealthRefreshTrigger((t) => t + 1)}
-            className="px-3 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-medium text-xs cursor-pointer transition-colors shrink-0"
+            className="px-2.5 py-1 rounded-md bg-sky-700 hover:bg-sky-600 text-white font-medium text-[11px] cursor-pointer transition-colors shrink-0 emil-press"
           >
             Retry Connection
           </button>
         </div>
       )}
 
-      {/* Main Resilient Split-Pane Interface */}
-      <SplitPaneLayout
-        isChatMinimized={isChatMinimized}
-        onToggleChatMinimized={toggleChatMinimized}
-        isCodeMinimized={isCodeMinimized}
-        onToggleCodeMinimized={toggleCodeMinimized}
-        leftPane={
-          <ChatPane
-            status={agent.agentStatus}
-            messages={agent.messages}
-            chunks={agent.activeChunks}
-            onSelectChunk={handleSelectChunk}
-            onSubmit={agent.submitQuery}
-            onCancel={agent.cancelQuery}
-            streamingTokens={agent.streamingTokens}
-            timeline={agent.timeline}
-            traceBytes={agent.traceBytes}
-            onExportTrace={agent.exportTrace}
-            onReset={agent.reset}
-            isMinimized={isChatMinimized}
-            onMinimize={toggleChatMinimized}
-            activeRepoId={activeRepo?.id}
-            activeRepoName={activeRepo?.name}
-            activeRepoManifest={activeRepo?.manifest}
-            onClearChat={agent.clearMessages}
-            isWebLLMLoading={webLLM.status === 'loading'}
-            webLLMProgress={webLLM.progress}
-            webLLMProgressText={webLLM.progressText}
-            webLLMStatus={webLLM.status}
-            selectedModelId={webLLM.currentModel}
-            onLoadWebLLM={() => {
-              void webLLM.loadModel();
+      <StudioShell
+        isFilesOpen={isFilesOpen}
+        onCloseFiles={() => setIsFilesOpen(false)}
+        inspectorMode={inspectorMode}
+        isInspectorExpanded={isInspectorExpanded}
+        onSelectInspectorMode={handleSelectInspectorMode}
+        onToggleFiles={handleToggleFiles}
+        filesRail={
+          <RepoFileTree
+            repoId={activeRepo?.id ?? null}
+            activeChunkId={agent.selectedChunkId}
+            onSelectSymbol={(symbol) => {
+              void handleSelectTreeSymbol(symbol);
             }}
+            onClose={() => setIsFilesOpen(false)}
           />
         }
-        rightPane={
-          <CodeViewerPane
-            chunks={agent.activeChunks}
-            selectedChunkId={agent.selectedChunkId}
-            onSelectChunk={agent.setSelectedChunkId}
-            onSelectCall={handleSelectCall}
-            isMaximized={isChatMinimized && !isCodeMinimized}
-            onToggleMaximize={toggleMaximizeCode}
-            isMinimized={isCodeMinimized}
-            onMinimize={toggleCodeMinimized}
-            onOpenConnectRepo={handleOpenConnectRepo}
-            onCloseChunk={handleCloseChunk}
-            onCloseAllChunks={handleCloseAllChunks}
-            activeRepoId={activeRepo?.id}
-            onAddChunk={handleAddChunk}
-            citedChunks={citedChunkIds}
-            focusRequest={strataFocusRequest}
-          />
+        researchCanvas={
+          <div className="flex-1 min-h-0 flex flex-col bg-[#070a12]">
+            <ResearchFeed
+              messages={agent.messages}
+              chunks={agent.activeChunks}
+              status={agent.agentStatus}
+              streamingTokens={agent.streamingTokens}
+              activeRepo={activeRepo}
+              webLLMStatus={webLLM.status}
+              selectedModelLabel={selectedModelLabel}
+              traceAvailable={traceAvailable}
+              onSelectChunk={(chunkId) => {
+                void handleSelectChunk(chunkId);
+              }}
+              onSelectPrompt={(query) => {
+                void agent.submitQuery(query);
+              }}
+              onCancel={agent.cancelQuery}
+              onOpenConnectRepo={handleOpenConnectRepo}
+              onOpenFiles={() => setIsFilesOpen(true)}
+              onOpenAtlas={() => {
+                setInspectorMode('strata');
+                setIsInspectorExpanded(false);
+              }}
+              onLoadWebLLM={() => {
+                void webLLM.loadModel();
+              }}
+              onOpenTraceAudit={() => setIsTraceOpen(true)}
+            />
+            <ResearchComposer
+              status={agent.agentStatus}
+              onSubmit={(query) => {
+                void agent.submitQuery(query);
+              }}
+              onCancel={agent.cancelQuery}
+              activeRepoName={activeRepo?.name}
+              hasActiveRepo={Boolean(activeRepo)}
+              webLLMStatus={webLLM.status}
+              selectedModelLabel={selectedModelLabel}
+              webLLMProgress={webLLM.progress}
+              activeMode={composerMode}
+              onModeChange={setComposerMode}
+            />
+          </div>
+        }
+        evidenceInspector={
+          inspectorMode !== 'closed' ? (
+            <EvidenceInspector
+              mode={inspectorMode}
+              onChangeMode={(mode) => {
+                setInspectorMode(mode);
+              }}
+              onClose={handleCloseInspector}
+              isExpanded={isInspectorExpanded}
+              onToggleExpand={handleToggleExpandInspector}
+              chunks={agent.activeChunks}
+              selectedChunkId={agent.selectedChunkId}
+              onSelectChunk={(chunkId) => {
+                void handleSelectChunk(chunkId);
+              }}
+              onSelectCall={handleSelectCall}
+              onOpenConnectRepo={handleOpenConnectRepo}
+              onOpenFiles={() => setIsFilesOpen(true)}
+              activeRepoId={activeRepo?.id}
+              onAddChunk={handleAddChunk}
+              citedChunks={citedChunkIds}
+              focusRequest={strataFocusRequest}
+            />
+          ) : null
         }
       />
 
@@ -496,11 +591,22 @@ export const App: React.FC<AppProps> = ({
           }
         }}
       />
+
       {/* Edge SLM Model Manager Modal */}
       <ModelManagerModal
         isOpen={isModelManagerOpen}
         onClose={handleCloseModelManager}
         webLLM={webLLM}
+      />
+
+      {/* Workflow Trace & Audit Modal */}
+      <TraceAuditModal
+        isOpen={isTraceOpen}
+        onClose={() => setIsTraceOpen(false)}
+        timeline={agent.timeline}
+        traceBytes={agent.traceBytes}
+        provenance={nemoIR.provenance}
+        onExportTrace={agent.exportTrace}
       />
     </div>
   );

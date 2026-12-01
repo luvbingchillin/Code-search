@@ -83,9 +83,9 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
     const user = userEvent.setup();
     render(<App />);
 
-    // Verify initial header state shows default "Repositories" (no active repository)
+    // Verify initial header state shows default "Connect Repo" (no active repository)
     const connectRepoBtn = screen.getByTestId('connect-repo-btn');
-    expect(connectRepoBtn).toHaveTextContent('Repositories');
+    expect(connectRepoBtn).toHaveTextContent('Connect Repo');
 
     // Submit an initial query without any repository connected
     const input = screen.getByTestId('chat-input-textarea');
@@ -183,7 +183,7 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
     // Wait for query 1 to fully complete before switching repo or sending next query
     await waitFor(
       () => {
-        expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Complete');
+        expect(screen.queryByTestId('studio-progress-status')).not.toBeInTheDocument();
         expect(screen.getByTestId('chat-send-btn')).toBeInTheDocument();
       },
       { timeout: 20000 }
@@ -275,7 +275,7 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
 
     // Wait for agent to reset back to Idle
     await waitFor(() => {
-      expect(screen.getByTestId('agentic-state-label')).toHaveTextContent('Idle');
+      expect(screen.queryByTestId('studio-progress-status')).not.toBeInTheDocument();
       expect(screen.getByTestId('chat-send-btn')).toBeInTheDocument();
     });
 

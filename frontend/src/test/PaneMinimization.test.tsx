@@ -4,173 +4,91 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import App from '../App';
 
-describe('Pane Minimization Acceptance & Interaction Suite', () => {
+describe('Studio Workspace Toggle, Expand & Keyboard Shortcut Suite', () => {
   beforeEach(() => {
-    // Reset window size for consistent desktop view
-    window.innerWidth = 1200;
+    window.innerWidth = 1280;
   });
 
-  it('renders both chat and code panes open by default', () => {
+  it('starts in focused Reading & Q&A mode with Files rail and Evidence Inspector closed by default', () => {
     render(<App />);
 
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
-    expect(screen.getByTestId('code-viewer-pane')).not.toHaveClass('hidden');
-    expect(screen.queryByTestId('restore-chat-rail')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('restore-code-rail')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('both-minimized-canvas')).not.toBeInTheDocument();
+    expect(screen.getByTestId('research-canvas')).toBeInTheDocument();
+    expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
+    expect(screen.getByTestId('toggle-files-rail-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('toggle-atlas-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('minimizes chat pane when minimize-chat-btn is clicked and renders left restore rail', async () => {
+  it('toggles Files rail open and closes via header button or sidebar close button', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const minimizeChatBtn = screen.getByTestId('minimize-chat-btn');
-    await user.click(minimizeChatBtn);
+    const filesBtn = screen.getByTestId('toggle-files-rail-btn');
+    await user.click(filesBtn);
 
-    // Chat pane is hidden
-    expect(screen.getByTestId('chat-pane')).toHaveClass('hidden');
+    expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
+    expect(filesBtn).toHaveAttribute('aria-pressed', 'true');
 
-    // Left restore rail is visible
-    expect(screen.getByTestId('restore-chat-rail')).toBeInTheDocument();
-    expect(screen.getByTestId('restore-chat-btn')).toBeInTheDocument();
-
-    // Code viewer pane expands to 100% width
-    const codePane = screen.getByTestId('code-viewer-pane');
-    expect(codePane).toHaveStyle({ width: '100%' });
+    await user.click(screen.getByTestId('close-explorer-btn'));
+    expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();
+    expect(filesBtn).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('restores chat pane when restore-chat-btn is clicked on the left rail', async () => {
+  it('opens Source Evidence Inspector, expands to Full-Canvas focus, restores, and closes cleanly', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Minimize first
-    await user.click(screen.getByTestId('minimize-chat-btn'));
-    expect(screen.getByTestId('chat-pane')).toHaveClass('hidden');
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+    expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
+    expect(screen.getByTestId('research-canvas')).not.toHaveClass('hidden');
 
-    // Click restore on the rail
-    const restoreBtn = screen.getByTestId('restore-chat-btn');
-    await user.click(restoreBtn);
+    // Expand Inspector (Full-Canvas) hides desktop research canvas
+    await user.click(screen.getByTestId('toggle-maximize-inspector-btn'));
+    expect(screen.getByTestId('evidence-inspector-pane')).toHaveStyle({ width: '100%' });
 
-    // Chat is back and visible
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
-    expect(screen.queryByTestId('restore-chat-rail')).not.toBeInTheDocument();
+    // Restore split inspector + research canvas
+    await user.click(screen.getByTestId('toggle-maximize-inspector-btn'));
+    expect(screen.getByTestId('research-canvas')).toBeInTheDocument();
+
+    // Close inspector
+    await user.click(screen.getByTestId('close-inspector-btn'));
+    expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 
-  it('minimizes code viewer pane when minimize-code-btn is clicked and renders right restore rail', async () => {
+  it('switches cleanly between Source and 3D Atlas modes from topbar controls', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const minimizeCodeBtn = screen.getByTestId('minimize-code-btn');
-    await user.click(minimizeCodeBtn);
+    await user.click(screen.getByTestId('toggle-atlas-inspector-btn'));
+    expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
+    expect(screen.getByTestId('toggle-atlas-inspector-btn')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
 
-    // Code pane is hidden
-    expect(screen.getByTestId('code-viewer-pane')).toHaveClass('hidden');
-
-    // Right restore rail is visible
-    expect(screen.getByTestId('restore-code-rail')).toBeInTheDocument();
-    expect(screen.getByTestId('restore-code-btn')).toBeInTheDocument();
-
-    // Chat pane expands to 100% width
-    const chatPane = screen.getByTestId('chat-pane');
-    expect(chatPane).toHaveStyle({ width: '100%' });
+    // Clicking active 3D Atlas toggle closes the inspector
+    await user.click(screen.getByTestId('toggle-atlas-inspector-btn'));
+    expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 
-  it('restores code viewer pane when restore-code-btn is clicked on the right rail', async () => {
-    const user = userEvent.setup();
+  it('supports Ctrl+\\ (Files rail), Ctrl+E (Evidence Inspector), and Escape (Exit Expand)', () => {
     render(<App />);
 
-    // Minimize code pane first
-    await user.click(screen.getByTestId('minimize-code-btn'));
-    expect(screen.getByTestId('code-viewer-pane')).toHaveClass('hidden');
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
 
-    // Click restore button on rail
-    await user.click(screen.getByTestId('restore-code-btn'));
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
+    expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();
 
-    // Code pane is restored
-    expect(screen.getByTestId('code-viewer-pane')).not.toHaveClass('hidden');
-    expect(screen.queryByTestId('restore-code-rail')).not.toBeInTheDocument();
-  });
+    fireEvent.keyDown(window, { key: 'e', ctrlKey: true });
+    expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
 
-  it('minimizes BOTH chat and code panes and renders Focus Mode canvas', async () => {
-    const user = userEvent.setup();
-    render(<App />);
+    fireEvent.click(screen.getByTestId('toggle-maximize-inspector-btn'));
+    expect(screen.getByTestId('evidence-inspector-pane')).toHaveStyle({ width: '100%' });
 
-    // Minimize chat
-    await user.click(screen.getByTestId('minimize-chat-btn'));
-    // Minimize code
-    await user.click(screen.getByTestId('minimize-code-btn'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('evidence-inspector-pane')).not.toHaveStyle({ width: '100%' });
 
-    // Both panes are hidden
-    expect(screen.getByTestId('chat-pane')).toHaveClass('hidden');
-    expect(screen.getByTestId('code-viewer-pane')).toHaveClass('hidden');
-
-    // Both rails are visible
-    expect(screen.getByTestId('restore-chat-rail')).toBeInTheDocument();
-    expect(screen.getByTestId('restore-code-rail')).toBeInTheDocument();
-
-    // Focus mode canvas is rendered
-    expect(screen.getByTestId('both-minimized-canvas')).toBeInTheDocument();
-    expect(screen.getByText('Focus Mode: All Panes Minimized')).toBeInTheDocument();
-    expect(screen.getByTestId('canvas-restore-chat-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('canvas-restore-code-btn')).toBeInTheDocument();
-  });
-
-  it('restores panes cleanly from the Focus Mode canvas buttons', async () => {
-    const user = userEvent.setup();
-    render(<App />);
-
-    // Minimize both
-    await user.click(screen.getByTestId('minimize-chat-btn'));
-    await user.click(screen.getByTestId('minimize-code-btn'));
-
-    expect(screen.getByTestId('both-minimized-canvas')).toBeInTheDocument();
-
-    // Restore chat from canvas
-    await user.click(screen.getByTestId('canvas-restore-chat-btn'));
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
-    expect(screen.queryByTestId('both-minimized-canvas')).not.toBeInTheDocument();
-
-    // Restore code from right rail
-    await user.click(screen.getByTestId('restore-code-btn'));
-    expect(screen.getByTestId('code-viewer-pane')).not.toHaveClass('hidden');
-  });
-
-  it('omits duplicate header pane toggles so pane-level controls remain the single source of truth', () => {
-    render(<App />);
-
-    expect(screen.queryByTestId('toggle-chat-pane-btn')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('toggle-code-pane-btn')).not.toBeInTheDocument();
-    expect(screen.getByTestId('minimize-chat-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('minimize-code-btn')).toBeInTheDocument();
-  });
-
-  it('toggles chat pane via Ctrl+B keyboard shortcut', () => {
-    render(<App />);
-
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
-
-    // Press Ctrl+B to minimize chat
-    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
-    expect(screen.getByTestId('chat-pane')).toHaveClass('hidden');
-
-    // Press Ctrl+B again to restore chat
-    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
-  });
-
-  it('maximizes code viewer (minimizing chat) and restores via toggle-maximize-code-btn', async () => {
-    const user = userEvent.setup();
-    render(<App />);
-
-    const maxBtn = screen.getByTestId('toggle-maximize-code-btn');
-
-    // Maximize code viewer
-    await user.click(maxBtn);
-    expect(screen.getByTestId('chat-pane')).toHaveClass('hidden');
-    expect(screen.getByTestId('code-viewer-pane')).toHaveStyle({ width: '100%' });
-
-    // Click again to restore
-    await user.click(maxBtn);
-    expect(screen.getByTestId('chat-pane')).not.toHaveClass('hidden');
+    fireEvent.keyDown(window, { key: 'e', ctrlKey: true });
+    expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 });

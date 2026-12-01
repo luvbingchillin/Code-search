@@ -4,9 +4,13 @@ import userEvent from '@testing-library/user-event';
 import { App } from '../App';
 import { apiClient } from '../services/apiClient';
 import { ASTMetadataInspector } from '../components/viewer/ASTMetadataInspector';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { AstCodeChunk } from '../types';
 import { mockAstChunks } from '../services/mockAstData';
+
+function getTrailSelect(): HTMLSelectElement {
+  return screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+}
 
 describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop Navigation (Milestone 4)', () => {
   beforeEach(() => {
@@ -69,34 +73,30 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
     imports: [],
   };
 
-  describe('1. Immediate Local Tab Switching without Network Invocation', () => {
-    it('switches chunk tabs directly when clicked call identifier matches an existing activeChunk without calling apiClient.lookupEntity', async () => {
+  describe('1. Immediate Local Switching without Network Invocation', () => {
+    it('switches definitions directly when clicked call identifier matches an existing activeChunk without calling apiClient.lookupEntity', async () => {
       const user = userEvent.setup();
       const lookupSpy = vi.spyOn(apiClient, 'lookupEntity');
 
       render(<App />);
 
-      // Connect repository to load initial activeChunks
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
-      // Verify initial tab is loaded
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
-      // Open inspector drawer
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
 
-      // Click on solve_dependencies which is mockAstChunks[0].identifier
       const solveBadge = screen.getByTestId('call-badge-solve_dependencies');
       await user.click(solveBadge);
 
-      // Verify zero network lookup calls
       expect(lookupSpy).not.toHaveBeenCalled();
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toHaveAttribute('aria-selected', 'true');
+      expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
     });
 
     it('resolves bare function calls against qualified chunk identifiers (c.identifier.endsWith("." + cleanName)) locally', async () => {
@@ -114,19 +114,21 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       };
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[callerChunk, qualifiedTargetChunk]}
           selectedChunkId={callerChunk.id}
           onSelectChunk={onSelectChunk}
         />
       );
 
-      // Open inspector drawer
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      const badge = screen.getByTestId('call-badge-compute_tax');
-      await user.click(badge);
+      await user.click(screen.getByTestId('call-badge-compute_tax'));
 
-      // Local resolution in CodeViewerContainer matches BillingService.compute_tax
       expect(onSelectChunk).toHaveBeenCalledWith(qualifiedTargetChunk.id);
     });
 
@@ -145,7 +147,12 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       };
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[callerChunk, bareTargetChunk]}
           selectedChunkId={callerChunk.id}
           onSelectChunk={onSelectChunk}
@@ -153,8 +160,7 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       );
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      const badge = screen.getByTestId('call-badge-pkg.submodule.calculate_hash');
-      await user.click(badge);
+      await user.click(screen.getByTestId('call-badge-pkg.submodule.calculate_hash'));
 
       expect(onSelectChunk).toHaveBeenCalledWith(bareTargetChunk.id);
     });
@@ -174,33 +180,28 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
 
-      // Click on get_param_sub_dependant which is in mockAstChunks[0].calls
       const targetCall = 'get_param_sub_dependant';
-      const callBadge = screen.getByTestId(`call-badge-${targetCall}`);
-      await user.click(callBadge);
+      await user.click(screen.getByTestId(`call-badge-${targetCall}`));
 
       await waitFor(() => {
         expect(lookupSpy).toHaveBeenCalledWith(targetCall);
       });
 
-      // Verify chunkB is appended as a tab and selected
       await waitFor(() => {
-        const newTab = screen.getByTestId(`chunk-tab-${chunkB.id}`);
-        expect(newTab).toBeInTheDocument();
-        expect(newTab).toHaveAttribute('aria-selected', 'true');
+        expect(getTrailSelect().value).toBe(chunkB.id);
       });
     });
 
     it('does not duplicate chunks in activeChunks when lookupEntity returns a chunk with an already existing id', async () => {
       const user = userEvent.setup();
-      // Return mockAstChunks[0] with same id
       vi.spyOn(apiClient, 'lookupEntity').mockResolvedValueOnce({
         identifier: 'nonexistent_call',
         count: 1,
@@ -212,20 +213,20 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
+      await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
 
-      const callBadge = screen.getByTestId('call-badge-get_param_sub_dependant');
-      await user.click(callBadge);
-
-      // Tab count for mockAstChunks[0].id must remain exactly 1
       await waitFor(() => {
-        const tabs = screen.getAllByTestId(`chunk-tab-${mockAstChunks[0].id}`);
-        expect(tabs).toHaveLength(1);
+        const matches = Array.from(getTrailSelect().options).filter(
+          (o) => o.value === mockAstChunks[0].id
+        );
+        expect(matches).toHaveLength(1);
       });
     });
   });
@@ -234,8 +235,6 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
     it('seamlessly traverses a multi-hop call graph through inspector badges across successive chunks', async () => {
       const user = userEvent.setup();
 
-      // Hop 1: Click beta_processor from initial chunk -> lookupEntity returns chunkB
-      // Hop 2: Click omega_finalizer from chunkB -> lookupEntity returns chunkC
       const lookupSpy = vi
         .spyOn(apiClient, 'lookupEntity')
         .mockResolvedValueOnce({
@@ -254,48 +253,42 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
-      // Open inspector
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
 
-      // Hop 1: Click get_param_sub_dependant (mocked to return chunkB)
-      const hop1Badge = screen.getByTestId('call-badge-get_param_sub_dependant');
-      await user.click(hop1Badge);
+      // Hop 1
+      await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
 
-      // Verify Chunk B becomes active and selected
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${chunkB.id}`)).toHaveAttribute('aria-selected', 'true');
+        expect(getTrailSelect().value).toBe(chunkB.id);
       });
 
-      // Inspector stays open and now displays Chunk B's metadata and calls
       await waitFor(() => {
         expect(screen.getByTestId('call-badge-omega_finalizer')).toBeInTheDocument();
         expect(screen.getByText('Calls (1):')).toBeInTheDocument();
       });
 
-      // Hop 2: Click omega_finalizer on Chunk B's inspector
-      const hop2Badge = screen.getByTestId('call-badge-omega_finalizer');
-      await user.click(hop2Badge);
+      // Hop 2
+      await user.click(screen.getByTestId('call-badge-omega_finalizer'));
 
-      // Verify Chunk C becomes active and selected
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${chunkC.id}`)).toHaveAttribute('aria-selected', 'true');
+        expect(getTrailSelect().value).toBe(chunkC.id);
       });
 
-      // Chunk C has no calls; inspector gracefully omits ast-calls-section
       await waitFor(() => {
         expect(screen.queryByTestId('ast-calls-section')).not.toBeInTheDocument();
       });
 
-      // All 3 chunks (initial + chunkB + chunkC) exist simultaneously in tabs
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
-      expect(screen.getByTestId(`chunk-tab-${chunkB.id}`)).toBeInTheDocument();
-      expect(screen.getByTestId(`chunk-tab-${chunkC.id}`)).toBeInTheDocument();
+      const optionValues = Array.from(getTrailSelect().options).map((o) => o.value);
+      expect(optionValues).toContain(mockAstChunks[0].id);
+      expect(optionValues).toContain(chunkB.id);
+      expect(optionValues).toContain(chunkC.id);
       expect(lookupSpy).toHaveBeenCalledTimes(2);
     });
   });
@@ -306,7 +299,12 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       const onSelectChunk = vi.fn();
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkA, chunkHelper]}
           selectedChunkId={chunkA.id}
           onSelectChunk={onSelectChunk}
@@ -314,10 +312,8 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       );
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      const selfCallBadge = screen.getByTestId('call-badge-self.helper_method');
-      await user.click(selfCallBadge);
+      await user.click(screen.getByTestId('call-badge-self.helper_method'));
 
-      // chunkHelper.identifier is "helper_method", matching "self.helper_method" after strip
       expect(onSelectChunk).toHaveBeenCalledWith(chunkHelper.id);
     });
 
@@ -329,29 +325,32 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
         chunks: [{ ...chunkHelper, id: 'chunk-external-helper', identifier: 'external_helper' }],
       });
 
-      // Mock mockAstChunks[0] with a self. call
       const chunkWithSelf: AstCodeChunk = {
         ...mockAstChunks[0],
         calls: ['self.external_helper'],
       };
 
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[chunkWithSelf]}
           selectedChunkId={chunkWithSelf.id}
           onSelectChunk={vi.fn()}
           onSelectCall={async (callIdentifier) => {
             const cleanName = callIdentifier.replace(/^self\./, '');
             await apiClient.lookupEntity(cleanName);
+            return true;
           }}
         />
       );
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      const badge = screen.getByTestId('call-badge-self.external_helper');
-      await user.click(badge);
+      await user.click(screen.getByTestId('call-badge-self.external_helper'));
 
-      // Verify lookupEntity was called with clean stripped name "external_helper"
       expect(lookupSpy).toHaveBeenCalledWith('external_helper');
     });
 
@@ -398,18 +397,15 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
+      await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
 
-      // Click get_param_sub_dependant which will trigger 404
-      const badge = screen.getByTestId('call-badge-get_param_sub_dependant');
-      await user.click(badge);
-
-      // App should NOT crash; console.warn should record failure
       await waitFor(() => {
         expect(warnSpy).toHaveBeenCalledWith(
           expect.stringContaining('Entity lookup failed for get_param_sub_dependant'),
@@ -417,8 +413,7 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
         );
       });
 
-      // Existing tabs and selected chunk remain intact
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toHaveAttribute('aria-selected', 'true');
+      expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
     });
 
@@ -435,21 +430,20 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      const badge = screen.getByTestId('call-badge-get_param_sub_dependant');
-      await user.click(badge);
+      await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
 
       await waitFor(() => {
         expect(warnSpy).toHaveBeenCalled();
       });
 
-      // UI remains active and responsive
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+      expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
     });
 
     it('safely handles empty chunk array returned from lookupEntity ({ chunks: [] })', async () => {
@@ -466,17 +460,16 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       await user.click(screen.getByTestId('connect-repo-btn'));
       const repoCard = await screen.findByTestId('repo-card-requests');
       await user.click(repoCard);
+      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
 
       await waitFor(() => {
-        expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toBeInTheDocument();
+        expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
       });
 
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
-      const badge = screen.getByTestId('call-badge-get_param_sub_dependant');
-      await user.click(badge);
+      await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
 
-      // Verify selected tab has not changed to undefined or broken
-      expect(screen.getByTestId(`chunk-tab-${mockAstChunks[0].id}`)).toHaveAttribute('aria-selected', 'true');
+      expect(getTrailSelect().value).toBe(mockAstChunks[0].id);
     });
   });
 
@@ -496,7 +489,6 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
 
       const badge = screen.getByTestId('call-badge-beta_processor');
 
-      // Click rapidly 5 times
       for (let i = 0; i < 5; i++) {
         await user.click(badge);
       }

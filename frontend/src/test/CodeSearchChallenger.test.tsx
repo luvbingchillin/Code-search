@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CodeDisplay } from '../components/viewer/CodeDisplay';
-import { CodeViewerContainer } from '../components/viewer/CodeViewerContainer';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { AstCodeChunk } from '../types';
 
 describe('Empirical Challenger: Code Search Highlighting Adversarial Suite', () => {
@@ -462,10 +462,15 @@ class AdversarialTokenManager:
   });
 
   describe('5. Full Component Integration & Header Pill Verification', () => {
-    it('synchronizes match count pill accurately in CodeViewerContainer', async () => {
+    it('synchronizes match count pill accurately in EvidenceInspector', async () => {
       const user = userEvent.setup({ delay: null });
       render(
-        <CodeViewerContainer
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={() => {}}
+          onClose={() => {}}
+          isExpanded={false}
+          onToggleExpand={() => {}}
           chunks={[testChunk]}
           selectedChunkId={testChunk.id}
           onSelectChunk={() => {}}
@@ -479,20 +484,20 @@ class AdversarialTokenManager:
       const input = screen.getByTestId('code-search-input');
       expect(input).toBeInTheDocument();
 
-      // Search for "AdversarialTokenManager" -> exactly 1 match
+      // Search for "AdversarialTokenManager" -> 1/1
       await user.type(input, 'AdversarialTokenManager');
       const pill = screen.getByTestId('search-match-count');
-      expect(pill).toHaveTextContent('1 match');
+      expect(pill).toHaveTextContent('1/1');
 
-      // Change search to "token" -> exactly 13 matches
+      // Change search to "token" -> 1/13
       await user.clear(input);
       await user.type(input, 'token');
-      expect(screen.getByTestId('search-match-count')).toHaveTextContent('13 matches');
+      expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/13');
 
-      // Change search to non-existent string -> 0 matches
+      // Change search to non-existent string -> 0
       await user.clear(input);
       await user.type(input, 'zebra_xylophone_999');
-      expect(screen.getByTestId('search-match-count')).toHaveTextContent('0 matches');
+      expect(screen.getByTestId('search-match-count')).toHaveTextContent('0');
 
       // Close search -> input and count pill vanish
       const closeBtn = screen.getByTestId('clear-code-search-btn');

@@ -5,9 +5,10 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { useReActAgent } from '../hooks/useReActAgent';
 import { ApiClient } from '../services/apiClient';
 import { UseWebLLMReturn, UseNemoIRReturn, AstCodeChunk } from '../types';
-import { CodeViewerPane } from '../components/viewer/CodeViewerPane';
-import { SplitPaneLayout } from '../components/layout/SplitPaneLayout';
-import { ChatPane } from '../components/chat/ChatPane';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
+import { StudioShell } from '../components/studio/StudioShell';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
+import { ResearchComposer } from '../components/studio/ResearchComposer';
 
 describe('Milestone 2 Integration Adversarial Stress Suite (int_m2_challenger_2)', () => {
   const sampleChunks: AstCodeChunk[] = [
@@ -245,28 +246,28 @@ describe('Milestone 2 Integration Adversarial Stress Suite (int_m2_challenger_2)
       expect(assistantMsg.metrics?.astNodesSearched).toBe(0);
     });
 
-    it('renders CodeViewerPane gracefully when activeChunks is empty and selectedChunkId is null', () => {
+    it('renders EvidenceInspector gracefully when activeChunks is empty and selectedChunkId is null', () => {
       const onSelectChunk = vi.fn();
       render(
-        <CodeViewerPane
+        <EvidenceInspector
+          mode="source"
+          onChangeMode={vi.fn()}
+          onClose={vi.fn()}
+          isExpanded={false}
+          onToggleExpand={vi.fn()}
           chunks={[]}
           selectedChunkId={null}
           onSelectChunk={onSelectChunk}
         />
       );
 
-      // Verify empty tabs banner
-      expect(screen.getByTestId('chunk-tabs-empty')).toBeInTheDocument();
-      expect(screen.getByText(/No AST code chunks retrieved yet/i)).toBeInTheDocument();
+      // Verify empty trail selector is absent and CodeDisplay shows empty state
+      expect(screen.queryByTestId('definition-trail-select')).not.toBeInTheDocument();
 
-      // Verify CodeDisplay empty state
       const codeDisplay = screen.getByTestId('code-display');
       expect(codeDisplay).toHaveTextContent('No AST code chunk selected.');
 
-      // Verify header handles null chunk gracefully
-      expect(screen.getByTestId('chunk-file-path')).toHaveTextContent('No file selected');
-      const copyBtn = screen.getByTestId('copy-code-btn');
-      expect(copyBtn).toBeDisabled();
+      expect(screen.queryByTestId('copy-code-btn')).not.toBeInTheDocument();
     });
   });
 
@@ -560,8 +561,8 @@ describe('Milestone 2 Integration Adversarial Stress Suite (int_m2_challenger_2)
   // =========================================================================
   // TASK 2: Edge Case 5 - SplitPane and Component DOM Integration
   // =========================================================================
-  describe('Task 2: Edge Case 5 - Full DOM SplitPane Integration', () => {
-    it('integrates useReActAgent and useNemoIR across ChatPane and CodeViewerPane in DOM', async () => {
+  describe('Task 2: Edge Case 5 - Full DOM StudioShell Integration', () => {
+    it('integrates useReActAgent and useNemoIR across ResearchFeed, ResearchComposer, and EvidenceInspector in DOM', async () => {
       const mockSearchAstChunks = vi.fn().mockResolvedValue(sampleChunks);
       const mockNemoIR = createMockNemoIR({ searchAstChunks: mockSearchAstChunks });
       const mockWebLLM = createMockWebLLM();
@@ -570,21 +571,41 @@ describe('Milestone 2 Integration Adversarial Stress Suite (int_m2_challenger_2)
         const agent = useReActAgent({ webLLM: mockWebLLM, nemoIR: mockNemoIR });
 
         return (
-          <SplitPaneLayout
-            leftPane={
-              <ChatPane
-                status={agent.agentStatus}
-                messages={agent.messages}
-                chunks={agent.activeChunks}
-                onSelectChunk={agent.setSelectedChunkId}
-                onSubmit={agent.submitQuery}
-                onCancel={agent.cancelQuery}
-                streamingTokens={agent.streamingTokens}
-                onReset={agent.reset}
-              />
+          <StudioShell
+            isFilesOpen={false}
+            onCloseFiles={vi.fn()}
+            inspectorMode="source"
+            isInspectorExpanded={false}
+            onSelectInspectorMode={vi.fn()}
+            onToggleFiles={vi.fn()}
+            filesRail={null}
+            researchCanvas={
+              <div className="flex flex-col flex-1 min-h-0">
+                <ResearchFeed
+                  messages={agent.messages}
+                  chunks={agent.activeChunks}
+                  status={agent.agentStatus}
+                  streamingTokens={agent.streamingTokens}
+                  onSelectChunk={agent.setSelectedChunkId}
+                  onSelectPrompt={agent.submitQuery}
+                  onOpenConnectRepo={vi.fn()}
+                  onOpenFiles={vi.fn()}
+                  onOpenAtlas={vi.fn()}
+                />
+                <ResearchComposer
+                  status={agent.agentStatus}
+                  onSubmit={agent.submitQuery}
+                  onCancel={agent.cancelQuery}
+                />
+              </div>
             }
-            rightPane={
-              <CodeViewerPane
+            evidenceInspector={
+              <EvidenceInspector
+                mode="source"
+                onChangeMode={vi.fn()}
+                onClose={vi.fn()}
+                isExpanded={false}
+                onToggleExpand={vi.fn()}
                 chunks={agent.activeChunks}
                 selectedChunkId={agent.selectedChunkId}
                 onSelectChunk={agent.setSelectedChunkId}
@@ -596,33 +617,34 @@ describe('Milestone 2 Integration Adversarial Stress Suite (int_m2_challenger_2)
 
       render(<TestHarness />);
 
-      // Initial state: welcome message is present
-      expect(screen.getByText(/Welcome to/i)).toBeInTheDocument();
+      // Initial state: starter briefing is present
+      expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
 
-      // Submit a query via ChatInput
+      // Submit a query via ResearchComposer
       const input = screen.getByTestId('chat-input-textarea');
       const submitBtn = screen.getByTestId('chat-send-btn');
 
       fireEvent.change(input, { target: { value: 'How does requests handle sessions?' } });
       fireEvent.click(submitBtn);
 
-      // Verify completion and chunk tabs appearing in DOM
+      // Verify completion and definition trail selector appearing in DOM
       await waitFor(
         () => {
-          expect(screen.getByTestId('chunk-tab-chunk-req-1')).toBeInTheDocument();
-          expect(screen.getByTestId('chunk-tab-chunk-req-2')).toBeInTheDocument();
-          expect(screen.getByTestId('chunk-tab-chunk-req-3')).toBeInTheDocument();
+          const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+          expect(trailSelect.options).toHaveLength(3);
         },
         { timeout: 3000 }
       );
 
-      // Verify active code viewer header displays selected chunk
+      // Verify active inspector trail displays selected chunk
       expect(screen.getByTestId('chunk-file-path')).toHaveTextContent('requests/sessions.py');
       expect(screen.getByTestId('chunk-node-type')).toHaveTextContent('class');
       expect(screen.getByTestId('chunk-node-type')).toHaveAttribute('data-ast-node-type', 'ClassDef');
 
-      // Click second chunk tab ('PreparedRequest')
-      fireEvent.click(screen.getByTestId('chunk-tab-chunk-req-2'));
+      // Switch to second chunk ('PreparedRequest') via selector
+      fireEvent.change(screen.getByTestId('definition-trail-select'), {
+        target: { value: 'chunk-req-2' },
+      });
       expect(screen.getByTestId('chunk-file-path')).toHaveTextContent('requests/models.py');
 
       // Toggle Calls & References Inspector

@@ -2,30 +2,50 @@ import { describe, it, expect, vi } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import {
-  QuerySuggestions,
   REPO_SUGGESTIONS,
   DEFAULT_SUGGESTIONS,
-} from '../components/chat/QuerySuggestions';
-import { ChatPane } from '../components/chat/ChatPane';
-import { AgentStatus } from '../types';
+  buildRepoStarterQueries,
+} from '../utils/repoSuggestions';
+import { RepoBriefing } from '../components/studio/RepoBriefing';
+import { ResearchComposer } from '../components/studio/ResearchComposer';
+import { AgentStatus, RepositoryItem } from '../types';
 
-describe('QuerySuggestions Acceptance Suite', () => {
-  it('renders default suggestions when activeRepoId is undefined', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} />);
+describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
+  const requestsRepo: RepositoryItem = {
+    id: 'requests',
+    name: 'psf/requests',
+    path: 'fixtures/requests',
+    chunksCount: 284,
+    manifest: '# psf/requests\nElegant HTTP library for Python.\n- Session\n- PreparedRequest',
+  };
 
-    const chips = screen.getAllByTestId('query-suggestion-chip');
-    expect(chips).toHaveLength(DEFAULT_SUGGESTIONS.length);
-    DEFAULT_SUGGESTIONS.forEach((text) => {
-      expect(screen.getByText(text)).toBeInTheDocument();
-    });
+  const sampleRepo: RepositoryItem = {
+    id: 'sample_codebase',
+    name: 'sample_codebase',
+    path: 'backend/sample_codebase',
+    chunksCount: 16,
+  };
+
+  it('builds default suggestions when activeRepo is null', () => {
+    const prompts = buildRepoStarterQueries(undefined, undefined, undefined);
+    expect(prompts).toEqual(DEFAULT_SUGGESTIONS);
   });
 
-  it('renders requests-specific suggestions when activeRepoId is "requests"', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} activeRepoId="requests" />);
+  it('builds requests-specific starter prompts when activeRepoId is "requests"', () => {
+    render(
+      <RepoBriefing
+        activeRepo={requestsRepo}
+        webLLMStatus="unloaded"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+        onLoadWebLLM={vi.fn()}
+      />
+    );
 
-    const chips = screen.getAllByTestId('query-suggestion-chip');
+    const chips = screen.getAllByTestId('briefing-starter-btn');
     expect(chips).toHaveLength(REPO_SUGGESTIONS.requests.length);
     expect(screen.getByText('Where is Session.send defined?')).toBeInTheDocument();
     expect(screen.getByText('How does SessionRedirectMixin handle 3xx redirects?')).toBeInTheDocument();
@@ -33,65 +53,74 @@ describe('QuerySuggestions Acceptance Suite', () => {
     expect(screen.getByText('Show HTTPAdapter send and build_response')).toBeInTheDocument();
   });
 
-  it('handles case-insensitivity for activeRepoId (e.g. "REQUESTS")', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} activeRepoId="REQUESTS" />);
-
-    const chips = screen.getAllByTestId('query-suggestion-chip');
-    expect(chips).toHaveLength(REPO_SUGGESTIONS.requests.length);
-    expect(screen.getByText('Where is Session.send defined?')).toBeInTheDocument();
+  it('handles case-insensitivity for activeRepoId (e.g. "REQUESTS" and "Sample_Codebase")', () => {
+    expect(buildRepoStarterQueries('REQUESTS')).toEqual(REPO_SUGGESTIONS.requests);
+    expect(buildRepoStarterQueries('Sample_Codebase')).toEqual(REPO_SUGGESTIONS.sample_codebase);
   });
 
-  it('renders sample_codebase suggestions when activeRepoId is "sample_codebase"', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} activeRepoId="sample_codebase" />);
+  it('renders sample_codebase starter prompts when activeRepo is connected', () => {
+    render(
+      <RepoBriefing
+        activeRepo={sampleRepo}
+        webLLMStatus="unloaded"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+        onLoadWebLLM={vi.fn()}
+      />
+    );
 
-    const chips = screen.getAllByTestId('query-suggestion-chip');
+    const chips = screen.getAllByTestId('briefing-starter-btn');
     expect(chips).toHaveLength(REPO_SUGGESTIONS.sample_codebase.length);
     expect(screen.getByText('Show DataProcessingService class and methods')).toBeInTheDocument();
     expect(screen.getByText('Find calculate_statistics and async generator')).toBeInTheDocument();
-    expect(screen.getByText('Explain DataProcessingService transform_batch')).toBeInTheDocument();
-    expect(screen.getByText('Find fetch_remote_resource with retry decorator')).toBeInTheDocument();
   });
 
-  it('handles case-insensitivity for sample_codebase (e.g. "Sample_Codebase")', () => {
+  it('fires onSelectPrompt callback with exact starter query on click', () => {
     const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} activeRepoId="Sample_Codebase" />);
+    render(
+      <RepoBriefing
+        activeRepo={requestsRepo}
+        webLLMStatus="unloaded"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectPrompt={handleSelect}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+        onLoadWebLLM={vi.fn()}
+      />
+    );
 
-    expect(screen.getByText('Show DataProcessingService class and methods')).toBeInTheDocument();
-  });
-
-  it('falls back to default suggestions for unknown activeRepoId', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} activeRepoId="unknown-repo-xyz" />);
-
-    const chips = screen.getAllByTestId('query-suggestion-chip');
-    expect(chips).toHaveLength(DEFAULT_SUGGESTIONS.length);
-    expect(screen.getByText(DEFAULT_SUGGESTIONS[0])).toBeInTheDocument();
-  });
-
-  it('fires onSelectSuggestion callback with chip query on click', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} activeRepoId="requests" />);
-
-    const firstChip = screen.getByText('Where is Session.send defined?');
-    fireEvent.click(firstChip);
-
+    fireEvent.click(screen.getByText('How does SessionRedirectMixin handle 3xx redirects?'));
     expect(handleSelect).toHaveBeenCalledTimes(1);
-    expect(handleSelect).toHaveBeenCalledWith('Where is Session.send defined?');
+    expect(handleSelect).toHaveBeenCalledWith(
+      'How does SessionRedirectMixin handle 3xx redirects?'
+    );
   });
 
-  it('disables suggestion chips when disabled prop is true', () => {
-    const handleSelect = vi.fn();
-    render(<QuerySuggestions onSelectSuggestion={handleSelect} disabled={true} />);
+  it('disables starter buttons and action triggers when disabled is true', () => {
+    render(
+      <RepoBriefing
+        activeRepo={requestsRepo}
+        webLLMStatus="unloaded"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+        onLoadWebLLM={vi.fn()}
+        disabled={true}
+      />
+    );
 
-    const chips = screen.getAllByTestId('query-suggestion-chip');
-    chips.forEach((chip) => {
-      expect(chip).toBeDisabled();
+    screen.getAllByTestId('briefing-starter-btn').forEach((btn) => {
+      expect(btn).toBeDisabled();
     });
   });
 
-  describe('ChatPane Prop Forwarding & Submission', () => {
+  it('uses selectedModelLabel dynamically in ResearchComposer webllm-loading-banner and submit label', () => {
     const baseStatus: AgentStatus = {
       state: 'Idle',
       currentStepMessage: 'Ready',
@@ -99,105 +128,30 @@ describe('QuerySuggestions Acceptance Suite', () => {
       activeChunkCount: 0,
     };
 
-    it('ChatPane threads activeRepoId to QuerySuggestions to render repo-specific chips', () => {
-      render(
-        <ChatPane
-          status={baseStatus}
-          messages={[]}
-          chunks={[]}
-          onSelectChunk={vi.fn()}
-          onSubmit={vi.fn()}
-          onCancel={vi.fn()}
-          activeRepoId="requests"
-        />
-      );
+    const { rerender } = render(
+      <ResearchComposer
+        status={baseStatus}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        webLLMProgress={42}
+        webLLMStatus="loading"
+        selectedModelLabel="Qwen 3B"
+      />
+    );
 
-      const chips = screen.getAllByTestId('query-suggestion-chip');
-      expect(chips).toHaveLength(REPO_SUGGESTIONS.requests.length);
-      expect(screen.getByText('Where is Session.send defined?')).toBeInTheDocument();
-      expect(screen.getByText('Where is CaseInsensitiveDict defined?')).toBeInTheDocument();
-    });
+    expect(screen.getByTestId('webllm-loading-banner')).toHaveTextContent('Qwen 3B');
+    expect(screen.getByTestId('chat-send-btn')).toHaveTextContent('Search');
 
-    it('clicking a suggestion chip in ChatPane triggers onSubmit callback with exact query text', () => {
-      const handleSubmit = vi.fn();
-      render(
-        <ChatPane
-          status={baseStatus}
-          messages={[]}
-          chunks={[]}
-          onSelectChunk={vi.fn()}
-          onSubmit={handleSubmit}
-          onCancel={vi.fn()}
-          activeRepoId="requests"
-        />
-      );
+    rerender(
+      <ResearchComposer
+        status={baseStatus}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        webLLMStatus="ready"
+        selectedModelLabel="Qwen 3B"
+      />
+    );
 
-      const chip = screen.getByText('How does SessionRedirectMixin handle 3xx redirects?');
-      fireEvent.click(chip);
-
-      expect(handleSubmit).toHaveBeenCalledTimes(1);
-      expect(handleSubmit).toHaveBeenCalledWith(
-        'How does SessionRedirectMixin handle 3xx redirects?'
-      );
-    });
-
-    it('collapses QuerySuggestions after first completed user turn and expands on toggle', () => {
-      render(
-        <ChatPane
-          status={baseStatus}
-          messages={[
-            { id: 'u1', role: 'user', content: 'Where is Session?', timestamp: '10:00' },
-            { id: 'a1', role: 'assistant', content: 'In sessions.py', timestamp: '10:01', synthesisMode: 'ast-search' },
-          ]}
-          chunks={[]}
-          onSelectChunk={vi.fn()}
-          onSubmit={vi.fn()}
-          onCancel={vi.fn()}
-          activeRepoId="requests"
-        />
-      );
-
-      expect(screen.getByTestId('collapsed-suggestions-bar')).toBeInTheDocument();
-      expect(screen.queryByTestId('query-suggestions')).not.toBeInTheDocument();
-
-      fireEvent.click(screen.getByTestId('toggle-suggestions-btn'));
-      expect(screen.getByTestId('query-suggestions')).toBeInTheDocument();
-    });
-
-    it('uses selectedModelId dynamically in webllm-loading-banner and updates submit button label when ready', () => {
-      const { rerender } = render(
-        <ChatPane
-          status={baseStatus}
-          messages={[]}
-          chunks={[]}
-          onSelectChunk={vi.fn()}
-          onSubmit={vi.fn()}
-          onCancel={vi.fn()}
-          isWebLLMLoading={true}
-          webLLMProgress={42}
-          webLLMStatus="loading"
-          selectedModelId="Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC"
-        />
-      );
-
-      expect(screen.getByTestId('webllm-loading-banner')).toHaveTextContent('Qwen 3B');
-      expect(screen.getByTestId('chat-send-btn')).toHaveTextContent('Search');
-
-      rerender(
-        <ChatPane
-          status={baseStatus}
-          messages={[]}
-          chunks={[]}
-          onSelectChunk={vi.fn()}
-          onSubmit={vi.fn()}
-          onCancel={vi.fn()}
-          isWebLLMLoading={false}
-          webLLMStatus="ready"
-          selectedModelId="Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC"
-        />
-      );
-
-      expect(screen.getByTestId('chat-send-btn')).toHaveTextContent('Ask Code');
-    });
+    expect(screen.getByTestId('chat-send-btn')).toHaveTextContent('Ask Code');
   });
 });

@@ -9,6 +9,15 @@
   --ide-surface: #0f172a;
   --ide-border: #1e293b;
   --ide-accent: #38bdf8;
+
+  --studio-canvas: #070a12;
+  --studio-surface: #0c111d;
+  --studio-surface-2: #121929;
+  --studio-border: rgba(148, 163, 184, 0.14);
+  --studio-border-strong: rgba(148, 163, 184, 0.24);
+  --studio-accent: #38bdf8;
+  --studio-emerald: #34d399;
+  --studio-amber: #f59e0b;
 }
 
 @layer base {

@@ -3,11 +3,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConnectRepoModal } from '../components/repo/ConnectRepoModal';
 import { RepoFileTree } from '../components/viewer/RepoFileTree';
-import { ChunkSelectorTabs } from '../components/viewer/ChunkSelectorTabs';
-import { AgenticLoopBanner } from '../components/chat/AgenticLoopBanner';
-import { MessageList } from '../components/chat/MessageList';
-import { CodeViewerHeader } from '../components/viewer/CodeViewerHeader';
-import { SplitPaneLayout } from '../components/layout/SplitPaneLayout';
+import { ResearchFeed } from '../components/studio/ResearchFeed';
+import { EvidenceInspector } from '../components/studio/EvidenceInspector';
+import { StudioShell } from '../components/studio/StudioShell';
 import { apiClient } from '../services/apiClient';
 import { App } from '../App';
 import { AstCodeChunk, AgentStatus } from '../types';
@@ -119,31 +117,29 @@ describe('Accessibility, Layout & Interaction Hardening Suite', () => {
     expect(fileBtn).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('ChunkSelectorTabs exposes tablist/tab semantics and supports Arrow key navigation', () => {
+  it('EvidenceInspector definition-trail-select exposes accessible label and switches chunks cleanly', () => {
     const onSelectChunk = vi.fn();
 
     render(
-      <ChunkSelectorTabs
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
         chunks={mockChunks}
         selectedChunkId="chunk-a"
         onSelectChunk={onSelectChunk}
-        onCloseChunk={() => {}}
       />
     );
 
-    const tablist = screen.getByTestId('chunk-selector-tabs');
-    expect(tablist).toHaveAttribute('role', 'tablist');
-
-    const tabA = screen.getByTestId('chunk-tab-chunk-a');
-    expect(tabA).toHaveAttribute('role', 'tab');
-    expect(tabA).toHaveAttribute('aria-selected', 'true');
-    expect(tabA).toHaveAttribute('tabindex', '0');
-
-    fireEvent.keyDown(tabA, { key: 'ArrowRight' });
+    const trailSelect = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
+    expect(trailSelect).toHaveAttribute('aria-label', 'Switch retrieved definition');
+    fireEvent.change(trailSelect, { target: { value: 'chunk-b' } });
     expect(onSelectChunk).toHaveBeenCalledWith('chunk-b');
   });
 
-  it('AgenticLoopBanner and MessageList expose live regions for assistive technologies', () => {
+  it('ResearchFeed exposes live status and log regions for assistive technologies', () => {
     const status: AgentStatus = {
       state: 'Thinking',
       currentStepMessage: 'Planning AST search...',
@@ -152,10 +148,16 @@ describe('Accessibility, Layout & Interaction Hardening Suite', () => {
     };
 
     render(
-      <>
-        <AgenticLoopBanner status={status} />
-        <MessageList messages={[]} chunks={[]} onSelectChunk={() => {}} />
-      </>
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={status}
+        onSelectChunk={() => {}}
+        onSelectPrompt={() => {}}
+        onOpenConnectRepo={() => {}}
+        onOpenFiles={() => {}}
+        onOpenAtlas={() => {}}
+      />
     );
 
     const statusRegion = screen.getByRole('status');
@@ -165,35 +167,50 @@ describe('Accessibility, Layout & Interaction Hardening Suite', () => {
     expect(logRegion).toHaveAttribute('aria-live', 'polite');
   });
 
-  it('CodeViewerHeader flips Full File button label to Definition Only when active', () => {
-    const { rerender } = render(
-      <CodeViewerHeader
-        chunk={mockChunks[0]}
-        viewMode="code"
-        isFullFileMode={false}
-        onToggleFullFile={() => {}}
+  it('EvidenceInspector toggles Full File button aria-pressed and title state cleanly', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getRepoFileContent').mockResolvedValueOnce({
+      repo_id: 'requests',
+      file_path: 'fixtures/requests/sessions.py',
+      content: 'def send(self, request):\n    return request\n',
+      total_lines: 2,
+    });
+
+    render(
+      <EvidenceInspector
+        mode="source"
+        onChangeMode={vi.fn()}
+        onClose={vi.fn()}
+        isExpanded={false}
+        onToggleExpand={vi.fn()}
+        chunks={mockChunks}
+        selectedChunkId="chunk-a"
+        onSelectChunk={() => {}}
+        activeRepoId="requests"
       />
     );
 
-    expect(screen.getByTestId('toggle-full-file-btn')).toHaveTextContent('Full File');
+    const btn = screen.getByTestId('toggle-full-file-btn');
+    expect(btn).toHaveTextContent('Full File');
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
 
-    rerender(
-      <CodeViewerHeader
-        chunk={mockChunks[0]}
-        viewMode="code"
-        isFullFileMode={true}
-        onToggleFullFile={() => {}}
-      />
-    );
-
-    expect(screen.getByTestId('toggle-full-file-btn')).toHaveTextContent('Definition Only');
+    await user.click(btn);
+    expect(btn).toHaveTextContent('Snippet');
+    expect(btn).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('SplitPaneLayout separator supports touch-none and pointer-event resizing', () => {
+  it('StudioShell separator supports touch-none and pointer-event resizing', () => {
     render(
-      <SplitPaneLayout
-        leftPane={<div>Left</div>}
-        rightPane={<div>Right</div>}
+      <StudioShell
+        isFilesOpen={false}
+        onCloseFiles={vi.fn()}
+        inspectorMode="source"
+        isInspectorExpanded={false}
+        onSelectInspectorMode={vi.fn()}
+        onToggleFiles={vi.fn()}
+        filesRail={null}
+        researchCanvas={<div>Research</div>}
+        evidenceInspector={<div>Inspector</div>}
       />
     );
 
@@ -243,21 +260,30 @@ describe('Accessibility, Layout & Interaction Hardening Suite', () => {
     expect(offlineBox).toHaveTextContent(/Local Backend Server Offline/i);
   });
 
-  it('AgenticLoopBanner uses single-row nowrap container-query layout to prevent split-pane text collision', () => {
+  it('ResearchFeed inline progress card truncates long status messages safely without overflow', () => {
     const status: AgentStatus = {
       state: 'Synthesizing',
-      currentStepMessage: 'Synthesizing answer...',
+      currentStepMessage: 'Synthesizing answer across multiple retrieved Python AST modules...',
       elapsedMs: 1200,
       activeChunkCount: 3,
     };
 
-    render(<AgenticLoopBanner status={status} chunkCount={3} />);
+    render(
+      <ResearchFeed
+        messages={[]}
+        chunks={[]}
+        status={status}
+        onSelectChunk={() => {}}
+        onSelectPrompt={() => {}}
+        onOpenConnectRepo={() => {}}
+        onOpenFiles={() => {}}
+        onOpenAtlas={() => {}}
+      />
+    );
 
-    const banner = screen.getByTestId('agentic-loop-banner');
-    expect(banner.className).toContain('flex-nowrap');
-    expect(banner.className).toContain('overflow-hidden');
-
-    const stepper = screen.getByTestId('agentic-stepper');
-    expect(stepper.className).toContain('@[760px]:flex');
+    const card = screen.getByTestId('studio-progress-status');
+    expect(card).toHaveTextContent('Synthesizing');
+    const stepMsg = screen.getByText(status.currentStepMessage);
+    expect(stepMsg.className).toContain('truncate');
   });
 });
