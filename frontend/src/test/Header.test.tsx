@@ -75,13 +75,13 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthLabel).toHaveTextContent('API · 284');
 
     const healthDot = screen.getByTestId('backend-health-dot');
-    expect(healthDot.className).toContain('bg-emerald-400');
+    expect(healthDot.className).toContain('bg-ok');
     expect(healthDot.className).not.toContain('animate-pulse');
 
-    // Calm Precision Studio healthy surface tokens
-    expect(healthPill.className).toContain('bg-[#0c111d]');
-    expect(healthPill.className).toContain('text-slate-300');
-    expect(healthPill.className).toContain('border-slate-800');
+    // Semantic Precision Studio healthy surface tokens
+    expect(healthPill.className).toContain('bg-panel');
+    expect(healthPill.className).toContain('text-ink-secondary');
+    expect(healthPill.className).toContain('border-subtle');
   });
 
   it('renders online status pill when backend returns status "ok" and handles undefined total_chunks as 0', async () => {
@@ -105,7 +105,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthLabel).toHaveTextContent('API · 0');
 
     const healthDot = screen.getByTestId('backend-health-dot');
-    expect(healthDot.className).toContain('bg-emerald-400');
+    expect(healthDot.className).toContain('bg-ok');
   });
 
   it('renders offline status pill with API Offline when getHealth() rejects', async () => {
@@ -123,12 +123,12 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthLabel).toHaveTextContent('API Offline');
 
     const healthPill = screen.getByTestId('backend-health-pill');
-    expect(healthPill.className).toContain('bg-amber-950/50');
-    expect(healthPill.className).toContain('text-amber-300');
-    expect(healthPill.className).toContain('border-amber-600/60');
+    expect(healthPill.className).toContain('bg-warn-tint');
+    expect(healthPill.className).toContain('text-warn');
+    expect(healthPill.className).toContain('border-warn-border');
 
     const healthDot = screen.getByTestId('backend-health-dot');
-    expect(healthDot.className).toContain('bg-amber-400');
+    expect(healthDot.className).toContain('bg-warn');
     expect(healthDot.className).not.toContain('animate-pulse');
   });
 
@@ -154,7 +154,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
     expect(healthLabel).toHaveTextContent('API Offline');
 
     const healthPill = screen.getByTestId('backend-health-pill');
-    expect(healthPill.className).toContain('bg-amber-950/50');
+    expect(healthPill.className).toContain('bg-warn-tint');
   });
 
   it('re-fetches backend health when healthRefreshTrigger changes', async () => {
@@ -384,7 +384,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       const healthLabel = await screen.findByTestId('backend-health-label');
       expect(healthLabel).toHaveTextContent('API · 0');
       const healthDot = screen.getByTestId('backend-health-dot');
-      expect(healthDot.className).toContain('bg-emerald-400');
+      expect(healthDot.className).toContain('bg-ok');
     });
 
     it('rejects non-standard status values like "ONLINE" or "HEALTHY" gracefully', async () => {
@@ -405,7 +405,7 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
       const healthLabel = await screen.findByTestId('backend-health-label');
       expect(healthLabel).toHaveTextContent('API Offline');
       const healthPill = screen.getByTestId('backend-health-pill');
-      expect(healthPill.className).toContain('bg-amber-950/50');
+      expect(healthPill.className).toContain('bg-warn-tint');
     });
 
     it('handles out-of-order asynchronous responses (latency inversion) without state clobbering', async () => {

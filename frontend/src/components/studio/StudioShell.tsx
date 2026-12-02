@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { MessageSquareText, FolderTree, FileCode2, Boxes } from 'lucide-react';
+import { ChatCircleText, FileCode, FolderSimple } from '@phosphor-icons/react';
 import { InspectorMode } from '../../types';
+import { StrataIcon } from '../icons/StudioIcons';
 
 export interface StudioShellProps {
   isFilesOpen: boolean;
@@ -47,7 +48,6 @@ export const StudioShell: React.FC<StudioShellProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Automatically bring Inspector to focus on mobile when opened explicitly
   useEffect(() => {
     if (!isDesktop && isInspectorOpen) {
       setMobileTab('inspector');
@@ -100,30 +100,6 @@ export const StudioShell: React.FC<StudioShellProps> = ({
     }
   }, []);
 
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      isDraggingRef.current = true;
-      setIsDragging(true);
-
-      const handleMouseMove = (moveEvent: MouseEvent) => {
-        if (!isDraggingRef.current) return;
-        updateWidthFromClientX(moveEvent.clientX);
-      };
-
-      const handleMouseUp = () => {
-        isDraggingRef.current = false;
-        setIsDragging(false);
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    },
-    [updateWidthFromClientX]
-  );
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
@@ -139,20 +115,20 @@ export const StudioShell: React.FC<StudioShellProps> = ({
   return (
     <div
       data-testid="studio-shell"
-      className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-[#070a12]"
+      className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-canvas"
     >
       {/* Mobile View Switcher (< 768px) */}
-      <div className="md:hidden flex bg-[#090d16] border-b border-slate-800/80 text-xs shrink-0 select-none">
+      <div className="md:hidden flex bg-chrome border-b border-subtle text-xs shrink-0 select-none">
         <button
           type="button"
           onClick={() => setMobileTab('research')}
-          className={`flex-1 min-h-[40px] py-2 flex items-center justify-center space-x-1.5 border-b-2 font-medium transition-colors ${
+          className={`flex-1 min-h-[40px] py-2 flex items-center justify-center gap-1.5 border-b-2 font-medium transition-colors ${
             mobileTab === 'research'
-              ? 'border-sky-400 text-slate-100 bg-[#070a12]'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
+              ? 'border-accent text-ink bg-canvas'
+              : 'border-transparent text-ink-muted hover:text-ink'
           }`}
         >
-          <MessageSquareText className="w-3.5 h-3.5" />
+          <ChatCircleText size={15} weight={mobileTab === 'research' ? 'duotone' : 'regular'} />
           <span>Research</span>
         </button>
         <button
@@ -161,13 +137,13 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             setMobileTab('files');
             if (!isFilesOpen) onToggleFiles();
           }}
-          className={`flex-1 min-h-[40px] py-2 flex items-center justify-center space-x-1.5 border-b-2 font-medium transition-colors ${
+          className={`flex-1 min-h-[40px] py-2 flex items-center justify-center gap-1.5 border-b-2 font-medium transition-colors ${
             mobileTab === 'files'
-              ? 'border-sky-400 text-slate-100 bg-[#070a12]'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
+              ? 'border-accent text-ink bg-canvas'
+              : 'border-transparent text-ink-muted hover:text-ink'
           }`}
         >
-          <FolderTree className="w-3.5 h-3.5" />
+          <FolderSimple size={15} weight={mobileTab === 'files' ? 'duotone' : 'regular'} />
           <span>Files</span>
         </button>
         <button
@@ -176,30 +152,30 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             setMobileTab('inspector');
             if (!isInspectorOpen) onSelectInspectorMode('source');
           }}
-          className={`flex-1 min-h-[40px] py-2 flex items-center justify-center space-x-1.5 border-b-2 font-medium transition-colors ${
+          className={`flex-1 min-h-[40px] py-2 flex items-center justify-center gap-1.5 border-b-2 font-medium transition-colors ${
             mobileTab === 'inspector'
-              ? 'border-sky-400 text-slate-100 bg-[#070a12]'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
+              ? 'border-accent text-ink bg-canvas'
+              : 'border-transparent text-ink-muted hover:text-ink'
           }`}
         >
           {inspectorMode === 'strata' ? (
-            <Boxes className="w-3.5 h-3.5" />
+            <StrataIcon size={15} active={mobileTab === 'inspector'} />
           ) : (
-            <FileCode2 className="w-3.5 h-3.5" />
+            <FileCode size={15} weight={mobileTab === 'inspector' ? 'duotone' : 'regular'} />
           )}
-          <span>{inspectorMode === 'strata' ? '3D Atlas' : 'Source'}</span>
+          <span>{inspectorMode === 'strata' ? '3D Strata' : 'Inspector'}</span>
         </button>
       </div>
 
       {/* Main Workspace Container */}
       <div ref={workspaceRef} className="flex-1 min-h-0 w-full flex overflow-hidden relative">
-        {/* Left Sources Rail (inline on desktop lg+ when open, overlay drawer below lg) */}
+        {/* Left Files Rail */}
         {isFilesOpen && (
           <>
             {isDesktop && (
               <div
                 onClick={onCloseFiles}
-                className="lg:hidden fixed inset-0 bg-black/50 z-20"
+                className="lg:hidden fixed inset-0 bg-backdrop z-20"
                 aria-hidden="true"
               />
             )}
@@ -212,7 +188,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
                     : 'hidden'
                   : isInspectorExpanded && isInspectorOpen
                   ? 'hidden'
-                  : 'flex w-64 shrink-0 h-full lg:static absolute inset-y-0 left-0 z-30 shadow-2xl lg:shadow-none'
+                  : 'flex w-64 shrink-0 h-full lg:static absolute inset-y-0 left-0 z-30 studio-shadow-elevated lg:shadow-none'
               }`}
             >
               {filesRail}
@@ -223,7 +199,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         {/* Center Research Canvas */}
         <main
           data-testid="research-canvas"
-          className={`flex-1 min-w-0 h-full flex-col bg-[#070a12] overflow-hidden ${
+          className={`flex-1 min-w-0 h-full flex-col bg-canvas overflow-hidden ${
             isDragging ? '' : 'transition-[width] duration-150 ease-out'
           } ${
             (!isDesktop && mobileTab !== 'research') || (isDesktop && !showCenterDesktop)
@@ -248,16 +224,15 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
-            onMouseDown={handleMouseDown}
-            className="w-1.5 bg-slate-900 hover:bg-sky-500/80 focus:bg-sky-500 focus:outline-none border-l border-slate-800/90 transition-colors cursor-col-resize hidden md:flex items-center justify-center group select-none touch-none shrink-0 z-10"
+            className="w-1.5 bg-chrome hover:bg-accent-solid focus:bg-accent-solid focus:outline-none border-l border-subtle transition-colors cursor-col-resize hidden md:flex items-center justify-center group select-none touch-none shrink-0 z-10"
             title="Drag to resize Evidence Inspector"
             aria-label="Resize Evidence Inspector"
           >
-            <div className="w-0.5 h-8 bg-slate-700 group-hover:bg-sky-200 rounded-full transition-colors" />
+            <div className="w-0.5 h-8 bg-strong group-hover:bg-on-solid rounded-full transition-colors" />
           </div>
         )}
 
-        {/* Right Evidence Inspector (Closed at startup; opens smoothly on demand or Full-Canvas) */}
+        {/* Right Evidence Inspector */}
         {isInspectorOpen && (
           <section
             data-testid="evidence-inspector-pane"
@@ -269,7 +244,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
                 ? '100%'
                 : `${rightWidthPercent}%`,
             }}
-            className={`h-full flex-col bg-[#090d16] overflow-hidden shrink-0 ${
+            className={`h-full flex-col bg-chrome overflow-hidden shrink-0 ${
               isDragging ? '' : 'transition-[width] duration-150 ease-out'
             } ${!isDesktop && mobileTab !== 'inspector' ? 'hidden' : 'flex'}`}
           >

@@ -16,13 +16,11 @@
     "@nemoir/compiler-wasm": "^0.1.10",
     "@nemoir/web-runtime": "^0.6.1",
     "@nemoir/web-ui": "^0.3.2",
-    "@types/three": "^0.187.0",
-    "lucide-react": "^1.16.0",
+    "@phosphor-icons/react": "^2.1.10",
     "prismjs": "^1.29.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.187.0",
-    "vite-plugin-top-level-await": "^1.6.0",
     "vite-plugin-wasm": "^3.6.0"
   },
   "devDependencies": {
@@ -35,6 +33,7 @@
     "@types/prismjs": "^1.26.5",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^26.0.0",
     "tailwindcss": "^4.0.0",

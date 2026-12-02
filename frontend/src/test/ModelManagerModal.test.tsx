@@ -130,6 +130,9 @@ describe('Multi-SLM ModelManagerModal & Catalog Budgets Suite', () => {
     expect(mockWebLLM.loadModel).toHaveBeenCalledWith(LLAMA_3B_MODEL);
 
     await user.click(screen.getByTestId(`delete-model-cache-${TURBO_MODEL}`));
+    expect(mockWebLLM.deleteModelCache).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId(`confirm-delete-model-cache-${TURBO_MODEL}`));
     expect(mockWebLLM.deleteModelCache).toHaveBeenCalledWith(TURBO_MODEL);
   });
 

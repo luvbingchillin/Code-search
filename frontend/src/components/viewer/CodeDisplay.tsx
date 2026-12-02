@@ -14,7 +14,7 @@ import 'prismjs/components/prism-bash';
 import 'prismjs/components/prism-sql';
 import 'prismjs/components/prism-rust';
 import 'prismjs/components/prism-go';
-import { FolderCode, FolderPlus, FolderTree, Loader2 } from 'lucide-react';
+import { CircleNotch, FolderOpen, FolderPlus, SidebarSimple } from '@phosphor-icons/react';
 import { AstCodeChunk } from '../../types';
 
 interface CodeDisplayProps {
@@ -133,7 +133,7 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
           count += matches.length;
           parts[i] = parts[i].replace(
             regex,
-            '<mark class="bg-amber-400/30 text-amber-200 border-b border-amber-400 font-semibold px-0.5 rounded">$1</mark>'
+            '<mark class="bg-warn-mark text-warn-mark-fg border-b border-warn font-semibold px-0.5 rounded">$1</mark>'
           );
         }
       }
@@ -148,13 +148,12 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
     onMatchCountChange?.(matchCount);
   }, [matchCount, onMatchCountChange]);
 
-  // Highlight and auto-scroll to active search match when stepping Next/Prev
   useEffect(() => {
     if (!codeContainerRef.current) return;
     const marks = codeContainerRef.current.querySelectorAll<HTMLElement>('mark');
     marks.forEach((m, idx) => {
       if (marks.length > 1 && idx === currentMatchIndex) {
-        m.style.outline = '2px solid #38bdf8';
+        m.style.outline = '2px solid var(--accent-fg)';
         m.style.outlineOffset = '1px';
       } else {
         m.style.outline = '';
@@ -168,7 +167,6 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
     }
   }, [currentMatchIndex, matchCount, searchTerm]);
 
-  // Auto-scroll to targeted hit line or symbol start line
   useEffect(() => {
     if (!chunk || !codeContainerRef.current) return;
     const targetLine = highlightLine ?? (showingFullFile ? chunk.startLine : null);
@@ -186,16 +184,16 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
       return (
         <div
           data-testid="code-display"
-          className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#070a12] select-none"
+          className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-canvas select-none"
         >
-          <div className="w-14 h-14 rounded-2xl bg-[#0c111d] border border-slate-800/90 flex items-center justify-center mb-3 shadow-inner text-emerald-400">
-            <FolderCode className="w-7 h-7 opacity-80" />
+          <div className="w-14 h-14 rounded-2xl bg-panel border border-subtle flex items-center justify-center mb-3 text-ok">
+            <FolderOpen size={28} weight="duotone" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-200 mb-1 font-sans">
+          <h3 className="text-sm font-semibold text-ink mb-1 font-sans">
             No definition selected
           </h3>
-          <p className="text-xs text-slate-400 max-w-xs mb-5 leading-relaxed">
-            Select a Python file or symbol from the Files rail on the left, or click a citation card in your answer.
+          <p className="text-xs text-ink-muted max-w-xs mb-5 leading-relaxed">
+            Select a source file or symbol from the Files rail on the left, or click a citation card in your answer.
             <span className="sr-only">No AST definition selected</span>
           </p>
           {onToggleExplorer && (
@@ -203,9 +201,9 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
               type="button"
               data-testid="empty-state-open-explorer-btn"
               onClick={onToggleExplorer}
-              className="px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-medium transition-colors shadow-md shadow-sky-950/40 flex items-center space-x-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press"
+              className="px-3.5 py-2 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press"
             >
-              <FolderTree className="w-3.5 h-3.5" />
+              <SidebarSimple size={15} weight="duotone" />
               <span>Open Files</span>
             </button>
           )}
@@ -216,28 +214,28 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
     return (
       <div
         data-testid="code-display"
-        className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#070a12] select-none"
+        className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-canvas select-none"
       >
-        <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mb-3 shadow-inner text-sky-400">
-          <FolderCode className="w-7 h-7 opacity-80" />
+        <div className="w-14 h-14 rounded-2xl bg-panel border border-subtle flex items-center justify-center mb-3 text-accent">
+          <FolderOpen size={28} weight="duotone" />
         </div>
-        <h3 className="text-sm font-semibold text-slate-200 mb-1 font-sans">
+        <h3 className="text-sm font-semibold text-ink mb-1 font-sans">
           No code file selected
         </h3>
-        <p className="text-xs text-slate-400 max-w-xs mb-5 leading-relaxed">
-          No repository connected. Connect a local repository to index its functions and classes, or submit a search query in the chat.
+        <p className="text-xs text-ink-muted max-w-xs mb-5 leading-relaxed">
+          No repository connected. Connect a local or GitHub repository to index its functions and classes, or submit a search query in the chat.
           <span className="sr-only">No AST code chunk selected.</span>
         </p>
         {onOpenConnectRepo && (
-            <button
-              type="button"
-              data-testid="empty-state-connect-repo-btn"
-              onClick={onOpenConnectRepo}
-              className="px-3.5 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-medium transition-colors shadow-md shadow-sky-950/40 flex items-center space-x-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press active:scale-95"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-              <span>Connect Repository</span>
-            </button>
+          <button
+            type="button"
+            data-testid="empty-state-connect-repo-btn"
+            onClick={onOpenConnectRepo}
+            className="px-3.5 py-2 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press"
+          >
+            <FolderPlus size={15} weight="duotone" />
+            <span>Connect Repository</span>
+          </button>
         )}
       </div>
     );
@@ -247,9 +245,9 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
     return (
       <div
         data-testid="code-display"
-        className="flex-1 flex items-center justify-center p-8 bg-[#070a12] text-xs font-mono text-slate-400 space-x-2"
+        className="flex-1 flex items-center justify-center p-8 bg-canvas text-xs font-mono text-ink-muted gap-2"
       >
-        <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+        <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
         <span>Loading full source file ({chunk.filePath})...</span>
       </div>
     );
@@ -259,12 +257,12 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
     <div
       ref={codeContainerRef}
       data-testid="code-display"
-      className="flex-1 overflow-auto bg-[#070a12] font-mono text-xs sm:text-sm leading-6 flex"
+      className="flex-1 overflow-auto bg-canvas font-mono text-xs sm:text-sm leading-6 flex"
     >
-      {/* Aligned Line Numbers Gutter with High Contrast Border */}
+      {/* Aligned Line Numbers Gutter */}
       <div
         data-testid="code-line-numbers"
-        className="select-none py-3 px-3.5 text-right text-slate-400 bg-[#06090f] border-r border-slate-800 sticky left-0 z-10 shrink-0 font-mono tabular-nums"
+        className="select-none py-3 px-3.5 text-right text-ink-muted bg-gutter border-r border-subtle sticky left-0 z-10 shrink-0 font-mono tabular-nums"
       >
         {lines.map((_, index) => {
           const lineNumber = startLineOffset + index;
@@ -279,9 +277,9 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
               data-highlighted={isTargetHighlight ? 'true' : undefined}
               className={`h-6 font-mono ${
                 isTargetHighlight
-                  ? 'bg-amber-950/70 text-amber-300 font-bold pr-1 border-r-2 border-amber-400'
+                  ? 'bg-warn-tint text-warn font-bold pr-1 border-r-2 border-warn'
                   : isInSymbolRange
-                  ? 'text-sky-400 font-semibold pr-1 border-r-2 border-sky-400'
+                  ? 'text-accent font-semibold pr-1 border-r-2 border-accent'
                   : ''
               }`}
             >
@@ -292,7 +290,7 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
       </div>
 
       {/* Synchronized Code Content Area */}
-      <div className="py-3 px-4 flex-1 overflow-x-auto bg-[#070a12]">
+      <div className="py-3 px-4 flex-1 overflow-x-auto bg-canvas text-ink">
         <pre className={`language-${prismLang} !bg-transparent !p-0 !m-0 font-mono`}>
           <code
             className={`language-${prismLang}`}

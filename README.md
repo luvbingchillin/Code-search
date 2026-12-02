@@ -17,24 +17,28 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
   - `@nemoir/compiler-wasm` JIT-compiles `codeRetrieval.nemo` (`target: 'web'`) with SHA-256 IR provenance (`irSha256`).
   - `@nemoir/web-runtime` `WorkflowAgent` executes the 4-stage retrieval workflow (`SearchingAST` $\to$ `EnrichCallees` $\to$ `Synthesizing` / `EmptyFallback`) with `modelOutputValidators` semantic retries and structured event streaming.
   - `@nemoir/web-ui` `WorkflowTraceDrawer` coalesces live stage/tool telemetry in the chat runner and supports verifiable `.nemotrace` ZIP audit archive export (`TraceRecorder`).
-- **Precision Dark Slate Developer Workspace & 3D Strata Map**: Split-pane developer IDE (`Inter` + `JetBrains Mono`) featuring interactive chat, hierarchical file/class/method Explorer (`class` $\to$ `method` nesting), interactive `Calls & Refs` relationship inspector (`Inherits`, `Subclasses`, `Methods`, `Called By`, `Calls`), PrismJS Python AST viewer, local folder upload indexing, and an interactive Three.js **3D Strata Map** (module-clustered CodeCity monoliths/pillars with directional call and inheritance arcs).
+- **Hybrid Open-Source Code Search & Repo Groups**: Sub-150ms local search combining SQLite FTS5 BM25, Tree-sitter AST structure, and LanceDB embeddings via Reciprocal Rank Fusion (`Hybrid`, `Exact`, and `Regex` modes), inline filter operators (`repo:`, `path:`, `-path:`, `lang:`, `type:`), multi-language indexing (Python, TypeScript/JS, Go, Rust, Java, SQL, Markdown, YAML, JSON, Shell), direct public GitHub cloning (`git clone --depth 1`), and **Repo Groups** for focused cross-repository search.
+- **Precision Light & Dark Codebase Research Studio (`frontend/`)**:
+  - Built on native TailwindCSS v4 semantic Light/Dark tokens (`Inter` + `JetBrains Mono`, WCAG AA+ contrast across both obsidian dark and daylight slate themes, zero `!important` overrides) paired with **Phosphor Icons** (`@phosphor-icons/react`) and 4 custom 16×16 geometric SVGs (`BrandMarkIcon`, `StrataIcon`, `LocalEngineIcon`, `CallGraphIcon`).
+  - Progressive-disclosure workspace: centered reading & ranked `SearchHitCards` feed (`max-w-3xl`), composer `Options` popover with clickable filter chips, collapsible `Files` symbol tree (`class` $\to$ `method` nesting), single-source `Inspector` toggling **Source** (multi-language PrismJS viewer, full-file mode, in-file search, `Calls & References` graph drawer) and **3D Strata** (Three.js module-clustered monoliths/pillars with Light & Dark WebGL theming).
+  - Hardened accessibility & safety: modal focus trapping and focus restoration (`useFocusTrap.ts`), flat non-nested interactive hit cards, mobile-accessible SLM model picker, and two-step confirmations for session resets, group deletion, and model cache clearing.
 
 ## Tech Stack
 
-**Frontend (Developer IDE App — `frontend/`)**
+**Frontend (Codebase Research Studio — `frontend/`)**
 - **Core Framework**: React 19, TypeScript, Vite 6
-- **Design System**: TailwindCSS v4 (**Precision Dark Slate IDE** — `Inter` & `JetBrains Mono`, `#070a12` obsidian canvas, Electric Sky `#38bdf8` primary/citation accent)
+- **Design System & Iconography**: TailwindCSS v4 semantic Light/Dark tokens (`Inter` & `JetBrains Mono`), `@phosphor-icons/react` + bespoke 16×16 geometric SVGs
 - **Edge Inference Engine**: `@mlc-ai/web-llm` (WebGPU quantized SLM execution in Web Worker via `createWebllmSession`)
 - **Agent Orchestration & Trace Audit**: `@nemoir/compiler-wasm`, `@nemoir/web-runtime`, `@nemoir/web-ui`
-- **3D & Code Visualization**: Three.js (3D Strata Map) & PrismJS (Python syntax highlighting with search)
-- **Automated Testing**: Vitest 3, React Testing Library (**570 passed tests**)
+- **3D & Code Visualization**: Three.js (Light/Dark 3D Strata) & PrismJS (multi-language syntax highlighting with in-file search)
+- **Automated Testing**: Vitest 3, React Testing Library (**500 passed tests** across 42 suites)
 
 **Backend (Retrieval & Ingestion Engine — `backend/`)**
 - **Language & Framework**: Python 3.12, FastAPI, Uvicorn
-- **AST Parser**: Tree-sitter (`tree-sitter-python`)
+- **AST & Multi-Language Indexing**: Tree-sitter (`tree-sitter-python`) + structured multi-language line-block scanner
 - **Embeddings**: SentenceTransformers (`all-MiniLM-L6-v2`, 384 dimensions)
-- **Vector Storage**: LanceDB (primary columnar vector storage) & SQLite Vector Store (testing fallback)
-- **Automated Testing**: Pytest 9 (**335 passed tests**)
+- **Storage & Search**: LanceDB (columnar vector storage) + SQLite FTS5 (BM25 / exact / regex search index)
+- **Automated Testing**: Pytest 9 (**344 passed tests**)
 
 **Showcase Landing Page (`showcase/`)**
 - **Design System**: React 19 + TailwindCSS v4 (**Neo-Tactile Editorial Brutalism** — `Phudu` / `Inter` / `JetBrains Mono`, parchment `#f4f3eb`, forest moss `#0a1f10`, electric acid lime `#68f12b`), featuring interactive AST vs. naive chunking comparisons and empirical benchmark scorecards.
@@ -89,7 +93,7 @@ npm run dev
 
 Run the automated suites for frontend, showcase, and backend:
 
-- **Frontend Vitest Suite** (`frontend/`, **570 passed**):
+- **Frontend Vitest Suite** (`frontend/`, **500 passed**):
   ```bash
   npm --prefix frontend test -- --run
   ```
@@ -97,7 +101,7 @@ Run the automated suites for frontend, showcase, and backend:
   ```bash
   npm --prefix showcase test -- --run
   ```
-- **Backend Pytest Suite** (`backend/`, **335 passed**):
+- **Backend Pytest Suite** (`backend/`, **344 passed**):
   ```bash
   pytest backend/app/tests -q
   ```
@@ -106,15 +110,14 @@ Run the automated suites for frontend, showcase, and backend:
 
 ## Usage Workflow
 
-1. **Connect & Index Codebases**:
-   - Click the **Repositories** button in the header.
-   - Choose a pre-indexed codebase (`psf/requests`, `sample_codebase`), browse a local folder from your file explorer to upload `.py` sources, or enter a local filesystem directory to ingest.
-2. **Select & Load an Edge SLM (Optional)**:
-   - Queries work immediately out of the box using live backend AST retrieval and deterministic summaries.
-   - Click the model picker in the header (e.g., `Qwen 1.5B`) to open the **Edge SLM Model Manager**, compare curated coding SLMs or the full WebLLM catalog, inspect hardware fit and browser cache status, or clear cached shards.
-   - Click **WebLLM: Offline → Click to Load** to initialize your chosen model on WebGPU.
-3. **Query Code Architecture**:
-   - Ask overview questions (e.g., *"what does this codebase do"*, `"/overview"`) or targeted logic questions (e.g., *"How does Session.send handle retries?"*).
-   - Expand the **NemoIR Workflow Trace** drawer on any active or completed run and export the verifiable `.nemotrace` ZIP audit archive.
-4. **Inspect AST & 3D Strata Map**:
-   - The right-hand pane renders syntax-highlighted Python definitions, hierarchical file/class/method trees, clickable `Calls & Refs` relationships, and the interactive Three.js **3D Strata Map**.
+1. **Connect, Clone & Group Codebases**:
+   - Click **`Connect Repo`** in the topbar to open the **Repositories** modal.
+   - Open an existing indexed repo, combine 2+ related repos into a **Repo Group**, upload a local folder via **`Browse Folder...`**, or shallow-clone a public GitHub repository (`owner/repo`).
+2. **Search Immediately or Load a Local WebGPU SLM (Optional)**:
+   - Codebase search works immediately without loading a GPU model. Click **`Options`** in the composer to switch between `Hybrid`, `Exact`, and `Regex` matchers, click filter chips (`repo:`, `path:`, `-path:`, `lang:`, `type:`), or manage Repo Groups.
+   - Click the topbar model pill (e.g., `Qwen 1.5B · Idle`) to open **Local AI Models**, inspect GPU/storage fit, and download or switch local WebGPU models safely.
+3. **Query Code Architecture & Audit Execution**:
+   - Run `/overview` for instant index-time Architecture Manifests, ask natural-language code questions, or switch to **`General`** mode (`/chat`) for multi-turn local chat.
+   - Click **`Audit Trace`** on any response to inspect the compiled NemoIR timeline and export a verifiable `.nemotrace` archive.
+4. **Inspect Source, Calls & 3D Strata**:
+   - Click any matched code line or toggle **`Inspector`** (`Ctrl+E`) to view syntax-highlighted source (`Snippet` / `Full File`), trace `Calls & References`, or switch to **3D Strata** (fully themed in both Light and Dark modes).

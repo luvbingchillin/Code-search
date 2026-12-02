@@ -265,7 +265,7 @@ class AdversarialTokenManager:
       expect(count).toBe(4);
       const codeElem = container.querySelector('code');
       // Verify that the highlighted output contains <mark...>$</mark>, NOT undefined or $1 literally
-      expect(codeElem?.innerHTML).toContain('<mark class="bg-amber-400/30 text-amber-200 border-b border-amber-400 font-semibold px-0.5 rounded">$</mark>');
+      expect(codeElem?.innerHTML).toContain('<mark class="bg-warn-mark text-warn-mark-fg border-b border-warn font-semibold px-0.5 rounded">$</mark>');
       expect(codeElem?.innerHTML).not.toContain('$1');
     });
   });

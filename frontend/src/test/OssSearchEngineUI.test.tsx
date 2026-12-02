@@ -109,21 +109,30 @@ describe('Open-Source Code Search Engine UI', () => {
       />
     );
 
+    // Progressive-disclosure Search Options popover + active group pill
+    const activeGroupPill = screen.getByTestId('composer-active-group-pill');
+    expect(activeGroupPill).toHaveTextContent('Full-Stack App (2)');
+    fireEvent.click(activeGroupPill);
+    expect(onOpenRepoGroups).toHaveBeenCalledTimes(1);
+
+    // Open Search Options popover to access matcher selector, clickable filter chips & Repo Groups
+    fireEvent.click(screen.getByTestId('search-options-toggle-btn'));
     expect(screen.getByTestId('search-matcher-selector')).toBeInTheDocument();
     expect(screen.queryByTestId('search-scope-selector')).not.toBeInTheDocument();
-    const scopeChip = screen.getByTestId('composer-scope-chip');
-    expect(scopeChip).toHaveTextContent('Full-Stack App (2)');
-    fireEvent.click(scopeChip);
-    expect(onOpenRepoGroups).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('search-operator-hints')).toBeInTheDocument();
 
+    // Clicking a filter operator chip inserts it directly into the composer input
+    fireEvent.click(screen.getByTestId('filter-chip-path'));
+    const textarea = screen.getByTestId('chat-input-textarea') as HTMLTextAreaElement;
+    expect(textarea.value).toContain('path:');
+
     // Default hybrid preserves single-argument onSubmit(formattedQuery)
-    const textarea = screen.getByTestId('chat-input-textarea');
     fireEvent.change(textarea, { target: { value: 'Session.request' } });
     fireEvent.click(screen.getByTestId('chat-send-btn'));
     expect(onSubmit).toHaveBeenCalledWith('/search Session.request');
 
-    // Switch to Regex matcher
+    // Switch to Regex matcher inside Search Options popover
+    fireEvent.click(screen.getByTestId('search-options-toggle-btn'));
     fireEvent.click(screen.getByTestId('matcher-pill-regex'));
     fireEvent.change(textarea, { target: { value: '/async def\\s+\\w+/' } });
     fireEvent.click(screen.getByTestId('chat-send-btn'));
@@ -131,8 +140,9 @@ describe('Open-Source Code Search Engine UI', () => {
       searchMode: 'regex',
     });
 
-    // Hiding search pills in General Chat mode
+    // Hiding search options in General Chat mode
     fireEvent.click(screen.getByTestId('mode-pill-chat'));
+    expect(screen.queryByTestId('search-options-toggle-btn')).not.toBeInTheDocument();
     expect(screen.queryByTestId('search-matcher-selector')).not.toBeInTheDocument();
   });
 

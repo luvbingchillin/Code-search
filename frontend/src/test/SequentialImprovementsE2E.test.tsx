@@ -207,7 +207,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       expect(marks.length).toBeGreaterThan(0);
       marks.forEach((m) => {
         expect(m.textContent?.toLowerCase()).toBe('request');
-        expect(m.className).toContain('bg-amber-400/30');
+        expect(m.className).toContain('bg-warn-mark');
       });
 
       // Clear search via clear button
@@ -470,7 +470,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       expect(pill).toBeInTheDocument();
       expect(label).toHaveTextContent('API · 284');
-      expect(dot).toHaveClass('bg-emerald-400');
+      expect(dot).toHaveClass('bg-ok');
 
       // Switching repository triggers health re-query
       getHealthSpy.mockClear();
@@ -522,7 +522,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       await waitFor(() => {
         expect(label).toHaveTextContent('API Offline');
-        expect(dot).toHaveClass('bg-amber-400');
+        expect(dot).toHaveClass('bg-warn');
       });
     });
   });

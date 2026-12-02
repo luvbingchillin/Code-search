@@ -1,24 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  FolderCode,
-  FolderGit2,
-  Loader2,
-  CheckCircle2,
-  AlertCircle,
-  X,
-  Sparkles,
-  Plus,
-  Search,
-  Database,
-  RefreshCw,
-  Play,
-  FileCode,
-  FolderUp,
-  FolderPlus,
-  Layers,
-  Trash2,
+  ArrowsClockwise,
   Check,
-} from 'lucide-react';
+  CheckCircle,
+  CircleNotch,
+  FileCode,
+  FolderOpen,
+  FolderPlus,
+  FolderSimple,
+  GitBranch,
+  MagnifyingGlass,
+  Play,
+  Plus,
+  Stack,
+  Trash,
+  UploadSimple,
+  WarningCircle,
+  X,
+} from '@phosphor-icons/react';
 import { apiClient } from '../../services/apiClient';
 import { RepoGroup, RepositoryItem } from '../../types';
 import {
@@ -26,6 +25,7 @@ import {
   loadRepoGroups,
   saveRepoGroups,
 } from '../../utils/repoGroups';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 const SUPPORTED_UPLOAD_EXTENSIONS = new Set([
   '.py',
@@ -93,15 +93,19 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   const [internalGroups, setInternalGroups] = useState<RepoGroup[]>(() => loadRepoGroups());
   const [groupNameInput, setGroupNameInput] = useState<string>('');
   const [selectedGroupRepoIds, setSelectedGroupRepoIds] = useState<string[]>([]);
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepositoryItem[]>([]);
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
 
   const effectiveGroups = controlledGroups ?? internalGroups;
 
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setConfirmDeleteGroupId(null);
     }
   }, [isOpen, initialTab]);
+
   const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(false);
   const [reposOffline, setReposOffline] = useState<boolean>(false);
   const [retryReposTick, setRetryReposTick] = useState<number>(0);
@@ -129,7 +133,6 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     repoName?: string;
   } | null>(null);
 
-  // Load repositories on modal open
   useEffect(() => {
     if (!isOpen) return;
 
@@ -153,23 +156,11 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
       }
     };
 
-    fetchRepos();
+    void fetchRepos();
     return () => {
       mounted = false;
     };
   }, [isOpen, retryReposTick]);
-
-  // Dismiss modal on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -358,6 +349,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   };
 
   const handleDeleteGroupClick = (groupId: string) => {
+    setConfirmDeleteGroupId(null);
     if (onDeleteGroup) {
       onDeleteGroup(groupId);
     } else {
@@ -392,23 +384,27 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop backdrop-blur-xs p-4"
     >
-      <div className="relative w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl p-6 text-slate-100 flex flex-col space-y-4 max-h-[90vh] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative w-full max-w-2xl rounded-2xl bg-panel border border-strong studio-shadow-popover p-5 sm:p-6 text-ink flex flex-col space-y-4 max-h-[90vh] overflow-hidden focus:outline-none"
+      >
         {/* Modal Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-700/80 flex items-center justify-center text-sky-400 shadow-inner">
-              <FolderGit2 className="w-5 h-5" />
+        <div className="flex items-center justify-between pb-3 border-b border-subtle">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-canvas border border-subtle flex items-center justify-center text-accent shrink-0">
+              <GitBranch size={19} weight="duotone" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3
                 id="connect-repo-modal-title"
-                className="text-base font-semibold text-slate-100 font-sans"
+                className="text-base font-semibold text-ink font-sans"
               >
                 Repositories
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-ink-muted truncate">
                 Open indexed repositories, group related repos, or index a local or GitHub codebase
               </p>
             </div>
@@ -418,14 +414,18 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             data-testid="close-connect-repo-modal-btn"
             onClick={onClose}
             aria-label="Close repository modal"
-            className="text-slate-400 hover:text-slate-200 transition-colors p-1.5 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg hover:bg-slate-800 cursor-pointer"
+            className="text-ink-muted hover:text-ink transition-colors w-8 h-8 flex items-center justify-center rounded-lg hover:bg-elevated cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X size={16} weight="bold" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div role="tablist" aria-label="Repository modal views" className="flex items-center space-x-2 border-b border-slate-800/80 pb-2">
+        {/* Navigation Tabs (wraps cleanly on narrow screens) */}
+        <div
+          role="tablist"
+          aria-label="Repository modal views"
+          className="flex flex-wrap items-center gap-1.5 border-b border-subtle pb-2.5"
+        >
           <button
             type="button"
             role="tab"
@@ -435,19 +435,19 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               setActiveTab('existing');
               setError(null);
             }}
-            className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press ${
               activeTab === 'existing'
-                ? 'bg-sky-700 text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                ? 'bg-accent-solid text-on-solid'
+                : 'text-ink-muted hover:text-ink hover:bg-elevated'
             }`}
           >
-            <Database className="w-3.5 h-3.5" />
+            <FolderSimple size={14} weight={activeTab === 'existing' ? 'duotone' : 'regular'} />
             <span>Existing Repositories</span>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
                 activeTab === 'existing'
-                  ? 'bg-sky-800 text-white'
-                  : 'bg-slate-800 text-slate-400'
+                  ? 'bg-black/20 text-on-solid'
+                  : 'bg-elevated text-ink-muted'
               }`}
             >
               {repos.length}
@@ -463,19 +463,19 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               setActiveTab('groups');
               setError(null);
             }}
-            className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press ${
               activeTab === 'groups'
-                ? 'bg-sky-700 text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                ? 'bg-accent-solid text-on-solid'
+                : 'text-ink-muted hover:text-ink hover:bg-elevated'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Stack size={14} weight={activeTab === 'groups' ? 'duotone' : 'regular'} />
             <span>Repo Groups</span>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
                 activeTab === 'groups'
-                  ? 'bg-sky-800 text-white'
-                  : 'bg-slate-800 text-slate-400'
+                  ? 'bg-black/20 text-on-solid'
+                  : 'bg-elevated text-ink-muted'
               }`}
             >
               {effectiveGroups.length}
@@ -491,23 +491,26 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               setActiveTab('add');
               setError(null);
             }}
-            className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press ${
               activeTab === 'add'
-                ? 'bg-sky-700 text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                ? 'bg-accent-solid text-on-solid'
+                : 'text-ink-muted hover:text-ink hover:bg-elevated'
             }`}
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus size={14} weight="bold" />
             <span>Add New Repository</span>
           </button>
         </div>
 
         {/* Tab 1: Existing Repositories */}
         {activeTab === 'existing' && (
-          <div className="flex-1 flex flex-col space-y-3 overflow-hidden min-h-[300px]">
-            {/* Search filter bar */}
+          <div className="flex-1 flex flex-col space-y-3 overflow-hidden min-h-[280px]">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <MagnifyingGlass
+                size={14}
+                weight="regular"
+                className="text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
               <input
                 type="text"
                 data-testid="search-repos-input"
@@ -515,50 +518,49 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Filter repositories by name or path..."
-                className="w-full bg-slate-950 border border-slate-700/80 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500"
+                className="w-full bg-canvas border border-subtle rounded-lg pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
               />
             </div>
 
-            {/* Repositories List */}
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
               {isLoadingRepos ? (
-                <div className="flex items-center justify-center py-12 text-slate-400 space-x-2 text-xs">
-                  <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                <div className="flex items-center justify-center py-12 text-ink-muted gap-2 text-xs">
+                  <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
                   <span>Loading indexed repositories...</span>
                 </div>
               ) : reposOffline ? (
                 <div
                   data-testid="modal-backend-offline"
-                  className="text-center py-8 px-4 bg-amber-950/20 rounded-xl border border-amber-700/50 text-slate-200 text-xs space-y-3"
+                  className="text-center py-8 px-4 bg-warn-tint rounded-xl border border-warn-border text-ink text-xs space-y-3"
                 >
-                  <AlertCircle className="w-7 h-7 text-amber-400 mx-auto" />
+                  <WarningCircle size={28} weight="duotone" className="text-warn mx-auto" />
                   <div className="space-y-1">
-                    <p className="font-semibold text-amber-200">Local Backend Server Offline</p>
-                    <p className="text-slate-400">
-                      Start the FastAPI server on <code className="font-mono text-sky-300">localhost:8000</code> to list and index repositories:
+                    <p className="font-semibold text-warn">Local Backend Server Offline</p>
+                    <p className="text-ink-secondary">
+                      Start the FastAPI server on <code className="font-mono text-accent">localhost:8000</code> to list and index repositories:
                     </p>
                   </div>
-                  <pre className="inline-block px-3 py-1.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-sky-300 select-all">
+                  <pre className="inline-block px-3 py-1.5 rounded bg-canvas border border-subtle font-mono text-[11px] text-accent select-all">
                     uvicorn app.main:app --app-dir backend --port 8000
                   </pre>
                   <div>
                     <button
                       type="button"
                       onClick={() => setRetryReposTick((t) => t + 1)}
-                      className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-medium text-xs transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-medium text-xs transition-colors cursor-pointer"
                     >
                       Retry Connection
                     </button>
                   </div>
                 </div>
               ) : filteredRepos.length === 0 ? (
-                <div className="text-center py-10 bg-slate-950/50 rounded-xl border border-slate-800 text-slate-400 text-xs">
-                  <FolderCode className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                <div className="text-center py-10 bg-canvas rounded-xl border border-subtle text-ink-muted text-xs">
+                  <FolderOpen size={30} weight="duotone" className="text-ink-muted/70 mx-auto mb-2" />
                   <p>No matching repositories found.</p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('add')}
-                    className="mt-3 text-sky-400 hover:text-sky-300 font-medium underline cursor-pointer"
+                    className="mt-3 text-accent hover:text-accent-strong font-medium underline cursor-pointer"
                   >
                     Index a new repository now
                   </button>
@@ -572,49 +574,44 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                     <div
                       key={repo.id}
                       data-testid={`repo-card-${repo.id}`}
-                      onMouseMove={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        e.currentTarget.style.setProperty('--mouse-x', `${e.clientX - rect.left}px`);
-                        e.currentTarget.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
-                      }}
-                      className={`p-3.5 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 emil-spotlight ${
+                      className={`p-3.5 rounded-xl border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                         isActive
-                          ? 'bg-sky-950/20 border-sky-500/60 shadow-sm shadow-sky-950/30'
-                          : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                          ? 'bg-accent-tint/50 border-accent-border'
+                          : 'bg-canvas border-subtle hover:border-strong'
                       }`}
                     >
-                      <div className="flex items-start space-x-3 min-w-0">
+                      <div className="flex items-start gap-3 min-w-0">
                         <div
                           className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
                             isActive
-                              ? 'bg-sky-900/40 border-sky-500/70 text-sky-300'
-                              : 'bg-slate-900 border-slate-800 text-slate-400'
+                              ? 'bg-accent-tint border-accent-border text-accent'
+                              : 'bg-panel border-subtle text-ink-muted'
                           }`}
                         >
-                          <FolderCode className="w-4 h-4" />
+                          <FolderOpen size={17} weight={isActive ? 'duotone' : 'regular'} />
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center space-x-2">
-                            <span className="font-semibold text-xs text-slate-100 truncate">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-xs text-ink truncate">
                               {repo.name}
                             </span>
                             {isActive && (
-                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-600/60">
+                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-ok-tint text-ok border border-ok-border">
                                 Active
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                          <p className="text-[11px] font-mono text-ink-muted truncate mt-0.5">
                             {repo.path}
                           </p>
                           {repo.description && (
-                            <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">
+                            <p className="text-[11px] text-ink-secondary mt-1 line-clamp-1">
                               {repo.description}
                             </p>
                           )}
-                          <div className="flex items-center space-x-3 mt-1.5 text-[10px] text-slate-400 font-mono">
-                            <span className="flex items-center space-x-1">
-                              <FileCode className="w-3 h-3 text-slate-400" />
+                          <div className="flex items-center gap-3 mt-1.5 text-[10px] text-ink-muted font-mono tabular-nums">
+                            <span className="flex items-center gap-1">
+                              <FileCode size={12} weight="regular" />
                               <span>
                                 {repo.chunksCount ?? repo.chunks_count ?? 0} definitions
                                 <span className="sr-only"> ({repo.chunksCount ?? repo.chunks_count ?? 0} AST chunks)</span>
@@ -627,19 +624,19 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-2 shrink-0 self-end sm:self-center">
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                         <button
                           type="button"
                           data-testid={`reindex-repo-btn-${repo.id}`}
                           onClick={() => handleIndex(repo.path)}
                           disabled={isIndexing}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition-colors border border-slate-700 flex items-center space-x-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 emil-press"
+                          className="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-elevated text-ink-secondary hover:text-ink text-xs font-medium transition-colors border border-subtle hover:border-strong flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 emil-press"
                           title="Re-scan and update code index"
                         >
                           {isThisIndexing ? (
-                            <Loader2 className="w-3 h-3 animate-spin text-amber-400" />
+                            <CircleNotch size={13} weight="bold" className="animate-spin text-warn" />
                           ) : (
-                            <RefreshCw className="w-3 h-3 text-slate-400" />
+                            <ArrowsClockwise size={13} weight="regular" />
                           )}
                           <span>Re-index</span>
                         </button>
@@ -648,13 +645,13 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                           type="button"
                           data-testid={`open-repo-btn-${repo.id}`}
                           onClick={() => handleOpenRepo(repo)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center space-x-1.5 cursor-pointer emil-press ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer emil-press ${
                             isActive
-                              ? 'bg-slate-800 text-sky-300 border border-slate-700 hover:bg-slate-700'
-                              : 'bg-sky-600 hover:bg-sky-500 text-white shadow-xs'
+                              ? 'bg-panel hover:bg-elevated text-accent border border-accent-border'
+                              : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid'
                           }`}
                         >
-                          <Play className="w-3 h-3 fill-current" />
+                          <Play size={12} weight="fill" />
                           <span>{isActive ? 'Currently Open' : 'Open & Query'}</span>
                         </button>
                       </div>
@@ -670,27 +667,27 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         {activeTab === 'groups' && (
           <div
             data-testid="repo-groups-panel"
-            className="flex-1 flex flex-col space-y-4 overflow-y-auto pr-1 min-h-[300px]"
+            className="flex-1 flex flex-col space-y-4 overflow-y-auto pr-1 min-h-[280px]"
           >
-            {/* Existing Groups */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wider">
                   Saved Repository Groups ({effectiveGroups.length})
                 </span>
-                <span className="text-[11px] text-slate-400">
-                  Group related repos (e.g. frontend + backend) for focused multi-repo search
+                <span className="text-[11px] text-ink-muted">
+                  Group related repos for focused multi-repo search
                 </span>
               </div>
 
               {effectiveGroups.length === 0 ? (
-                <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400">
+                <div className="p-4 rounded-xl bg-canvas border border-subtle text-xs text-ink-muted">
                   No repository groups yet. Combine 2 or more indexed repositories below to search across them together without noise from unrelated codebases.
                 </div>
               ) : (
                 <div className="space-y-2">
                   {effectiveGroups.map((group) => {
                     const isGroupActive = activeGroupId === group.id;
+                    const isConfirmingDelete = confirmDeleteGroupId === group.id;
                     const memberRepos = group.repoIds
                       .map((id) => repos.find((r) => r.id === id))
                       .filter(Boolean) as RepositoryItem[];
@@ -703,24 +700,24 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                       <div
                         key={group.id}
                         data-testid={`repo-group-card-${group.id}`}
-                        className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                        className={`p-3 rounded-xl border transition-colors flex flex-wrap items-center justify-between gap-3 ${
                           isGroupActive
-                            ? 'bg-sky-950/30 border-sky-500/60'
-                            : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                            ? 'bg-accent-tint/50 border-accent-border'
+                            : 'bg-canvas border-subtle hover:border-strong'
                         }`}
                       >
                         <div className="min-w-0 space-y-1.5">
-                          <div className="flex items-center space-x-2">
-                            <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                            <span className="font-semibold text-xs text-slate-100 truncate">
+                          <div className="flex items-center gap-2">
+                            <Stack size={14} weight="duotone" className="text-accent shrink-0" />
+                            <span className="font-semibold text-xs text-ink truncate">
                               {group.name}
                             </span>
                             {isGroupActive && (
-                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-600/60">
+                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-ok-tint text-ok border border-ok-border">
                                 Active Group
                               </span>
                             )}
-                            <span className="text-[10px] font-mono text-slate-400">
+                            <span className="text-[10px] font-mono text-ink-muted tabular-nums">
                               {group.repoIds.length} repos · {totalChunks} defs
                             </span>
                           </div>
@@ -730,7 +727,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                               return (
                                 <span
                                   key={rid}
-                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-sky-300"
+                                  className="px-1.5 py-0.5 rounded bg-panel border border-subtle font-mono text-[10px] text-accent"
                                 >
                                   {found?.name || rid}
                                 </span>
@@ -739,30 +736,52 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center space-x-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             data-testid={`open-group-btn-${group.id}`}
                             onClick={() => handleOpenGroup(group)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center space-x-1.5 cursor-pointer emil-press ${
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer emil-press ${
                               isGroupActive
-                                ? 'bg-slate-800 text-sky-300 border border-slate-700 hover:bg-slate-700'
-                                : 'bg-sky-600 hover:bg-sky-500 text-white shadow-xs'
+                                ? 'bg-panel hover:bg-elevated text-accent border border-accent-border'
+                                : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid'
                             }`}
                           >
-                            <Play className="w-3 h-3 fill-current" />
+                            <Play size={12} weight="fill" />
                             <span>{isGroupActive ? 'Active' : 'Open Group'}</span>
                           </button>
-                          <button
-                            type="button"
-                            data-testid={`delete-group-btn-${group.id}`}
-                            onClick={() => handleDeleteGroupClick(group.id)}
-                            aria-label={`Delete group ${group.name}`}
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-700/60 text-slate-400 hover:text-rose-300 transition-colors cursor-pointer"
-                            title="Delete group"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+
+                          {isConfirmingDelete ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                data-testid={`confirm-delete-group-btn-${group.id}`}
+                                onClick={() => handleDeleteGroupClick(group.id)}
+                                className="px-2 py-1.5 rounded-lg bg-danger-solid hover:bg-danger-solid-hover text-on-solid text-xs font-medium cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteGroupId(null)}
+                                aria-label="Cancel delete group"
+                                className="w-7 h-7 rounded-lg bg-panel hover:bg-elevated border border-subtle text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer"
+                              >
+                                <X size={13} weight="bold" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`delete-group-btn-${group.id}`}
+                              onClick={() => setConfirmDeleteGroupId(group.id)}
+                              aria-label={`Delete group ${group.name}`}
+                              className="w-8 h-8 rounded-lg bg-panel hover:bg-danger-tint border border-subtle hover:border-danger-border text-ink-muted hover:text-danger flex items-center justify-center transition-colors cursor-pointer"
+                              title="Delete group"
+                            >
+                              <Trash size={14} weight="regular" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -772,43 +791,45 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             </div>
 
             {/* Create New Group Builder */}
-            <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+            <div className="p-3.5 rounded-xl bg-canvas border border-subtle space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
+                <label htmlFor="group-name-input" className="text-xs font-semibold text-ink">
                   Create New Group
-                </span>
-                <span className="text-[11px] font-mono text-slate-400">
+                </label>
+                <span className="text-[11px] font-mono text-ink-muted tabular-nums">
                   {selectedGroupRepoIds.length} selected (min 2)
                 </span>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
+                  id="group-name-input"
                   type="text"
                   data-testid="group-name-input"
+                  aria-label="Repository group name"
                   value={groupNameInput}
                   onChange={(e) => setGroupNameInput(e.target.value)}
                   placeholder="Group name (e.g. Full-Stack App, HTTP Clients)"
-                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500"
+                  className="flex-1 bg-panel border border-strong rounded-lg px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
                 />
                 <button
                   type="button"
                   data-testid="create-group-btn"
                   onClick={handleCreateGroupSubmit}
                   disabled={!groupNameInput.trim() || selectedGroupRepoIds.length < 2}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center space-x-1.5 shrink-0 transition-colors ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
                     !groupNameInput.trim() || selectedGroupRepoIds.length < 2
-                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer emil-press'
+                      ? 'bg-elevated text-ink-muted opacity-60 cursor-not-allowed'
+                      : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid cursor-pointer emil-press'
                   }`}
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus size={14} weight="bold" />
                   <span>Create &amp; Open Group</span>
                 </button>
               </div>
 
               {repos.length < 2 ? (
-                <p className="text-[11px] text-amber-300/90">
+                <p className="text-[11px] text-warn">
                   Index at least 2 repositories first (in &ldquo;Add New Repository&rdquo;) to build a multi-repo group.
                 </p>
               ) : (
@@ -825,24 +846,24 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                         onClick={() => handleToggleGroupRepo(repo.id)}
                         className={`p-2 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                           checked
-                            ? 'bg-sky-950/50 border-sky-500/60 text-sky-200'
-                            : 'bg-slate-900/70 border-slate-800 hover:border-slate-700 text-slate-300'
+                            ? 'bg-accent-tint border-accent-border text-accent'
+                            : 'bg-panel border-subtle hover:border-strong text-ink-secondary'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-medium truncate">{repo.name}</div>
-                          <div className="text-[10px] font-mono text-slate-400">
+                          <div className="text-[10px] font-mono text-ink-muted tabular-nums">
                             {repo.chunksCount ?? repo.chunks_count ?? 0} defs
                           </div>
                         </div>
                         <span
                           className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                             checked
-                              ? 'bg-sky-500 border-sky-400 text-slate-950'
-                              : 'border-slate-600 bg-slate-950'
+                              ? 'bg-accent-solid border-accent-solid text-on-solid'
+                              : 'border-strong bg-canvas'
                           }`}
                         >
-                          {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                          {checked && <Check size={11} weight="bold" />}
                         </span>
                       </button>
                     );
@@ -851,8 +872,8 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               )}
 
               {error && (
-                <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/60 flex items-center space-x-2 text-xs text-rose-300">
-                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <div className="p-2.5 rounded-lg bg-danger-tint border border-danger-border flex items-center gap-2 text-xs text-danger">
+                  <WarningCircle size={15} weight="duotone" className="shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
@@ -863,10 +884,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         {/* Tab 3: Add New Repository */}
         {activeTab === 'add' && (
           <div className="flex-1 flex flex-col space-y-4 overflow-y-auto pr-1">
-            {/* Source Mode Switcher: Local Directory vs Clone Public GitHub Repo */}
             <div
               data-testid="add-source-mode-toggle"
-              className="flex items-center space-x-1 p-1 rounded-lg bg-slate-950 border border-slate-800 self-start"
+              className="flex items-center gap-1 p-1 rounded-lg bg-canvas border border-subtle self-start"
             >
               <button
                 type="button"
@@ -875,13 +895,13 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   setAddSourceMode('local');
                   setError(null);
                 }}
-                className={`px-3 py-1 rounded-md text-xs font-medium flex items-center space-x-1.5 transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   addSourceMode === 'local'
-                    ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    ? 'bg-accent-tint text-accent border border-accent-border'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
-                <FolderCode className="w-3.5 h-3.5" />
+                <FolderSimple size={14} weight={addSourceMode === 'local' ? 'duotone' : 'regular'} />
                 <span>Local Path / Folder</span>
               </button>
               <button
@@ -891,13 +911,13 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   setAddSourceMode('github');
                   setError(null);
                 }}
-                className={`px-3 py-1 rounded-md text-xs font-medium flex items-center space-x-1.5 transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                   addSourceMode === 'github'
-                    ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    ? 'bg-accent-tint text-accent border border-accent-border'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
                 }`}
               >
-                <FolderGit2 className="w-3.5 h-3.5" />
+                <GitBranch size={14} weight={addSourceMode === 'github' ? 'duotone' : 'regular'} />
                 <span>Clone GitHub URL</span>
               </button>
             </div>
@@ -905,8 +925,8 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             {addSourceMode === 'github' ? (
               <div className="space-y-3" data-testid="github-clone-panel">
                 <div className="space-y-2">
-                  <label htmlFor="github-url-input" className="text-xs font-medium text-slate-300 block">
-                    Public GitHub URL or <code className="font-mono text-sky-300">owner/repo</code>:
+                  <label htmlFor="github-url-input" className="text-xs font-medium text-ink-secondary block">
+                    Public GitHub URL or <code className="font-mono text-accent">owner/repo</code>:
                   </label>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
@@ -917,36 +937,38 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                       onChange={(e) => setGithubUrl(e.target.value)}
                       placeholder="https://github.com/psf/requests or psf/requests"
                       disabled={isIndexing}
-                      className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
+                      className="flex-1 bg-canvas border border-strong rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"
                     />
                     <input
+                      id="github-branch-input"
                       type="text"
                       data-testid="github-branch-input"
+                      aria-label="Git branch or tag (optional)"
                       value={githubBranch}
                       onChange={(e) => setGithubBranch(e.target.value)}
                       placeholder="Branch/tag (optional)"
                       disabled={isIndexing}
-                      className="sm:w-40 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
+                      className="sm:w-40 bg-canvas border border-strong rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"
                     />
                     <button
                       type="button"
                       data-testid="trigger-github-index-btn"
                       onClick={handleGitHubIndex}
                       disabled={isIndexing || !githubUrl.trim()}
-                      className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors shadow-sm flex items-center justify-center space-x-1.5 shrink-0 ${
+                      className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 shrink-0 ${
                         isIndexing || !githubUrl.trim()
-                          ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                          : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                          ? 'bg-elevated text-ink-muted opacity-60 cursor-not-allowed'
+                          : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid cursor-pointer'
                       }`}
                     >
                       {isIndexing ? (
                         <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <CircleNotch size={14} weight="bold" className="animate-spin" />
                           <span>Cloning...</span>
                         </>
                       ) : (
                         <>
-                          <FolderGit2 className="w-3.5 h-3.5" />
+                          <GitBranch size={14} weight="duotone" />
                           <span>Clone &amp; Index</span>
                         </>
                       )}
@@ -954,204 +976,207 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                   <span>Quick OSS examples:</span>
                   {['psf/requests', 'pallets/click', 'encode/httpx'].map((slug) => (
                     <button
                       key={slug}
                       type="button"
                       onClick={() => setGithubUrl(slug)}
-                      className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 hover:border-sky-500/50 text-sky-300 font-mono cursor-pointer transition-colors"
+                      className="px-2 py-0.5 rounded bg-canvas border border-subtle hover:border-accent-border text-accent font-mono cursor-pointer transition-colors"
                     >
                       {slug}
                     </button>
                   ))}
                 </div>
 
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Performs a shallow <code className="font-mono text-slate-300">git clone --depth 1</code> into your local workspace and indexes Python code structure plus TypeScript, JavaScript, Go, Rust, Markdown, YAML, JSON, and SQL files for fast local search.
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  Performs a shallow <code className="font-mono text-ink-secondary">git clone --depth 1</code> into your local workspace and indexes Python code structure plus TypeScript, JavaScript, Go, Rust, Markdown, YAML, JSON, and SQL files for fast local search.
                 </p>
               </div>
             ) : (
               <>
-            {/* Hidden Native Directory Picker */}
-            <input
-              type="file"
-              ref={folderInputRef}
-              // @ts-ignore
-              webkitdirectory=""
-              directory=""
-              multiple
-              onChange={handleFolderPicked}
-              className="hidden"
-              data-testid="native-folder-input"
-            />
-
-            {/* Path Input Form with Native Browse Button */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label htmlFor="repo-path-input" className="text-xs font-medium text-slate-300">
-                  Local Repository Path:
-                </label>
-                <button
-                  type="button"
-                  data-testid="browse-folder-btn"
-                  onClick={() => folderInputRef.current?.click()}
-                  className="text-xs text-sky-400 hover:text-sky-300 flex items-center space-x-1 cursor-pointer hover:underline"
-                  title="Open native Windows Explorer to choose a repository directory"
-                >
-                  <FolderUp className="w-3.5 h-3.5" />
-                  <span>Browse Folder (Explorer)...</span>
-                </button>
-              </div>
-
-              <div className="flex items-center space-x-2">
                 <input
-                  type="text"
-                  data-testid="repo-path-input"
-                  value={repoPath}
-                  onChange={(e) => {
-                    setRepoPath(e.target.value);
-                    setPickedFolderInfo(null);
-                    setPickedPythonFiles([]);
-                  }}
-                  placeholder="e.g. fixtures/requests or C:/repos/my-oss-project"
-                  disabled={isIndexing}
-                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
+                  type="file"
+                  ref={folderInputRef}
+                  // @ts-ignore
+                  webkitdirectory=""
+                  directory=""
+                  multiple
+                  onChange={handleFolderPicked}
+                  className="hidden"
+                  data-testid="native-folder-input"
                 />
-                <button
-                  type="button"
-                  data-testid="trigger-index-btn"
-                  onClick={() => handleIndex()}
-                  disabled={isIndexing || !repoPath.trim()}
-                  className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors shadow-sm flex items-center space-x-1.5 shrink-0 ${
-                    isIndexing || !repoPath.trim()
-                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
-                  }`}
-                >
-                  {isIndexing ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Parsing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FolderPlus className="w-3.5 h-3.5" />
-                      <span>Index Repo</span>
-                    </>
-                  )}
-                </button>
-              </div>
 
-              {pickedFolderInfo && (
-                <div
-                  data-testid="picked-folder-banner"
-                  className={`text-[11px] rounded-md px-2.5 py-1.5 flex items-center space-x-1.5 border ${
-                    pickedFolderInfo.pyCount === 0
-                      ? 'text-amber-200 bg-amber-950/40 border-amber-700/60'
-                      : 'text-sky-300 bg-sky-950/40 border-sky-800/60'
-                  }`}
-                >
-                  {pickedFolderInfo.pyCount === 0 ? (
-                    <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="repo-path-input" className="text-xs font-medium text-ink-secondary">
+                      Local Repository Path:
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="browse-folder-btn"
+                      onClick={() => folderInputRef.current?.click()}
+                      className="text-xs text-accent hover:text-accent-strong flex items-center gap-1 cursor-pointer hover:underline"
+                      title="Open system folder picker to choose a repository directory"
+                    >
+                      <UploadSimple size={14} weight="regular" />
+                      <span>Browse Folder...</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="repo-path-input"
+                      type="text"
+                      data-testid="repo-path-input"
+                      value={repoPath}
+                      onChange={(e) => {
+                        setRepoPath(e.target.value);
+                        setPickedFolderInfo(null);
+                        setPickedPythonFiles([]);
+                      }}
+                      placeholder="e.g. fixtures/requests or C:/repos/my-oss-project"
+                      disabled={isIndexing}
+                      className="flex-1 bg-canvas border border-strong rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      data-testid="trigger-index-btn"
+                      onClick={() => handleIndex()}
+                      disabled={isIndexing || !repoPath.trim()}
+                      className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 shrink-0 ${
+                        isIndexing || !repoPath.trim()
+                          ? 'bg-elevated text-ink-muted opacity-60 cursor-not-allowed'
+                          : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid cursor-pointer'
+                      }`}
+                    >
+                      {isIndexing ? (
+                        <>
+                          <CircleNotch size={14} weight="bold" className="animate-spin" />
+                          <span>Parsing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <FolderPlus size={14} weight="duotone" />
+                          <span>Index Repo</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {pickedFolderInfo && (
+                    <div
+                      data-testid="picked-folder-banner"
+                      className={`text-[11px] rounded-md px-2.5 py-1.5 flex items-center gap-1.5 border ${
+                        pickedFolderInfo.pyCount === 0
+                          ? 'text-warn bg-warn-tint border-warn-border'
+                          : 'text-accent bg-accent-tint border-accent-border'
+                      }`}
+                    >
+                      {pickedFolderInfo.pyCount === 0 ? (
+                        <WarningCircle size={14} weight="duotone" className="shrink-0" />
+                      ) : (
+                        <CheckCircle size={14} weight="duotone" className="shrink-0" />
+                      )}
+                      <span>
+                        {pickedFolderInfo.pyCount === 0 ? (
+                          <>
+                            Selected <strong className="font-mono text-ink">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.fileCount} files), but no supported source or documentation files were found.
+                          </>
+                        ) : (
+                          <>
+                            Selected folder: <strong className="font-mono text-ink">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.pyCount} source/doc files ready to upload &amp; index locally).
+                          </>
+                        )}
+                      </span>
+                    </div>
                   )}
-                  <span>
-                    {pickedFolderInfo.pyCount === 0 ? (
-                      <>
-                        Selected <strong className="font-mono text-white">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.fileCount} files), but no supported source or documentation files were found.
-                      </>
-                    ) : (
-                      <>
-                        Selected via File Explorer: <strong className="font-mono text-white">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.pyCount} source/doc files ready to upload &amp; index locally).
-                      </>
-                    )}
-                  </span>
                 </div>
-              )}
-            </div>
 
-            {/* Workspace Auto-Discovered Packages */}
-            <div className="space-y-2 pt-1">
-              <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">
-                Discovered in Workspace
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  data-testid="preset-requests-btn"
-                  onClick={() => {
-                    setRepoPath('fixtures/requests');
-                    setPickedFolderInfo(null);
-                  }}
-                  className={`p-2.5 rounded-lg border text-left cursor-pointer transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    repoPath === 'fixtures/requests'
-                      ? 'bg-slate-800 border-sky-500 text-white shadow-xs'
-                      : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-semibold text-xs text-sky-300">psf/requests</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 font-mono">fixtures/requests</span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">Production HTTP client repository with 17 Python modules and 284 code definitions.</p>
-                </button>
+                <div className="space-y-2 pt-1">
+                  <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wider">
+                    Discovered in Workspace
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="preset-requests-btn"
+                      onClick={() => {
+                        setRepoPath('fixtures/requests');
+                        setPickedFolderInfo(null);
+                      }}
+                      className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                        repoPath === 'fixtures/requests'
+                          ? 'bg-accent-tint border-accent-border text-ink'
+                          : 'bg-canvas border-subtle hover:border-strong text-ink-secondary'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-semibold text-xs text-accent">psf/requests</span>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-panel border border-subtle text-ink-muted font-mono">
+                          fixtures/requests
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-muted">
+                        Production HTTP client repository with 17 Python modules and 284 code definitions.
+                      </p>
+                    </button>
 
-                <button
-                  type="button"
-                  data-testid="preset-sample-btn"
-                  onClick={() => {
-                    setRepoPath('backend/sample_codebase');
-                    setPickedFolderInfo(null);
-                  }}
-                  className={`p-2.5 rounded-lg border text-left cursor-pointer transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                    repoPath === 'backend/sample_codebase'
-                      ? 'bg-slate-800 border-sky-500 text-white shadow-xs'
-                      : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-semibold text-xs text-emerald-300">sample_codebase</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 font-mono">backend/sample</span>
+                    <button
+                      type="button"
+                      data-testid="preset-sample-btn"
+                      onClick={() => {
+                        setRepoPath('backend/sample_codebase');
+                        setPickedFolderInfo(null);
+                      }}
+                      className={`p-2.5 rounded-lg border text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                        repoPath === 'backend/sample_codebase'
+                          ? 'bg-accent-tint border-accent-border text-ink'
+                          : 'bg-canvas border-subtle hover:border-strong text-ink-secondary'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-semibold text-xs text-ok">sample_codebase</span>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-panel border border-subtle text-ink-muted font-mono">
+                          backend/sample
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-ink-muted">
+                        FastAPI microservice sample codebase with math utilities and decorators.
+                      </p>
+                    </button>
                   </div>
-                  <p className="text-[11px] text-slate-400">FastAPI microservice sample codebase with math utilities and decorators.</p>
-                </button>
-              </div>
-            </div>
+                </div>
               </>
             )}
 
-            {/* Indexing Feedback */}
             {isIndexing && (
-              <div className="p-3.5 rounded-xl bg-sky-950/40 border border-sky-800/60 flex items-center space-x-2.5 text-xs text-sky-300">
-                <Loader2 className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
+              <div className="p-3.5 rounded-xl bg-accent-tint border border-accent-border flex items-center gap-2.5 text-xs text-accent">
+                <CircleNotch size={16} weight="bold" className="animate-spin shrink-0" />
                 <span>
                   Scanning directory, indexing functions, classes, and source files locally...
                 </span>
               </div>
             )}
 
-            {/* Error Feedback */}
             {error && (
-              <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center space-x-2.5 text-xs text-rose-300">
-                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <div className="p-3 rounded-xl bg-danger-tint border border-danger-border flex items-center gap-2.5 text-xs text-danger">
+                <WarningCircle size={16} weight="duotone" className="shrink-0" />
                 <span>{error}</span>
               </div>
             )}
 
-            {/* Success Feedback */}
             {successStats && (
               <div
                 data-testid="index-success-stats"
-                className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-800/60 flex flex-col space-y-1 text-xs text-emerald-300"
+                className="p-3.5 rounded-xl bg-ok-tint border border-ok-border flex flex-col space-y-1 text-xs text-ok"
               >
-                <div className="flex items-center space-x-1.5 font-semibold text-emerald-200">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>Repository Successfully Indexed & Ready for Queries!</span>
+                <div className="flex items-center gap-1.5 font-semibold text-ok">
+                  <CheckCircle size={16} weight="duotone" />
+                  <span>Repository Successfully Indexed &amp; Ready for Queries!</span>
                 </div>
-                <div className="text-[11px] text-emerald-300/90 pl-5.5 space-y-0.5 font-mono">
+                <div className="text-[11px] text-ink-secondary pl-5.5 space-y-0.5 font-mono tabular-nums">
                   <p>• Repository: {successStats.repoName}</p>
                   <p>• Scanned Files: {successStats.files}</p>
                   <p>• Code Definitions Indexed: {successStats.chunks}</p>
@@ -1163,14 +1188,14 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         )}
 
         {/* Footer */}
-        <div className="pt-3 flex justify-between items-center border-t border-slate-800 text-xs">
-          <span className="text-[11px] text-slate-400 font-mono">
+        <div className="pt-3 flex justify-between items-center border-t border-subtle text-xs">
+          <span className="text-[11px] text-ink-muted font-mono tabular-nums">
             {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer"
+            className="px-4 py-1.5 rounded-lg bg-elevated hover:bg-strong/40 text-ink border border-subtle transition-colors cursor-pointer"
           >
             Close
           </button>

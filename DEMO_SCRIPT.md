@@ -87,7 +87,7 @@
    nonexistent_quantum_router_xyz
    ```
    Show the explicit *"No Matching Code Definitions Found"* card instead of fabricated code.
-2. Open **Repositories** $\to$ **Add New Repository** $\to$ show **Browse Folder (Explorer)...** (or switch briefly to **`sample_codebase`**) to demonstrate local multi-repo ingestion.
+2. Open **Repositories** $\to$ **Add New Repository** $\to$ show **Browse Folder...** (or switch briefly to **`sample_codebase`**) to demonstrate local multi-repo ingestion.
 
 ---
 

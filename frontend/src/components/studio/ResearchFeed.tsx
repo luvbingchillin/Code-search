@@ -1,18 +1,17 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
-  Copy,
+  CaretDown,
   Check,
-  Code2,
-  ChevronDown,
-  Cpu,
-  Search,
-  Square,
   Clock,
-  Layers,
-  Terminal,
-  Sparkles,
-  FileCode2,
-} from 'lucide-react';
+  Code,
+  Copy,
+  FileCode,
+  ListBullets,
+  MagnifyingGlass,
+  Stack,
+  Stop,
+  TerminalWindow,
+} from '@phosphor-icons/react';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-python';
 import 'prismjs/components/prism-javascript';
@@ -28,6 +27,7 @@ import {
 } from '../../types';
 import { RepoBriefing } from './RepoBriefing';
 import { SearchHitCards } from './SearchHitCards';
+import { LocalEngineIcon } from '../icons/StudioIcons';
 
 export interface ResearchFeedProps {
   messages: ChatMessage[];
@@ -82,28 +82,28 @@ const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
   }, [code, language]);
 
   return (
-    <div className="my-3 rounded-xl border border-slate-800 bg-[#05080f] overflow-hidden text-xs">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#090d16] border-b border-slate-800/80 text-[11px] font-mono text-slate-400">
-        <span className="font-semibold text-slate-300 uppercase tracking-wider">
+    <div className="my-3 rounded-xl border border-subtle bg-code overflow-hidden text-xs">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-chrome border-b border-subtle text-[11px] font-mono text-ink-muted">
+        <span className="font-semibold text-ink-secondary uppercase tracking-wider">
           {language || 'python'}
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className={`flex items-center space-x-1 transition-all px-2 py-0.5 rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 cursor-pointer emil-press ${
+          className={`flex items-center gap-1 transition-all px-2 py-0.5 rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-accent cursor-pointer emil-press ${
             copied
-              ? 'text-emerald-300 bg-emerald-950/80 border border-emerald-500/60 emil-spring-pop'
-              : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              ? 'text-ok bg-ok-tint border border-ok-border emil-spring-pop'
+              : 'text-ink-secondary hover:text-ink hover:bg-elevated'
           }`}
         >
           {copied ? (
             <>
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="text-emerald-400 text-[11px]">Copied</span>
+              <Check size={13} weight="bold" className="text-ok" />
+              <span className="text-ok text-[11px]">Copied</span>
             </>
           ) : (
             <>
-              <Copy className="w-3.5 h-3.5" />
+              <Copy size={13} weight="regular" />
               <span className="text-[11px]">Copy</span>
             </>
           )}
@@ -115,7 +115,7 @@ const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
             <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
           </pre>
         ) : (
-          <pre className="!bg-transparent !p-0 !m-0 font-mono whitespace-pre text-slate-100">
+          <pre className="!bg-transparent !p-0 !m-0 font-mono whitespace-pre text-ink">
             <code>{code}</code>
           </pre>
         )}
@@ -135,14 +135,14 @@ function renderFormattedInlineText(
   return parts.map((part, index) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
-        <strong key={index} className="font-semibold text-slate-100">
+        <strong key={index} className="font-semibold text-ink">
           {part.slice(2, -2)}
         </strong>
       );
     }
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
-        <em key={index} className="italic text-slate-300">
+        <em key={index} className="italic text-ink-secondary">
           {part.slice(1, -1)}
         </em>
       );
@@ -158,7 +158,7 @@ function renderFormattedInlineText(
             type="button"
             data-testid={`inline-symbol-${matchedChunkId}`}
             onClick={() => onSelectChunk?.(matchedChunkId)}
-            className="bg-sky-950/60 hover:bg-sky-900/70 text-sky-300 hover:text-sky-100 border border-sky-500/35 hover:border-sky-400 px-1.5 py-0.2 rounded font-mono text-[12px] cursor-pointer transition-colors underline decoration-sky-400/50 underline-offset-2"
+            className="bg-accent-tint hover:bg-accent-tint-hover text-accent hover:text-accent-strong border border-accent-border px-1.5 py-0.2 rounded font-mono text-[12px] cursor-pointer transition-colors underline decoration-accent/50 underline-offset-2"
             title={`Inspect ${cleanSymbol} in Evidence Inspector`}
           >
             {codeText}
@@ -168,7 +168,7 @@ function renderFormattedInlineText(
       return (
         <code
           key={index}
-          className="bg-[#0c111d] text-sky-300 border border-slate-800 px-1.5 py-0.2 rounded font-mono text-[12px]"
+          className="bg-panel text-accent border border-subtle px-1.5 py-0.2 rounded font-mono text-[12px]"
         >
           {codeText}
         </code>
@@ -186,7 +186,7 @@ const MarkdownAnswerContent: React.FC<{
   const parts = content.split(/(```[\s\S]*?```)/g);
 
   return (
-    <div className="space-y-2.5 leading-7 font-sans text-[14.5px] text-slate-200 max-w-[68ch]">
+    <div className="space-y-2.5 leading-7 font-sans text-[14.5px] text-ink-secondary max-w-[70ch]">
       {parts.map((part, partIdx) => {
         if (part.startsWith('```') && part.endsWith('```')) {
           const rawLines = part.slice(3, -3).replace(/^\r?\n/, '').split('\n');
@@ -205,25 +205,25 @@ const MarkdownAnswerContent: React.FC<{
               const trimmed = line.trim();
               if (!trimmed) return <div key={lineIdx} className="h-1" />;
               if (/^---+$/.test(trimmed)) {
-                return <hr key={lineIdx} className="border-t border-slate-800/80 my-3" />;
+                return <hr key={lineIdx} className="border-t border-subtle my-3" />;
               }
               if (trimmed.startsWith('#### ')) {
                 return (
-                  <h4 key={lineIdx} className="font-semibold text-sky-300 text-xs uppercase tracking-wider mt-4 mb-1">
+                  <h4 key={lineIdx} className="font-semibold text-accent text-xs uppercase tracking-wider mt-4 mb-1">
                     {renderFormattedInlineText(trimmed.slice(5), symbolMap, onSelectChunk)}
                   </h4>
                 );
               }
               if (trimmed.startsWith('### ')) {
                 return (
-                  <h3 key={lineIdx} className="font-semibold text-slate-100 text-base mt-3.5 mb-1">
+                  <h3 key={lineIdx} className="font-semibold text-ink text-base mt-3.5 mb-1">
                     {renderFormattedInlineText(trimmed.slice(4), symbolMap, onSelectChunk)}
                   </h3>
                 );
               }
               if (trimmed.startsWith('## ')) {
                 return (
-                  <h2 key={lineIdx} className="font-semibold text-slate-100 text-lg mt-4 mb-1.5">
+                  <h2 key={lineIdx} className="font-semibold text-ink text-lg mt-4 mb-1.5">
                     {renderFormattedInlineText(trimmed.slice(3), symbolMap, onSelectChunk)}
                   </h2>
                 );
@@ -232,7 +232,7 @@ const MarkdownAnswerContent: React.FC<{
                 return (
                   <div
                     key={lineIdx}
-                    className="px-3 py-2 my-2 rounded-lg bg-[#0c111d] border border-slate-800/90 text-xs text-slate-300 leading-relaxed"
+                    className="px-3 py-2 my-2 rounded-lg bg-panel border border-subtle text-xs text-ink-secondary leading-relaxed"
                   >
                     {renderFormattedInlineText(trimmed.slice(2), symbolMap, onSelectChunk)}
                   </div>
@@ -241,8 +241,8 @@ const MarkdownAnswerContent: React.FC<{
               const orderedMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
               if (orderedMatch) {
                 return (
-                  <div key={lineIdx} className="flex items-start space-x-2.5 pl-0.5 my-1">
-                    <span className="text-sky-400 font-mono text-xs mt-1 select-none shrink-0">
+                  <div key={lineIdx} className="flex items-start gap-2.5 pl-0.5 my-1">
+                    <span className="text-accent font-mono text-xs mt-1 select-none shrink-0 tabular-nums">
                       {orderedMatch[1]}.
                     </span>
                     <span className="flex-1">
@@ -253,8 +253,8 @@ const MarkdownAnswerContent: React.FC<{
               }
               if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
                 return (
-                  <div key={lineIdx} className="flex items-start space-x-2.5 pl-0.5 my-1">
-                    <span className="text-sky-400 mt-0.5 select-none">&bull;</span>
+                  <div key={lineIdx} className="flex items-start gap-2.5 pl-0.5 my-1">
+                    <span className="text-accent mt-0.5 select-none">&bull;</span>
                     <span className="flex-1">
                       {renderFormattedInlineText(trimmed.slice(2), symbolMap, onSelectChunk)}
                     </span>
@@ -364,9 +364,6 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
     }
     return null;
   }, [visibleMessages]);
-  const hasSearchHits = visibleMessages.some(
-    (m) => Array.isArray(m.searchHits) && m.searchHits.length > 0
-  );
 
   const handleSelectHit = (chunkId: string, lineNumber?: number) => {
     if (onSelectChunkLine) {
@@ -400,11 +397,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
       )}
 
       {(visibleMessages.length > 0 || isBusy) && (
-        <div
-          className={`w-full ${
-            hasSearchHits ? 'max-w-4xl' : 'max-w-[68ch]'
-          } mx-auto py-6 space-y-8`}
-        >
+        <div className="w-full max-w-3xl mx-auto py-6 space-y-8">
           {visibleMessages.map((msg) => {
             if (msg.role === 'user') {
               const { modeBadge, displayText } = formatPromptDisplay(msg.content);
@@ -412,23 +405,23 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 <div
                   key={msg.id}
                   data-testid={`chat-message-${msg.id}`}
-                  className="pt-2 border-t border-slate-800/70 first:border-t-0 first:pt-0"
+                  className="pt-2 border-t border-subtle first:border-t-0 first:pt-0"
                 >
                   <div className="flex items-center gap-2 mb-1.5">
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-medium border ${
                         modeBadge === 'General'
-                          ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40'
+                          ? 'bg-ok-tint text-ok border-ok-border'
                           : modeBadge === 'Command'
-                          ? 'bg-slate-900 text-slate-300 border-slate-700'
-                          : 'bg-sky-950/60 text-sky-300 border-sky-500/40'
+                          ? 'bg-panel text-ink-secondary border-subtle'
+                          : 'bg-accent-tint text-accent border-accent-border'
                       }`}
                     >
                       {modeBadge}
                     </span>
-                    <span className="text-[11px] text-slate-400 font-mono">{msg.timestamp}</span>
+                    <span className="text-[11px] text-ink-muted font-mono tabular-nums">{msg.timestamp}</span>
                   </div>
-                  <h2 className="text-lg font-semibold text-slate-100 tracking-tight leading-snug">
+                  <h2 className="text-lg font-semibold text-ink tracking-tight leading-snug">
                     {displayText}
                   </h2>
                 </div>
@@ -448,35 +441,35 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 className="space-y-4"
               >
                 {/* Mode Provenance Header */}
-                <div className="flex items-center flex-wrap gap-2 text-[11px] text-slate-400">
+                <div className="flex items-center flex-wrap gap-2 text-[11px] text-ink-muted">
                   {msg.synthesisMode === 'slm' && (
                     <span
                       data-testid="message-mode-badge"
-                      className="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-md bg-sky-950/60 border border-sky-500/40 text-sky-300 font-mono text-[10px]"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent-tint border border-accent-border text-accent font-mono text-[10px]"
                     >
-                      <Cpu className="w-3 h-3 shrink-0" />
+                      <LocalEngineIcon size={12} active className="shrink-0" />
                       <span>{msg.modelLabel ? `${msg.modelLabel} · Codebase RAG` : 'Codebase RAG'}</span>
                     </span>
                   )}
                   {msg.synthesisMode === 'ast-search' && (
                     <span
                       data-testid="message-mode-badge"
-                      className="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-md bg-[#0c111d] border border-slate-700/80 text-slate-300 font-mono text-[10px]"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-panel border border-subtle text-ink-secondary font-mono text-[10px]"
                     >
-                      <Search className="w-3 h-3 text-sky-400 shrink-0" />
+                      <MagnifyingGlass size={12} weight="duotone" className="text-accent shrink-0" />
                       <span>Codebase AST · No SLM</span>
                     </span>
                   )}
                   {msg.synthesisMode === 'chat' && (
                     <span
                       data-testid="message-mode-badge"
-                      className={`inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-md border font-mono text-[10px] ${
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-mono text-[10px] ${
                         msg.modelLabel
-                          ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                          : 'bg-amber-950/50 border-amber-500/40 text-amber-300'
+                          ? 'bg-ok-tint border-ok-border text-ok'
+                          : 'bg-warn-tint border-warn-border text-warn'
                       }`}
                     >
-                      <Cpu className="w-3 h-3 shrink-0" />
+                      <LocalEngineIcon size={12} active={Boolean(msg.modelLabel)} className="shrink-0" />
                       <span>
                         {msg.modelLabel ? `${msg.modelLabel} · General Chat` : 'General Chat · SLM Required'}
                       </span>
@@ -485,18 +478,18 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                   {msg.synthesisMode === 'no-match' && (
                     <span
                       data-testid="message-mode-badge"
-                      className="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-md bg-[#0c111d] border border-slate-700/80 text-slate-300 font-mono text-[10px]"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-panel border border-subtle text-ink-secondary font-mono text-[10px]"
                     >
-                      <Search className="w-3 h-3 text-slate-400 shrink-0" />
+                      <MagnifyingGlass size={12} weight="regular" className="text-ink-muted shrink-0" />
                       <span>Codebase AST · No Match</span>
                     </span>
                   )}
                   {!showModeBadge && (
-                    <span className="text-[11px] font-medium text-slate-400">System</span>
+                    <span className="text-[11px] font-medium text-ink-muted">System</span>
                   )}
                 </div>
 
-                {/* Ranked Search Hit Cards (for ast-search, prioritize scannable hits above summary) */}
+                {/* Ranked Search Hit Cards */}
                 {msg.searchHits &&
                   msg.searchHits.length > 0 &&
                   msg.synthesisMode === 'ast-search' && (
@@ -509,71 +502,75 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                     />
                   )}
 
-                {/* Source Evidence Cards (when searchHits are absent, e.g. manifest/cited-only replies) */}
+                {/* Source Evidence Cards */}
                 {(!msg.searchHits || msg.searchHits.length === 0) &&
                   msg.citedChunks &&
                   msg.citedChunks.length > 0 && (
-                  <div data-testid="source-evidence-strip" className="space-y-1.5 max-w-[68ch]">
-                    <div className="text-xs font-medium text-slate-400 flex items-center space-x-1.5">
-                      <Code2 className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Sources ({msg.citedChunks.length})</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {msg.citedChunks.map((chunkId) => {
-                        const chunk = chunkMap.get(chunkId);
-                        const identLabel = chunk
-                          ? chunk.identifier
-                          : chunkId.includes(':')
-                          ? chunkId.split(':')[1] || chunkId
-                          : chunkId;
-                        const fileLabel = chunk
-                          ? chunk.fileName
-                          : chunkId.includes(':')
-                          ? chunkId.split(':')[0]
-                          : '';
-                        const rangeLabel = chunk ? `L${chunk.startLine}–${chunk.endLine}` : '';
+                    <div data-testid="source-evidence-strip" className="space-y-1.5">
+                      <div className="text-xs font-medium text-ink-muted flex items-center gap-1.5">
+                        <Code size={14} weight="duotone" className="text-accent" />
+                        <span>Sources ({msg.citedChunks.length})</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {msg.citedChunks.map((chunkId) => {
+                          const chunk = chunkMap.get(chunkId);
+                          const identLabel = chunk
+                            ? chunk.identifier
+                            : chunkId.includes(':')
+                            ? chunkId.split(':')[1] || chunkId
+                            : chunkId;
+                          const fileLabel = chunk
+                            ? chunk.fileName
+                            : chunkId.includes(':')
+                            ? chunkId.split(':')[0]
+                            : '';
+                          const rangeLabel = chunk ? `L${chunk.startLine}–${chunk.endLine}` : '';
 
-                        return (
-                          <button
-                            key={chunkId}
-                            type="button"
-                            data-testid={`chunk-citation-${chunkId}`}
-                            onClick={() => onSelectChunk(chunkId)}
-                            className="group text-left px-3 py-2 rounded-xl bg-[#0c111d] hover:bg-[#121929] border border-slate-800/90 hover:border-sky-500/50 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press flex items-center justify-between gap-2 min-w-0"
-                            title={`Open ${identLabel} in Evidence Inspector`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-mono text-xs font-semibold text-sky-300 group-hover:text-sky-200 truncate">
-                                {identLabel}
-                              </div>
-                              {fileLabel && (
-                                <div className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-                                  {fileLabel}
-                                  {rangeLabel ? ` · ${rangeLabel}` : ''}
+                          return (
+                            <button
+                              key={chunkId}
+                              type="button"
+                              data-testid={`chunk-citation-${chunkId}`}
+                              onClick={() => onSelectChunk(chunkId)}
+                              className="group text-left px-3 py-2 rounded-xl bg-panel hover:bg-elevated border border-subtle hover:border-accent-border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press flex items-center justify-between gap-2 min-w-0"
+                              title={`Open ${identLabel} in Evidence Inspector`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-mono text-xs font-semibold text-accent group-hover:text-accent-strong truncate">
+                                  {identLabel}
                                 </div>
-                              )}
-                            </div>
-                            <FileCode2 className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-400 shrink-0 transition-colors" />
-                          </button>
-                        );
-                      })}
+                                {fileLabel && (
+                                  <div className="text-[11px] font-mono text-ink-muted truncate mt-0.5">
+                                    {fileLabel}
+                                    {rangeLabel ? ` · ${rangeLabel}` : ''}
+                                  </div>
+                                )}
+                              </div>
+                              <FileCode
+                                size={15}
+                                weight="regular"
+                                className="text-ink-muted group-hover:text-accent shrink-0 transition-colors"
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* Answer Body (collapse redundant deterministic text list when SearchHitCards are already shown) */}
+                {/* Answer Body */}
                 {msg.synthesisMode === 'ast-search' &&
                 msg.searchHits &&
                 msg.searchHits.length > 0 ? (
                   <details
                     data-testid="ast-summary-details"
-                    className="rounded-xl bg-[#0c111d] border border-slate-800/70 px-3 py-2 text-xs max-w-[68ch]"
+                    className="rounded-xl bg-panel border border-subtle px-3 py-2 text-xs"
                   >
-                    <summary className="cursor-pointer text-slate-400 hover:text-slate-200 select-none flex items-center justify-between">
+                    <summary className="cursor-pointer text-ink-muted hover:text-ink select-none flex items-center justify-between list-none">
                       <span>Text summary</span>
-                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      <CaretDown size={13} weight="bold" className="disclosure-chevron text-ink-muted transition-transform duration-150" />
                     </summary>
-                    <div className="mt-2 pt-2 border-t border-slate-800/70">
+                    <div className="mt-2 pt-2 border-t border-subtle">
                       <MarkdownAnswerContent
                         content={msg.content}
                         symbolMap={symbolMap}
@@ -582,16 +579,14 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                     </div>
                   </details>
                 ) : (
-                  <div className="max-w-[68ch]">
-                    <MarkdownAnswerContent
-                      content={msg.content}
-                      symbolMap={symbolMap}
-                      onSelectChunk={onSelectChunk}
-                    />
-                  </div>
+                  <MarkdownAnswerContent
+                    content={msg.content}
+                    symbolMap={symbolMap}
+                    onSelectChunk={onSelectChunk}
+                  />
                 )}
 
-                {/* Ranked Search Hit Cards (for hybrid SLM RAG, display supporting hits below AI answer) */}
+                {/* Supporting Ranked Search Hit Cards for SLM RAG */}
                 {msg.searchHits &&
                   msg.searchHits.length > 0 &&
                   msg.synthesisMode !== 'ast-search' && (
@@ -608,16 +603,16 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 {msg.thoughts && msg.thoughts.length > 0 && (
                   <details
                     data-testid="thought-accordion"
-                    className="rounded-xl bg-[#0c111d] border border-slate-800/80 text-xs px-3 py-2"
+                    className="rounded-xl bg-panel border border-subtle text-xs px-3 py-2"
                   >
-                    <summary className="cursor-pointer text-slate-300 hover:text-white font-sans text-xs flex items-center justify-between select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 rounded">
-                      <span className="flex items-center space-x-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+                    <summary className="cursor-pointer text-ink-secondary hover:text-ink font-sans text-xs flex items-center justify-between select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-accent rounded list-none">
+                      <span className="flex items-center gap-1.5">
+                        <ListBullets size={14} weight="duotone" className="text-accent" />
                         <span>Reasoning Steps ({msg.thoughts.length})</span>
                       </span>
-                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      <CaretDown size={13} weight="bold" className="disclosure-chevron text-ink-muted transition-transform duration-150" />
                     </summary>
-                    <ul className="mt-2 space-y-1 list-disc list-inside text-slate-400 pl-1 text-xs">
+                    <ul className="mt-2 space-y-1 list-disc list-inside text-ink-muted pl-1 text-xs">
                       {msg.thoughts.map((th, i) => (
                         <li key={i}>{th}</li>
                       ))}
@@ -625,13 +620,13 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                   </details>
                 )}
 
-                {/* Explicit Mode Reminder & 1-Click SLM Load Strip (shown once on the latest eligible reply) */}
+                {/* Explicit Mode Reminder & 1-Click SLM Load Strip */}
                 {msg.id === lastUpgradeEligibleId &&
                   webLLMStatus === 'unloaded' &&
                   onLoadWebLLM && (
                     <div
                       data-testid="ast-search-upgrade-bar"
-                      className="px-3 py-2 rounded-xl bg-[#0c111d] border border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400"
+                      className="px-3 py-2 rounded-xl bg-panel border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
                     >
                       <span>
                         {msg.synthesisMode === 'chat'
@@ -644,9 +639,9 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                         type="button"
                         data-testid="inline-load-slm-btn"
                         onClick={onLoadWebLLM}
-                        className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-sky-950/70 hover:bg-sky-900/80 border border-sky-500/40 text-sky-300 hover:text-sky-200 font-mono text-[11px] cursor-pointer transition-colors emil-press"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent hover:text-accent-strong font-mono text-[11px] cursor-pointer transition-colors emil-press"
                       >
-                        <Cpu className="w-3 h-3 shrink-0" />
+                        <LocalEngineIcon size={13} active className="shrink-0" />
                         <span>Load {selectedModelLabel}</span>
                       </button>
                     </div>
@@ -655,37 +650,37 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 {msg.synthesisMode === 'no-match' && webLLMStatus === 'ready' && (
                   <div
                     data-testid="no-match-slm-skipped-note"
-                    className="px-3 py-2 rounded-xl bg-[#0c111d] border border-slate-800/80 text-xs text-slate-400"
+                    className="px-3 py-2 rounded-xl bg-panel border border-subtle text-xs text-ink-muted"
                   >
                     0 matching code definitions found, so{' '}
-                    <span className="font-mono text-sky-300">{selectedModelLabel}</span> was not called to avoid hallucinations. Try a symbol name,{' '}
-                    <code className="font-mono text-sky-300">/overview</code>, or switch to{' '}
-                    <strong className="text-emerald-300">General</strong> mode.
+                    <span className="font-mono text-accent">{selectedModelLabel}</span> was not called to avoid hallucinations. Try a symbol name,{' '}
+                    <code className="font-mono text-accent">/overview</code>, or switch to{' '}
+                    <strong className="text-ok">General</strong> mode.
                   </div>
                 )}
 
-                {/* Quiet Execution Metadata Footer (Latency, Retrieved Count, Audit Trace Trigger) */}
+                {/* Quiet Execution Metadata Footer */}
                 {msg.metrics && (msg.metrics.latencyMs > 0 || (msg.metrics.astNodesSearched ?? 0) > 0) && (
-                  <div className="flex items-center flex-wrap gap-3 text-[11px] font-mono text-slate-400 pt-1">
-                    <span className="inline-flex items-center space-x-1 tabular-nums">
-                      <Clock className="w-3 h-3" />
+                  <div className="flex items-center flex-wrap gap-3 text-[11px] font-mono text-ink-muted pt-1">
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Clock size={12} weight="regular" />
                       <span>{(msg.metrics.latencyMs / 1000).toFixed(1)}s</span>
                     </span>
                     {(!msg.searchHits || msg.searchHits.length === 0) &&
                       (msg.metrics.astNodesSearched ?? 0) > 0 && (
-                      <span className="inline-flex items-center space-x-1">
-                        <Layers className="w-3 h-3" />
-                        <span>{msg.metrics.astNodesSearched} matches</span>
-                      </span>
-                    )}
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <Stack size={12} weight="regular" />
+                          <span>{msg.metrics.astNodesSearched} matches</span>
+                        </span>
+                      )}
                     {traceAvailable && onOpenTraceAudit && msg.id !== 'welcome-msg' && (
                       <button
                         type="button"
                         data-testid="open-trace-audit-btn"
                         onClick={onOpenTraceAudit}
-                        className="inline-flex items-center space-x-1 text-slate-400 hover:text-sky-300 transition-colors cursor-pointer focus:outline-none focus-visible:underline"
+                        className="inline-flex items-center gap-1 text-ink-muted hover:text-accent transition-colors cursor-pointer focus:outline-none focus-visible:underline"
                       >
-                        <Terminal className="w-3 h-3" />
+                        <TerminalWindow size={12} weight="regular" />
                         <span>Audit Trace</span>
                       </button>
                     )}
@@ -695,23 +690,23 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
             );
           })}
 
-          {/* Inline In-Flight Progress Indicator (replaces permanent AgenticLoopBanner) */}
+          {/* Inline In-Flight Progress Indicator */}
           {isBusy && (
             <div
               data-testid="studio-progress-status"
               role="status"
               aria-live="polite"
-              className="rounded-xl bg-[#0c111d] border border-sky-500/30 p-4 space-y-3"
+              className="rounded-xl bg-panel border border-accent-border p-4 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center space-x-2.5 min-w-0">
-                  <div className="flex items-center space-x-1" aria-hidden="true">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400 emil-dot" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400 emil-dot emil-dot-2" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400 emil-dot emil-dot-3" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-1" aria-hidden="true">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent emil-dot" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent emil-dot emil-dot-2" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent emil-dot emil-dot-3" />
                   </div>
-                  <span className="text-xs font-semibold text-sky-300">{status.state}</span>
-                  <span className="text-xs text-slate-400 truncate">
+                  <span className="text-xs font-semibold text-accent">{status.state}</span>
+                  <span className="text-xs text-ink-muted truncate">
                     {status.currentStepMessage}
                   </span>
                 </div>
@@ -719,17 +714,17 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                   <button
                     type="button"
                     onClick={onCancel}
-                    className="px-2 py-1 rounded-md bg-rose-950/60 hover:bg-rose-900 border border-rose-700/60 text-rose-300 text-[11px] font-medium flex items-center space-x-1 cursor-pointer shrink-0"
+                    className="px-2 py-1 rounded-md bg-danger-tint hover:bg-danger-solid text-danger hover:text-on-solid border border-danger-border text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
                   >
-                    <Square className="w-3 h-3 fill-current" />
+                    <Stop size={11} weight="fill" />
                     <span>Stop</span>
                   </button>
                 )}
               </div>
 
               <div className="space-y-2" aria-hidden="true">
-                <div className="h-2.5 w-3/4 rounded bg-slate-800/80 animate-pulse" />
-                <div className="h-2.5 w-1/2 rounded bg-slate-800/60 animate-pulse" />
+                <div className="h-2.5 w-3/4 rounded bg-elevated animate-pulse" />
+                <div className="h-2.5 w-1/2 rounded bg-elevated/70 animate-pulse" />
               </div>
             </div>
           )}

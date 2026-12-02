@@ -17,7 +17,7 @@ describe('Studio Workspace Toggle, Expand & Keyboard Shortcut Suite', () => {
     expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
     expect(screen.getByTestId('toggle-files-rail-btn')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('toggle-atlas-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('toggle-atlas-inspector-btn')).not.toBeInTheDocument();
   });
 
   it('toggles Files rail open and closes via header button or sidebar close button', async () => {
@@ -56,17 +56,20 @@ describe('Studio Workspace Toggle, Expand & Keyboard Shortcut Suite', () => {
     expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 
-  it('switches cleanly between Source and 3D Atlas modes from topbar controls', async () => {
+  it('switches cleanly between Source and 3D Strata modes inside the Inspector', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByTestId('toggle-atlas-inspector-btn'));
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
     expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
-    expect(screen.getByTestId('toggle-atlas-inspector-btn')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveAttribute('aria-pressed', 'true');
 
-    // Clicking active 3D Atlas toggle closes the inspector
-    await user.click(screen.getByTestId('toggle-atlas-inspector-btn'));
+    await user.click(screen.getByTestId('view-mode-strata-btn'));
+    expect(screen.getByTestId('view-mode-strata-btn')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('view-mode-code-btn')).toHaveAttribute('aria-pressed', 'false');
+
+    // Clicking active Inspector toggle in topbar closes the inspector cleanly
+    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
     expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 

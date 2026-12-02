@@ -119,7 +119,7 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       );
 
       expect(screen.getByText(/No repository connected/i)).toBeInTheDocument();
-      expect(screen.getByText(/Connect a local repository/i)).toBeInTheDocument();
+      expect(screen.getByText(/Connect a local or GitHub repository/i)).toBeInTheDocument();
 
       const btn = screen.getByTestId('empty-state-connect-repo-btn');
       expect(btn).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
 
       expect(screen.getByText('No AST definition selected')).toBeInTheDocument();
       expect(
-        screen.getByText(/Select a Python file or symbol from the Files rail/i)
+        screen.getByText(/Select a source file or symbol from the Files rail/i)
       ).toBeInTheDocument();
 
       const btn = screen.getByTestId('empty-state-open-explorer-btn');

@@ -1,21 +1,19 @@
 import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import {
-  X,
-  ExternalLink,
-  Loader2,
-  FileCode2,
-  Boxes,
-  Search,
-  FileText,
-  Info,
-  Copy,
-  Check,
-  Maximize2,
-  Minimize2,
   ArrowLeft,
-  ChevronUp,
-  ChevronDown,
-} from 'lucide-react';
+  ArrowSquareOut,
+  ArrowsInSimple,
+  ArrowsOutSimple,
+  CaretDown,
+  CaretUp,
+  Check,
+  CircleNotch,
+  Copy,
+  FileCode,
+  FileText,
+  MagnifyingGlass,
+  X,
+} from '@phosphor-icons/react';
 import { AstCodeChunk, RepoGroup } from '../../types';
 import { CodeDisplay } from '../viewer/CodeDisplay';
 import { ASTMetadataInspector } from '../viewer/ASTMetadataInspector';
@@ -26,6 +24,7 @@ import {
   StrataGraphData,
   STRATA_TIER_COLORS,
 } from '../../services/strata/strataLayout';
+import { CallGraphIcon, StrataIcon } from '../icons/StudioIcons';
 
 const LazyStrataCanvas = lazy(() =>
   import('../strata/StrataCanvas').then((mod) => ({ default: mod.StrataCanvas }))
@@ -128,7 +127,6 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   const [fullFileContent, setFullFileContent] = useState<string | null>(null);
   const [isLoadingFullFile, setIsLoadingFullFile] = useState(false);
 
-  // 3D Strata graph state
   const [strataGraphData, setStrataGraphData] = useState<StrataGraphData>(() =>
     computeStrataLayout({ nodes: [], edges: [] }, STRATA_VIEW_LAYOUT_OPTIONS)
   );
@@ -147,7 +145,6 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
       return;
     }
 
-    // Defer 3D Atlas fetch and clustered Bezier layout until 3D Strata or References are open.
     if (mode !== 'strata' && !isInspectorRefsOpen) {
       return;
     }
@@ -579,32 +576,32 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   return (
     <div
       data-testid="evidence-inspector"
-      className="@container h-full flex flex-col overflow-hidden bg-[#090d16]"
+      className="@container h-full flex flex-col overflow-hidden bg-chrome"
     >
-      {/* Clean 2-Mode Inspector Header */}
+      {/* Authoritative 2-Mode Inspector Header */}
       <div
         data-testid="inspector-header"
-        className="h-11 px-3 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0 select-none bg-[#090d16]"
+        className="min-h-11 px-3 py-1.5 border-b border-subtle flex flex-wrap items-center justify-between gap-2 shrink-0 select-none bg-chrome"
       >
         {/* Left: Mode Switch + Back Trail */}
-        <div className="flex items-center space-x-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <div
             role="group"
             aria-label="Inspector mode"
-            className="inline-flex items-center p-0.5 rounded-lg bg-[#070a12] border border-slate-800 shrink-0"
+            className="inline-flex items-center p-0.5 rounded-lg bg-canvas border border-subtle shrink-0"
           >
             <button
               type="button"
               data-testid="view-mode-code-btn"
               aria-pressed={mode === 'source'}
               onClick={() => onChangeMode('source')}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center space-x-1 transition-colors cursor-pointer ${
+              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                 mode === 'source'
-                  ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
-              <FileCode2 className="w-3 h-3 shrink-0" />
+              <FileCode size={13} weight={mode === 'source' ? 'duotone' : 'regular'} className="shrink-0" />
               <span>Source</span>
             </button>
             <button
@@ -612,13 +609,13 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               data-testid="view-mode-strata-btn"
               aria-pressed={mode === 'strata'}
               onClick={() => onChangeMode('strata')}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center space-x-1 transition-colors cursor-pointer ${
+              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                 mode === 'strata'
-                  ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
-              <Boxes className="w-3 h-3 shrink-0" />
+              <StrataIcon size={13} active={mode === 'strata'} className="shrink-0" />
               <span>3D Strata</span>
             </button>
           </div>
@@ -628,22 +625,22 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               type="button"
               data-testid="inspector-back-btn"
               onClick={handleNavBack}
-              className="h-7 px-2 rounded-md bg-[#0c111d] hover:bg-[#121929] border border-slate-800 text-sky-300 text-xs font-mono flex items-center space-x-1 cursor-pointer transition-colors shrink-0"
+              className="h-7 px-2 rounded-md bg-panel hover:bg-elevated border border-subtle text-accent text-xs font-mono flex items-center gap-1 cursor-pointer transition-colors shrink-0"
               title="Back to previous definition"
             >
-              <ArrowLeft className="w-3 h-3" />
+              <ArrowLeft size={13} weight="bold" />
               <span className="hidden @[440px]:inline">Back</span>
             </button>
           )}
         </div>
 
         {/* Right: Context Tools + Expand + Close */}
-        <div className="flex items-center space-x-1 min-w-0">
+        <div className="flex items-center gap-1 min-w-0">
           {mode === 'source' && selectedChunk && (
             <>
               {isSearchActive ? (
-                <div className="flex items-center bg-[#070a12] border border-slate-700 rounded-md px-2 h-7 space-x-1">
-                  <Search className="w-3 h-3 text-slate-400 shrink-0" />
+                <div className="flex items-center bg-canvas border border-strong rounded-md px-1.5 h-7 gap-0.5 max-w-full">
+                  <MagnifyingGlass size={13} weight="regular" className="text-ink-muted shrink-0 ml-0.5" />
                   <input
                     type="text"
                     data-testid="code-search-input"
@@ -662,13 +659,13 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     }}
                     placeholder="Find..."
                     autoFocus
-                    className="bg-transparent text-slate-100 text-xs focus:outline-none w-20 @[520px]:w-28 font-mono placeholder-slate-400"
+                    className="bg-transparent text-ink text-xs focus:outline-none w-16 @[440px]:w-24 @[560px]:w-28 font-mono placeholder:text-ink-muted px-1"
                   />
                   {searchTerm.trim().length > 0 && (
                     <>
                       <span
                         data-testid="search-match-count"
-                        className="px-1 rounded text-[10px] font-mono bg-slate-800 text-amber-300 whitespace-nowrap"
+                        className="px-1 rounded text-[10px] font-mono bg-elevated text-warn whitespace-nowrap tabular-nums"
                       >
                         {matchCount > 0
                           ? `${Math.min(currentMatchIndex + 1, matchCount)}/${matchCount}`
@@ -680,19 +677,19 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                             type="button"
                             data-testid="search-prev-match-btn"
                             onClick={handlePrevMatch}
-                            className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                            className="w-6 h-6 rounded flex items-center justify-center text-ink-muted hover:text-ink hover:bg-elevated cursor-pointer"
                             aria-label="Previous match"
                           >
-                            <ChevronUp className="w-3 h-3" />
+                            <CaretUp size={12} weight="bold" />
                           </button>
                           <button
                             type="button"
                             data-testid="search-next-match-btn"
                             onClick={handleNextMatch}
-                            className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                            className="w-6 h-6 rounded flex items-center justify-center text-ink-muted hover:text-ink hover:bg-elevated cursor-pointer"
                             aria-label="Next match"
                           >
-                            <ChevronDown className="w-3 h-3" />
+                            <CaretDown size={12} weight="bold" />
                           </button>
                         </>
                       )}
@@ -705,10 +702,10 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                       setSearchTerm('');
                       setIsSearchActive(false);
                     }}
-                    className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                    className="w-6 h-6 rounded flex items-center justify-center text-ink-muted hover:text-ink hover:bg-elevated cursor-pointer"
                     aria-label="Close find"
                   >
-                    <X className="w-3 h-3" />
+                    <X size={12} weight="bold" />
                   </button>
                 </div>
               ) : (
@@ -716,11 +713,11 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   type="button"
                   data-testid="open-code-search-btn"
                   onClick={() => setIsSearchActive(true)}
-                  className="h-7 px-2 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent hover:border-slate-700/80 text-xs flex items-center space-x-1 cursor-pointer transition-colors"
-                  title="Find in code"
+                  className="h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-elevated border border-transparent hover:border-subtle text-xs flex items-center justify-center cursor-pointer transition-colors"
+                  title="Find in source"
                   aria-label="Search in code"
                 >
-                  <Search className="w-3.5 h-3.5" />
+                  <MagnifyingGlass size={14} weight="regular" />
                 </button>
               )}
 
@@ -729,14 +726,14 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 data-testid="toggle-full-file-btn"
                 aria-pressed={isFullFileMode}
                 onClick={() => setIsFullFileMode((prev) => !prev)}
-                className={`h-7 px-2 rounded-md text-xs flex items-center space-x-1 border cursor-pointer transition-colors ${
+                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors ${
                   isFullFileMode
-                    ? 'bg-sky-950/80 text-sky-300 border-sky-500/40'
-                    : 'bg-[#0c111d] text-slate-300 hover:text-white border-slate-800 hover:border-slate-700'
+                    ? 'bg-accent-tint text-accent border-accent-border'
+                    : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
                 }`}
                 title={isFullFileMode ? 'Show definition only' : 'Show full file'}
               >
-                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <FileText size={14} weight={isFullFileMode ? 'duotone' : 'regular'} className="shrink-0" />
                 <span className="hidden @[520px]:inline whitespace-nowrap">
                   {isFullFileMode ? 'Snippet' : 'Full File'}
                 </span>
@@ -747,17 +744,18 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 data-testid="toggle-ast-inspector-btn"
                 aria-expanded={isInspectorRefsOpen}
                 onClick={() => setIsInspectorRefsOpen((prev) => !prev)}
-                className={`h-7 px-2 rounded-md text-xs flex items-center space-x-1 border cursor-pointer transition-colors ${
+                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors ${
                   isInspectorRefsOpen
-                    ? 'bg-sky-950/80 text-sky-300 border-sky-500/40'
-                    : 'bg-[#0c111d] text-slate-300 hover:text-white border-slate-800 hover:border-slate-700'
+                    ? 'bg-accent-tint text-accent border-accent-border'
+                    : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
                 }`}
-                title="Inspect callers, calls, inheritance, and imports"
+                title="Inspect callers, outgoing calls, inheritance, and imports"
+                aria-label={`Calls and references${selectedRelationshipCount > 0 ? ` (${selectedRelationshipCount})` : ''}`}
               >
-                <Info className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden @[600px]:inline whitespace-nowrap">Calls</span>
+                <CallGraphIcon size={14} active={isInspectorRefsOpen} className="shrink-0" />
+                <span className="hidden @[560px]:inline whitespace-nowrap">Calls</span>
                 {selectedRelationshipCount > 0 && (
-                  <span className="px-1 rounded bg-[#070a12] text-sky-300 font-mono text-[10px]">
+                  <span className="px-1 rounded bg-canvas text-accent font-mono text-[10px] tabular-nums">
                     {selectedRelationshipCount}
                   </span>
                 )}
@@ -767,75 +765,75 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 type="button"
                 data-testid="copy-code-btn"
                 onClick={handleCopyCode}
-                className={`h-7 px-2 rounded-md text-xs flex items-center space-x-1 border cursor-pointer transition-colors emil-press ${
+                className={`h-7 w-7 rounded-md text-xs flex items-center justify-center border cursor-pointer transition-colors emil-press ${
                   copied
-                    ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-300'
-                    : 'bg-[#0c111d] text-slate-300 hover:text-white border-slate-800 hover:border-slate-700'
+                    ? 'bg-ok-tint border-ok-border text-ok'
+                    : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
                 }`}
                 title={copied ? 'Copied!' : 'Copy code'}
                 aria-label="Copy code"
               >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check size={14} weight="bold" /> : <Copy size={14} weight="regular" />}
               </button>
             </>
           )}
 
           {/* Pinned Expand & Close Controls */}
-          <div className="flex items-center space-x-1 pl-1 border-l border-slate-800/80 shrink-0">
+          <div className="flex items-center gap-1 pl-1 border-l border-subtle shrink-0">
             <button
               type="button"
               data-testid="toggle-maximize-inspector-btn"
               onClick={onToggleExpand}
-              className="hidden md:flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent hover:border-slate-700/80 cursor-pointer transition-colors"
-              title={isExpanded ? 'Restore split canvas' : 'Expand to full canvas'}
+              className="hidden md:flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-elevated border border-transparent hover:border-subtle cursor-pointer transition-colors"
+              title={isExpanded ? 'Restore split view (Esc)' : 'Expand to full canvas'}
               aria-label={isExpanded ? 'Restore split canvas' : 'Expand to full canvas'}
             >
               {isExpanded ? (
-                <Minimize2 className="w-3.5 h-3.5" />
+                <ArrowsInSimple size={14} weight="regular" />
               ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
+                <ArrowsOutSimple size={14} weight="regular" />
               )}
             </button>
             <button
               type="button"
               data-testid="close-inspector-btn"
               onClick={onClose}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent hover:border-slate-700/80 cursor-pointer transition-colors"
-              title="Close Inspector (Esc)"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-elevated border border-transparent hover:border-subtle cursor-pointer transition-colors"
+              title="Close Inspector (Ctrl+E)"
               aria-label="Close Inspector"
             >
-              <X className="w-4 h-4" />
+              <X size={15} weight="bold" />
             </button>
           </div>
         </div>
       </div>
 
-      {/* Source Trail Bar (replaces fake VS Code tabs with clean breadcrumb + citation switcher) */}
+      {/* Source Trail Bar */}
       {mode === 'source' && selectedChunk && (
         <div
           data-testid="source-trail-bar"
-          className="px-3 py-1.5 bg-[#070a12] border-b border-slate-800/80 flex items-center justify-between gap-2 text-xs shrink-0"
+          className="px-3 py-1.5 bg-canvas border-b border-subtle flex items-center justify-between gap-2 text-xs shrink-0"
         >
           <div
             data-testid="chunk-file-path"
-            className="font-mono text-slate-300 truncate min-w-0 flex items-center space-x-1.5"
+            className="font-mono text-ink-secondary truncate min-w-0 flex items-center gap-1.5"
             title={`${selectedChunk.filePath} › ${selectedChunk.identifier}`}
           >
-            <span className="text-slate-400 truncate hidden @[440px]:inline">
+            <span className="text-ink-muted truncate hidden @[440px]:inline">
               {selectedChunk.filePath}
             </span>
-            <span className="text-slate-600 hidden @[440px]:inline">&rsaquo;</span>
-            <span className="text-sky-300 font-semibold truncate">{selectedChunk.identifier}</span>
+            <span className="text-ink-muted/70 hidden @[440px]:inline">&rsaquo;</span>
+            <span className="text-accent font-semibold truncate">{selectedChunk.identifier}</span>
             <span
               data-testid="chunk-node-type"
               data-ast-node-type={selectedChunk.astNodeType}
-              className="px-1.5 py-0.2 rounded bg-[#0c111d] border border-slate-800 text-slate-300 text-[10px] shrink-0"
+              className="px-1.5 py-0.2 rounded bg-panel border border-subtle text-ink-secondary text-[10px] shrink-0"
             >
               {formatReadableKind(selectedChunk).shortLabel}
             </span>
             <span
               data-testid="chunk-line-range"
-              className="text-[11px] text-slate-400 hidden @[540px]:inline shrink-0"
+              className="text-[11px] text-ink-muted hidden @[540px]:inline shrink-0 tabular-nums"
             >
               L{selectedChunk.startLine}–{selectedChunk.endLine}
             </span>
@@ -847,7 +845,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               data-testid="definition-trail-select"
               value={selectedChunk.id}
               onChange={(e) => onSelectChunk(e.target.value)}
-              className="h-6 px-2 rounded-md bg-[#0c111d] border border-slate-800 text-[11px] font-mono text-slate-300 focus:outline-none focus:border-sky-500 shrink-0 max-w-[175px]"
+              className="h-6 px-2 rounded-md bg-panel border border-subtle text-[11px] font-mono text-ink-secondary focus:outline-none focus:border-accent shrink-0 max-w-[175px]"
             >
               {chunks.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -860,40 +858,40 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
       )}
 
       {/* Body */}
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative bg-[#070a12]">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative bg-canvas">
         {mode === 'strata' ? (
-          <div className="flex flex-col w-full h-full overflow-hidden bg-[#070a12]">
-            <div className="px-3 py-1 bg-[#090d16] border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0 select-none">
+          <div className="flex flex-col w-full h-full overflow-hidden bg-canvas">
+            <div className="px-3 py-1 bg-chrome border-b border-subtle flex items-center justify-between gap-2 shrink-0 select-none">
               <div
                 data-testid="strata-call-reference-label"
-                className="text-sky-400 font-mono text-[11px] flex items-center gap-1.5 min-w-0 overflow-hidden"
+                className="text-accent font-mono text-[11px] flex items-center gap-1.5 min-w-0 overflow-hidden"
               >
-                <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
                 <span className="font-semibold truncate">
                   Static Lexical Call References (Tree-sitter AST)
                 </span>
               </div>
             </div>
 
-            <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-[#070a12]">
+            <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-canvas">
               {strataOfflineError ? (
                 <div
                   data-testid="strata-backend-offline"
-                  className="w-full h-full flex flex-col items-center justify-center bg-[#070a12] text-center p-6 font-mono space-y-3"
+                  className="w-full h-full flex flex-col items-center justify-center bg-canvas text-center p-6 font-mono space-y-3"
                 >
-                  <p className="text-sm font-semibold text-amber-300">
+                  <p className="text-sm font-semibold text-warn">
                     Local Backend Offline (3D Strata Unavailable)
                   </p>
-                  <p className="text-xs text-slate-400 max-w-md font-sans">
-                    Start FastAPI on <code className="font-mono text-sky-300">localhost:8000</code> to compute live 3D AST dependency graphs:
+                  <p className="text-xs text-ink-muted max-w-md font-sans">
+                    Start FastAPI on <code className="font-mono text-accent">localhost:8000</code> to compute live 3D AST dependency graphs:
                   </p>
-                  <pre className="px-3 py-1.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-sky-300 select-all">
+                  <pre className="px-3 py-1.5 rounded bg-panel border border-subtle text-[11px] text-accent select-all">
                     uvicorn app.main:app --app-dir backend --port 8000
                   </pre>
                   <button
                     type="button"
                     onClick={() => setStrataRetryTick((t) => t + 1)}
-                    className="px-3.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-sans font-medium cursor-pointer transition-colors"
+                    className="px-3.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-sans font-medium cursor-pointer transition-colors"
                   >
                     Retry Connection
                   </button>
@@ -901,9 +899,9 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               ) : (
                 <Suspense
                   fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-[#070a12] text-slate-400 font-mono text-xs gap-2">
-                      <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
-                      <span>Loading 3D Strata Map...</span>
+                    <div className="w-full h-full flex items-center justify-center bg-canvas text-ink-muted font-mono text-xs gap-2">
+                      <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
+                      <span>Loading 3D Strata...</span>
                     </div>
                   }
                 >
@@ -923,9 +921,9 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   data-testid="strata-node-inspector"
                   role="region"
                   aria-label="Strata Node Details"
-                  className="absolute top-14 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-4.5rem)] overflow-y-auto rounded-xl bg-[#0c111d]/95 border border-sky-500/40 shadow-2xl p-3.5 text-xs font-mono text-slate-100 backdrop-blur-md select-text"
+                  className="absolute top-14 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-4.5rem)] overflow-y-auto rounded-xl bg-panel/95 border border-accent-border studio-shadow-popover p-3.5 text-xs font-mono text-ink backdrop-blur-md select-text"
                 >
-                  <div className="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-slate-800">
+                  <div className="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-subtle">
                     <div className="overflow-hidden">
                       <span
                         className="inline-block mb-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
@@ -937,7 +935,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                       >
                         Tier {inspectedNode.tier}: {inspectedNode.tierName}
                       </span>
-                      <h3 className="font-bold text-sm text-sky-400 truncate font-mono">
+                      <h3 className="font-bold text-sm text-accent truncate font-mono">
                         {inspectedNode.identifier}
                       </h3>
                     </div>
@@ -946,33 +944,33 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                       data-testid="close-strata-inspector-btn"
                       onClick={() => setInspectedNodeId(null)}
                       aria-label="Close inspector"
-                      className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                      className="w-6 h-6 rounded flex items-center justify-center text-ink-muted hover:text-ink hover:bg-elevated cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X size={13} weight="bold" />
                     </button>
                   </div>
 
-                  <div className="space-y-1.5 mb-3 text-[11px] text-slate-200">
+                  <div className="space-y-1.5 mb-3 text-[11px] text-ink-secondary">
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-400">File:</span>
+                      <span className="text-ink-muted">File:</span>
                       <span className="truncate max-w-[190px] text-right font-mono">
                         {inspectedNode.filePath}
                       </span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-400">Kind:</span>
-                      <span className="text-teal-300 font-semibold font-mono">
+                      <span className="text-ink-muted">Kind:</span>
+                      <span className="text-teal-fg font-semibold font-mono">
                         {inspectedNode.astNodeType}
                       </span>
                     </div>
                   </div>
 
-                  <div className="mb-2.5 pt-2 border-t border-slate-800">
+                  <div className="mb-2.5 pt-2 border-t border-subtle">
                     <div className="flex items-center justify-between mb-1 text-[10px]">
-                      <span className="uppercase tracking-wider text-emerald-400 font-semibold">
+                      <span className="uppercase tracking-wider text-ok font-semibold">
                         Called By
                       </span>
-                      <span className="text-slate-400">{inspectedNodeCallers.length}</span>
+                      <span className="text-ink-muted tabular-nums">{inspectedNodeCallers.length}</span>
                     </div>
                     {inspectedNodeCallers.length > 0 ? (
                       <div className="max-h-20 overflow-y-auto space-y-1">
@@ -981,24 +979,24 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                             key={caller.id}
                             type="button"
                             onClick={() => handleSelectStrataNode(caller.id, true)}
-                            className="w-full text-left flex items-center justify-between p-1 rounded bg-[#070a12] hover:bg-slate-800 border border-slate-800 text-[10px] cursor-pointer"
+                            className="w-full text-left flex items-center justify-between p-1 rounded bg-canvas hover:bg-elevated border border-subtle text-[10px] cursor-pointer"
                           >
-                            <span className="text-emerald-300 truncate">&larr; {caller.identifier}</span>
-                            <span className="text-slate-400 text-[9px] ml-1">T{caller.tier}</span>
+                            <span className="text-ok truncate">&larr; {caller.identifier}</span>
+                            <span className="text-ink-muted text-[9px] ml-1">T{caller.tier}</span>
                           </button>
                         ))}
                       </div>
                     ) : (
-                      <div className="text-[10px] text-slate-400 italic">No upstream callers</div>
+                      <div className="text-[10px] text-ink-muted italic">No upstream callers</div>
                     )}
                   </div>
 
-                  <div className="mb-3 pt-2 border-t border-slate-800">
+                  <div className="mb-3 pt-2 border-t border-subtle">
                     <div className="flex items-center justify-between mb-1 text-[10px]">
-                      <span className="uppercase tracking-wider text-sky-400 font-semibold">
+                      <span className="uppercase tracking-wider text-accent font-semibold">
                         Call References
                       </span>
-                      <span className="text-slate-400">{inspectedNodeCallees.length}</span>
+                      <span className="text-ink-muted tabular-nums">{inspectedNodeCallees.length}</span>
                     </div>
                     {inspectedNodeCallees.length > 0 ? (
                       <div className="max-h-20 overflow-y-auto space-y-1">
@@ -1007,17 +1005,17 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                             key={edge.id}
                             type="button"
                             onClick={() => handleSelectStrataNode(edge.target, true)}
-                            className="w-full text-left flex items-center justify-between p-1 rounded bg-[#070a12] hover:bg-slate-800 border border-slate-800 text-[10px] cursor-pointer"
+                            className="w-full text-left flex items-center justify-between p-1 rounded bg-canvas hover:bg-elevated border border-subtle text-[10px] cursor-pointer"
                           >
-                            <span className="text-sky-300 truncate">
+                            <span className="text-accent truncate">
                               &rarr; {edge.callName || edge.target}
                             </span>
-                            <span className="text-slate-400 text-[9px] ml-1">T{edge.targetTier}</span>
+                            <span className="text-ink-muted text-[9px] ml-1">T{edge.targetTier}</span>
                           </button>
                         ))}
                       </div>
                     ) : (
-                      <div className="text-[10px] text-slate-400 italic">No outgoing calls</div>
+                      <div className="text-[10px] text-ink-muted italic">No outgoing calls</div>
                     )}
                   </div>
 
@@ -1025,11 +1023,11 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     type="button"
                     data-testid="open-in-code-viewer-btn"
                     onClick={handleOpenInSourceView}
-                    className="w-full py-1.5 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors emil-press font-mono"
+                    className="w-full py-1.5 px-3 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors emil-press font-mono"
                   >
-                    <FileCode2 className="w-3.5 h-3.5" />
+                    <FileCode size={14} weight="duotone" />
                     <span>Open in Source View</span>
-                    <ExternalLink className="w-3 h-3" />
+                    <ArrowSquareOut size={13} weight="bold" />
                   </button>
                 </div>
               )}

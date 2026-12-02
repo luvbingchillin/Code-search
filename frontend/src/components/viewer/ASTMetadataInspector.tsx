@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Layers, GitBranch, Info, ArrowLeft, ArrowDownLeft, GitFork, Box, Package } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowLeft,
+  Cube,
+  GitBranch,
+  GitFork,
+  Info,
+  Package,
+} from '@phosphor-icons/react';
 import { AstCodeChunk } from '../../types';
+import { CallGraphIcon } from '../icons/StudioIcons';
 
 export const PYTHON_BUILTINS = new Set([
   'str',
@@ -217,19 +226,19 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
   return (
     <div
       data-testid="ast-metadata-inspector"
-      className="border-t border-slate-700 bg-slate-900 p-3.5 max-h-60 overflow-y-auto text-xs font-mono space-y-2.5 shadow-lg"
+      className="border-t border-strong bg-panel p-3.5 max-h-60 overflow-y-auto text-xs font-mono space-y-2.5 studio-shadow-elevated"
     >
-      <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">
-        <div className="flex items-center space-x-2 text-slate-100 font-semibold">
-          <Layers className="w-3.5 h-3.5 text-sky-400" />
-          <span>Calls &amp; References</span>
-          <span className="px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 border border-slate-700 text-[10px]">
+      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-subtle">
+        <div className="flex items-center gap-2 text-ink font-semibold min-w-0">
+          <CallGraphIcon size={14} active className="text-accent shrink-0" />
+          <span className="shrink-0">Calls &amp; References</span>
+          <span className="px-1.5 py-0.2 rounded bg-elevated text-teal-fg border border-subtle text-[10px] shrink-0">
             {formatKind(chunk)}
           </span>
-          <span className="text-emerald-300 text-[11px] truncate max-w-[200px]">
+          <span className="text-ok text-[11px] truncate max-w-[200px]">
             {chunk.identifier}
           </span>
-          <span className="text-slate-400 text-[10px] font-normal hidden sm:inline">
+          <span className="text-ink-muted text-[10px] font-normal hidden sm:inline tabular-nums shrink-0">
             L{chunk.startLine}–{chunk.endLine}
           </span>
           {canGoBack && onGoBack && (
@@ -237,10 +246,10 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
               type="button"
               data-testid="ast-nav-back-btn"
               onClick={onGoBack}
-              className="ml-2 inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-white border border-slate-700 text-[11px] font-mono cursor-pointer transition-colors"
+              className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-accent-tint text-accent border border-subtle hover:border-accent-border text-[11px] font-mono cursor-pointer transition-colors shrink-0"
               title="Return to previous definition"
             >
-              <ArrowLeft className="w-3 h-3" />
+              <ArrowLeft size={12} weight="bold" />
               <span>Back</span>
             </button>
           )}
@@ -248,7 +257,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="text-slate-400 hover:text-white text-xs px-2 py-0.5 rounded hover:bg-slate-800 border border-slate-700 cursor-pointer"
+          className="text-ink-muted hover:text-ink text-xs px-2 py-0.5 rounded hover:bg-elevated border border-subtle cursor-pointer shrink-0 transition-colors"
         >
           Close
         </button>
@@ -257,9 +266,9 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
       {callNotice && (
         <div
           data-testid="external-call-notice"
-          className="flex items-center space-x-2 px-2.5 py-1.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-200 text-xs"
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-warn-tint border border-warn-border text-warn text-xs"
         >
-          <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <Info size={14} weight="duotone" className="text-warn shrink-0" />
           <span>{callNotice}</span>
         </div>
       )}
@@ -267,8 +276,8 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
       {/* Class Inheritance: Bases */}
       {chunk.bases && chunk.bases.length > 0 && (
         <div className="pt-0.5" data-testid="ast-bases-section">
-          <div className="text-slate-400 flex items-center space-x-1 mb-1">
-            <GitFork className="w-3 h-3 text-violet-400" />
+          <div className="text-ink-muted flex items-center gap-1 mb-1">
+            <GitFork size={12} weight="duotone" className="text-violet-fg" />
             <span>Inherits ({chunk.bases.length}):</span>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -278,7 +287,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                 type="button"
                 data-testid={`base-badge-${baseName}`}
                 onClick={() => handleCallClick(baseName)}
-                className="px-2 py-0.5 rounded bg-violet-950/80 hover:bg-violet-900 text-violet-200 border border-violet-700/60 hover:border-violet-400 text-[11px] font-mono cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded bg-violet-tint hover:bg-elevated text-violet-fg border border-violet-border text-[11px] font-mono cursor-pointer transition-colors"
                 title={`Jump to base class ${baseName}`}
               >
                 {baseName} ↗
@@ -291,8 +300,8 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
       {/* Subclasses */}
       {subclasses.length > 0 && (
         <div className="pt-0.5" data-testid="ast-subclasses-section">
-          <div className="text-slate-400 flex items-center space-x-1 mb-1">
-            <GitFork className="w-3 h-3 text-indigo-400" />
+          <div className="text-ink-muted flex items-center gap-1 mb-1">
+            <GitFork size={12} weight="duotone" className="text-indigo-fg" />
             <span>Subclasses ({subclasses.length}):</span>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -302,7 +311,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                 type="button"
                 data-testid={`subclass-badge-${sub.identifier}`}
                 onClick={() => onSelectCaller?.(sub.id, sub.identifier)}
-                className="px-2 py-0.5 rounded bg-indigo-950/80 hover:bg-indigo-900 text-indigo-200 border border-indigo-700/60 hover:border-indigo-400 text-[11px] font-mono cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded bg-indigo-tint hover:bg-elevated text-indigo-fg border border-indigo-border text-[11px] font-mono cursor-pointer transition-colors"
               >
                 ↙ {sub.identifier}
               </button>
@@ -314,8 +323,8 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
       {/* Class Methods Jump List */}
       {chunk.astNodeType === 'ClassDef' && classMethods.length > 0 && (
         <div className="pt-0.5" data-testid="ast-methods-section">
-          <div className="text-slate-400 flex items-center space-x-1 mb-1">
-            <Box className="w-3 h-3 text-sky-400" />
+          <div className="text-ink-muted flex items-center gap-1 mb-1">
+            <Cube size={12} weight="duotone" className="text-accent" />
             <span>Methods ({classMethods.length}):</span>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -329,7 +338,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                   type="button"
                   data-testid={`class-method-badge-${m.identifier}`}
                   onClick={() => onSelectCaller?.(m.id, m.identifier)}
-                  className="px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 text-sky-300 border border-slate-700 hover:border-sky-500 text-[11px] font-mono cursor-pointer transition-colors"
+                  className="px-2 py-0.5 rounded bg-canvas hover:bg-accent-tint text-accent border border-subtle hover:border-accent-border text-[11px] font-mono cursor-pointer transition-colors"
                   title={`${m.identifier} (Line ${m.startLine})`}
                 >
                   {shortName}()
@@ -342,8 +351,8 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
 
       {/* Incoming Callers */}
       <div className="pt-0.5" data-testid="ast-callers-section">
-        <div className="text-slate-400 flex items-center space-x-1 mb-1">
-          <ArrowDownLeft className="w-3 h-3 text-sky-400" />
+        <div className="text-ink-muted flex items-center gap-1 mb-1">
+          <ArrowDownLeft size={12} weight="bold" className="text-accent" />
           <span>Called By ({callers.length}):</span>
         </div>
         {callers.length > 0 ? (
@@ -359,14 +368,14 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                     ? `${caller.identifier} (${caller.filePath}${caller.startLine ? `:${caller.startLine}` : ''})`
                     : caller.identifier
                 }
-                className="px-2 py-0.5 rounded bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-sky-100 border border-sky-700/60 hover:border-sky-500 text-[11px] font-mono cursor-pointer transition-colors inline-flex items-center"
+                className="px-2 py-0.5 rounded bg-accent-tint hover:bg-accent-tint-hover text-accent hover:text-accent-strong border border-accent-border text-[11px] font-mono cursor-pointer transition-colors inline-flex items-center"
               >
                 ↙ {caller.identifier}
               </button>
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-slate-400 italic">
+          <div className="text-[11px] text-ink-muted italic">
             {hasRelationships
               ? 'Entrypoint / no internal repo callers indexed'
               : 'No internal repo callers indexed'}
@@ -374,11 +383,11 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
         )}
       </div>
 
-      {/* Outgoing Calls (Local prioritized over External & Built-ins) */}
+      {/* Outgoing Calls */}
       {sortedCalls.length > 0 && (
         <div className="pt-0.5" data-testid="ast-calls-section">
-          <div className="text-slate-400 flex items-center space-x-1 mb-1">
-            <GitBranch className="w-3 h-3 text-emerald-400" />
+          <div className="text-ink-muted flex items-center gap-1 mb-1">
+            <GitBranch size={12} weight="duotone" className="text-ok" />
             <span>Calls ({sortedCalls.length}):</span>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -389,10 +398,10 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                     key={`${call}-${i}`}
                     data-testid={`call-builtin-${call}`}
                     title="Python built-in function"
-                    className="px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-700/60 text-[11px] font-mono inline-flex items-center space-x-1 cursor-default select-none"
+                    className="px-2 py-0.5 rounded bg-canvas text-ink-muted border border-subtle text-[11px] font-mono inline-flex items-center gap-1 cursor-default select-none"
                   >
                     <span>{call}</span>
-                    <span className="text-[10px] text-slate-400 font-sans tracking-wide">built-in</span>
+                    <span className="text-[10px] text-ink-muted font-sans tracking-wide">built-in</span>
                   </span>
                 );
               }
@@ -407,8 +416,8 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                   title={isLocal ? `Jump to local definition '${call}'` : `Lookup '${call}'`}
                   className={`px-2 py-0.5 rounded border text-[11px] font-mono cursor-pointer transition-colors inline-flex items-center ${
                     isLocal
-                      ? 'bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 hover:text-emerald-100 border-emerald-700/60 hover:border-emerald-500'
-                      : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500'
+                      ? 'bg-ok-tint hover:bg-elevated text-ok border-ok-border'
+                      : 'bg-canvas hover:bg-elevated text-ink-secondary border-subtle hover:border-strong'
                   }`}
                 >
                   {call} ↗
@@ -419,19 +428,19 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
         </div>
       )}
 
-      {/* Used Imports (or File Imports when none appear in body) */}
+      {/* Used Imports */}
       {displayedImports.length > 0 && (
         <div className="pt-0.5" data-testid="ast-imports-section">
           <div className="flex items-center justify-between mb-1">
-            <div className="text-slate-400 flex items-center space-x-1">
-              <Package className="w-3 h-3 text-sky-400" />
+            <div className="text-ink-muted flex items-center gap-1">
+              <Package size={12} weight="duotone" className="text-accent" />
               <span>
                 {usedImports.length > 0
                   ? `Used Imports (${usedImports.length}):`
                   : `File Imports (${unusedFileImports.length}):`}
               </span>
               {usedImports.length === 0 && (
-                <span className="text-[11px] text-slate-400 italic ml-1">
+                <span className="text-[11px] text-ink-muted italic ml-1">
                   (module-level)
                 </span>
               )}
@@ -441,7 +450,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                 type="button"
                 data-testid="toggle-unused-imports-btn"
                 onClick={() => setShowAllFileImports((prev) => !prev)}
-                className="text-[10px] text-sky-400 hover:text-sky-300 hover:underline cursor-pointer"
+                className="text-[10px] text-accent hover:text-accent-strong hover:underline cursor-pointer"
               >
                 {showAllFileImports
                   ? 'Hide unused file imports'
@@ -458,8 +467,8 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                   data-testid={`import-badge-${imp}`}
                   className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
                     isUsed
-                      ? 'bg-slate-950 text-sky-300 border-slate-700'
-                      : 'bg-slate-950/60 text-slate-400 border-slate-800'
+                      ? 'bg-canvas text-accent border-subtle'
+                      : 'bg-chrome text-ink-muted border-subtle'
                   }`}
                 >
                   {imp}

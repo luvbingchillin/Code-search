@@ -336,10 +336,9 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
         <StudioTopbar webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
       );
 
-      const btn = screen.getByTestId('webllm-load-toggle-btn');
+      const btn = screen.getByTestId('model-picker-btn');
       expect(btn).toHaveTextContent('SLM:');
       expect(btn).toHaveTextContent('Idle');
-      expect(btn).toHaveTextContent('Load');
       expect(btn).toHaveAttribute(
         'title',
         expect.stringContaining('Local SLM idle')
@@ -383,7 +382,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
         <StudioTopbar webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
       );
 
-      const btn = screen.getByTestId('webllm-load-toggle-btn');
+      const btn = screen.getByTestId('model-picker-btn');
       expect(btn).toHaveTextContent('SLM:');
       expect(btn).toHaveTextContent('Ready');
     });

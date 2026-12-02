@@ -92,6 +92,13 @@ export const App: React.FC<AppProps> = ({
     onConnectRepo: (repoId: string) => connectRepoByIdRef.current?.(repoId),
   });
 
+  const agentRef = React.useRef(agent);
+  agentRef.current = agent;
+  const webLLMRef = React.useRef(webLLM);
+  webLLMRef.current = webLLM;
+  const nemoIRRef = React.useRef(nemoIR);
+  nemoIRRef.current = nemoIR;
+
   const [isFilesOpen, setIsFilesOpen] = React.useState<boolean>(false);
   const [inspectorMode, setInspectorMode] = React.useState<InspectorMode>('closed');
   const [isInspectorExpanded, setIsInspectorExpanded] = React.useState<boolean>(false);
@@ -148,22 +155,22 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   const handleClearSession = React.useCallback(() => {
-    agent.clearMessages?.();
+    agentRef.current.clearMessages?.();
     setIsTraceOpen(false);
-  }, [agent]);
+  }, []);
 
   const handleSubmitQuery = React.useCallback(
     (query: string, options?: ResearchComposerSubmitOptions) => {
-      void agent.submitQuery(query, {
+      void agentRef.current.submitQuery(query, {
         searchMode: options?.searchMode ?? composerSearchMode,
       });
     },
-    [agent, composerSearchMode]
+    [composerSearchMode]
   );
 
   const handleLoadWebLLM = React.useCallback(() => {
-    void webLLM.loadModel();
-  }, [webLLM]);
+    void webLLMRef.current.loadModel();
+  }, []);
 
   const handleSelectRepo = React.useCallback(
     async (repo: RepositoryItem, options?: { silent?: boolean; keepGroup?: boolean }) => {
@@ -638,7 +645,7 @@ export const App: React.FC<AppProps> = ({
   }, [isInspectorExpanded, isTraceOpen, isConnectRepoOpen, isModelManagerOpen]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#070a12] text-slate-100 overflow-hidden select-text font-sans">
+    <div className="h-screen w-screen flex flex-col bg-canvas text-ink overflow-hidden select-text font-sans">
       <StudioTopbar
         webLLM={webLLM}
         nemoIR={nemoIR}
@@ -664,12 +671,12 @@ export const App: React.FC<AppProps> = ({
         <div
           data-testid="backend-offline-banner"
           role="alert"
-          className="px-4 py-1.5 bg-amber-950/50 border-b border-amber-700/60 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="px-4 py-1.5 bg-warn-tint border-b border-warn-border text-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex flex-wrap items-center gap-2 text-amber-100">
-            <span className="font-semibold text-amber-300">Local Backend Required:</span>
+          <div className="flex flex-wrap items-center gap-2 text-ink">
+            <span className="font-semibold text-warn">Local Backend Required:</span>
             <span>Start the FastAPI server on port 8000 to index &amp; search repositories:</span>
-            <code className="px-2 py-0.5 rounded bg-[#070a12] border border-slate-800 font-mono text-[11px] text-sky-300 select-all">
+            <code className="px-2 py-0.5 rounded bg-canvas border border-subtle font-mono text-[11px] text-accent select-all">
               uvicorn app.main:app --app-dir backend --port 8000
             </code>
             <button
@@ -683,7 +690,7 @@ export const App: React.FC<AppProps> = ({
                   // Ignore clipboard restrictions
                 }
               }}
-              className="px-2 py-0.5 rounded bg-[#121929] hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded bg-panel hover:bg-elevated border border-subtle text-ink-secondary hover:text-ink text-[11px] cursor-pointer transition-colors"
             >
               {copiedBackendCmd ? 'Copied!' : 'Copy'}
             </button>
@@ -692,7 +699,7 @@ export const App: React.FC<AppProps> = ({
             type="button"
             data-testid="retry-backend-btn"
             onClick={() => setHealthRefreshTrigger((t) => t + 1)}
-            className="px-2.5 py-1 rounded-md bg-sky-700 hover:bg-sky-600 text-white font-medium text-[11px] cursor-pointer transition-colors shrink-0 emil-press"
+            className="px-2.5 py-1 rounded-md bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-medium text-[11px] cursor-pointer transition-colors shrink-0 emil-press"
           >
             Retry Connection
           </button>
@@ -711,14 +718,14 @@ export const App: React.FC<AppProps> = ({
             {activeGroup && activeGroup.repoIds.length > 1 && (
               <div
                 data-testid="group-member-switcher"
-                className="px-2.5 py-2 bg-[#090d16] border-b border-slate-800/80 space-y-1.5 shrink-0"
+                className="px-2.5 py-2 bg-chrome border-b border-subtle space-y-1.5 shrink-0"
               >
-                <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted">
                   <span className="truncate">Group: {activeGroup.name}</span>
                   <button
                     type="button"
                     onClick={handleOpenRepoGroups}
-                    className="text-sky-400 hover:text-sky-300 cursor-pointer shrink-0"
+                    className="text-accent hover:text-accent-strong cursor-pointer shrink-0"
                   >
                     Edit
                   </button>
@@ -736,8 +743,8 @@ export const App: React.FC<AppProps> = ({
                         }
                         className={`px-2 py-0.5 rounded text-[10.5px] font-mono transition-colors cursor-pointer ${
                           isMemberSelected
-                            ? 'bg-sky-950/90 text-sky-300 border border-sky-500/50'
-                            : 'bg-[#0c111d] text-slate-400 hover:text-slate-200 border border-slate-800'
+                            ? 'bg-accent-tint text-accent border border-accent-border'
+                            : 'bg-panel text-ink-muted hover:text-ink border border-subtle'
                         }`}
                       >
                         {memberId}
@@ -758,7 +765,7 @@ export const App: React.FC<AppProps> = ({
           </div>
         }
         researchCanvas={
-          <div className="flex-1 min-h-0 flex flex-col bg-[#070a12]">
+          <div className="flex-1 min-h-0 flex flex-col bg-canvas">
             <ResearchFeed
               messages={agent.messages}
               chunks={agent.activeChunks}

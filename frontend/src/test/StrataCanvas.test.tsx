@@ -30,7 +30,7 @@ describe('StrataCanvas Component Suite', () => {
   it('displays architectural tiers and node counts', () => {
     render(<StrataCanvas graphData={graphData} />);
 
-    expect(screen.getByText(/3D Strata Architecture Canvas/i)).toBeInTheDocument();
+    expect(screen.getByText(/3D Strata Canvas/i)).toBeInTheDocument();
     expect(screen.getByText(/4 nodes · 3 caller-callee edges · 4 layered tiers/i)).toBeInTheDocument();
 
     expect(screen.getByText('Tier 0')).toBeInTheDocument();
@@ -59,10 +59,10 @@ describe('StrataCanvas Component Suite', () => {
     expect(node3Btn).toBeInTheDocument();
 
     // Verify selected state
-    expect(node2Btn.className).toContain('bg-[#38bdf8]');
+    expect(node2Btn.className).toContain('bg-accent-solid');
 
     // Verify highlighted state
-    expect(node3Btn.className).toContain('border-[#38bdf8]');
+    expect(node3Btn.className).toContain('border-accent');
 
     // Click node 1
     fireEvent.click(node1Btn);
@@ -93,7 +93,7 @@ describe('StrataCanvas Component Suite', () => {
     // Toggle edge mode
     const crossTierBtn = screen.getByTestId('strata-edge-mode-cross-tier');
     fireEvent.click(crossTierBtn);
-    expect(crossTierBtn.className).toContain('text-sky-300');
+    expect(crossTierBtn.className).toContain('text-accent');
 
     // Toggle focus dim control
     const dimBtn = screen.getByTestId('strata-toggle-dim-btn');

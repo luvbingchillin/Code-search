@@ -138,11 +138,11 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
 
       const sessionNode = screen.getByTestId('strata-node-requests:Session');
       expect(sessionNode).toBeInTheDocument();
-      expect(sessionNode.className).toContain('text-[#38bdf8]');
+      expect(sessionNode.className).toContain('text-accent');
 
       const adapterNode = screen.getByTestId('strata-node-requests:HTTPAdapter');
       expect(adapterNode).toBeInTheDocument();
-      expect(adapterNode.className).toContain('text-[#64748b]');
+      expect(adapterNode.className).toContain('text-ink-muted');
     });
   });
 

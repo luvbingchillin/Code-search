@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
-  Code2,
-  FileCode2,
-  FolderGit2,
-  Search,
-} from 'lucide-react';
+  CaretDown,
+  CaretUp,
+  Code,
+  FileCode,
+  GitBranch,
+  MagnifyingGlass,
+} from '@phosphor-icons/react';
 import {
   AstCodeChunk,
   MatchLinePreview,
@@ -30,23 +30,23 @@ const MATCH_KIND_STYLE: Record<
 > = {
   exact: {
     label: 'Exact',
-    className: 'bg-amber-950/60 border-amber-500/40 text-amber-300',
+    className: 'bg-warn-tint border-warn-border text-warn',
   },
   regex: {
     label: 'Regex',
-    className: 'bg-amber-950/60 border-amber-500/40 text-amber-300',
+    className: 'bg-warn-tint border-warn-border text-warn',
   },
   fts: {
     label: 'Keyword',
-    className: 'bg-sky-950/60 border-sky-500/40 text-sky-300',
+    className: 'bg-accent-tint border-accent-border text-accent',
   },
   hybrid: {
     label: 'Hybrid',
-    className: 'bg-sky-950/60 border-sky-500/40 text-sky-300',
+    className: 'bg-accent-tint border-accent-border text-accent',
   },
   semantic: {
     label: 'Semantic',
-    className: 'bg-indigo-950/60 border-indigo-500/40 text-indigo-300',
+    className: 'bg-indigo-tint border-indigo-border text-indigo-fg',
   },
 };
 
@@ -86,7 +86,7 @@ function renderHighlightedLineText(
       nodes.push(
         <mark
           key={`m-${idx}-${start}-${end}`}
-          className="bg-amber-400/25 text-amber-200 border-b border-amber-400/60 rounded-[2px] px-0.5"
+          className="bg-warn-mark text-warn-mark-fg border-b border-warn rounded-[2px] px-0.5"
         >
           {lineText.slice(start, end)}
         </mark>
@@ -161,22 +161,22 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
       className="space-y-2.5"
     >
       {/* Telemetry Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-        <div className="flex items-center space-x-2">
-          <Search className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-          <span className="font-medium text-slate-200 tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+        <div className="flex items-center gap-2">
+          <MagnifyingGlass size={14} weight="duotone" className="text-accent shrink-0" />
+          <span className="font-medium text-ink tabular-nums">
             {hits.length} {hits.length === 1 ? 'result' : 'results'}
           </span>
-          <span className="text-slate-400">·</span>
+          <span className="text-ink-muted">·</span>
           <span className="tabular-nums">
             {uniqueFileCount} {uniqueFileCount === 1 ? 'file' : 'files'}
           </span>
           {scope === 'group' && groupName && (
             <>
-              <span className="text-slate-400">·</span>
+              <span className="text-ink-muted">·</span>
               <span
                 data-testid="hit-cards-group-badge"
-                className="px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-500/30 text-sky-300 font-mono text-[11px]"
+                className="px-1.5 py-0.5 rounded bg-accent-tint border border-accent-border text-accent font-mono text-[11px]"
               >
                 Group: {groupName}
               </span>
@@ -184,20 +184,20 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
           )}
           {scope === 'all' && (
             <>
-              <span className="text-slate-400">·</span>
-              <span className="px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-500/30 text-sky-300 font-mono text-[11px]">
+              <span className="text-ink-muted">·</span>
+              <span className="px-1.5 py-0.5 rounded bg-accent-tint border border-accent-border text-accent font-mono text-[11px]">
                 All Repos
               </span>
             </>
           )}
         </div>
 
-        <span className="font-mono text-[11px] text-slate-400 uppercase tracking-wider">
+        <span className="font-mono text-[11px] text-ink-muted uppercase tracking-wider">
           {matcher} match
         </span>
       </div>
 
-      {/* Hit Cards */}
+      {/* Hit Cards (Accessible flat button structure — zero nested interactive elements) */}
       <div className="space-y-2">
         {visibleHits.map((hit, idx) => {
           const previewLines = getDisplayLines(hit);
@@ -212,44 +212,39 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
               : null;
 
           return (
-            <div
+            <article
               key={hit.id}
-              data-testid={`search-hit-card-${idx}`}
-              role="button"
-              tabIndex={0}
-              onClick={() => onSelectHit(hit.id, firstLine)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectHit(hit.id, firstLine);
-                }
-              }}
-              className="group rounded-xl bg-[#0c111d] hover:bg-[#101727] border border-slate-800/90 hover:border-sky-500/45 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 overflow-hidden"
+              className="rounded-xl bg-panel border border-subtle hover:border-accent-border transition-colors overflow-hidden"
             >
-              {/* Card Header */}
-              <div className="px-3 py-2 border-b border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center space-x-2 min-w-0">
-                  <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              {/* Card Header Button */}
+              <button
+                type="button"
+                data-testid={`search-hit-card-${idx}`}
+                onClick={() => onSelectHit(hit.id, firstLine)}
+                className="group w-full text-left px-3 py-2 border-b border-subtle hover:bg-elevated flex flex-wrap items-center justify-between gap-2 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileCode size={14} weight="duotone" className="text-accent shrink-0" />
                   {repoLabel && (
-                    <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-[#070a12] border border-slate-700/80 text-slate-300 font-mono text-[10px] shrink-0">
-                      <FolderGit2 className="w-2.5 h-2.5 text-slate-400" />
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-canvas border border-subtle text-ink-secondary font-mono text-[10px] shrink-0">
+                      <GitBranch size={11} weight="regular" className="text-ink-muted" />
                       <span>{repoLabel}</span>
                     </span>
                   )}
                   <span
-                    className="font-mono text-xs text-sky-300 group-hover:text-sky-200 truncate"
+                    className="font-mono text-xs text-accent group-hover:text-accent-strong truncate"
                     title={hit.filePath}
                   >
                     {hit.filePath}
                   </span>
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                  <span className="font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
                     :{hit.startLine}–{hit.endLine}
                   </span>
                 </div>
 
-                <div className="flex items-center space-x-1.5 shrink-0">
-                  <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-slate-900/90 border border-slate-800 text-slate-200 font-mono text-[10px]">
-                    <Code2 className="w-2.5 h-2.5 text-sky-400" />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-canvas border border-subtle text-ink-secondary font-mono text-[10px]">
+                    <Code size={11} weight="regular" className="text-accent" />
                     <span className="max-w-[160px] truncate">{hit.identifier}</span>
                   </span>
                   {kindKey !== matcher && (
@@ -260,34 +255,31 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
                     </span>
                   )}
                 </div>
-              </div>
+              </button>
 
-              {/* Matched Code Line Previews */}
+              {/* Matched Code Line Previews (Sibling Buttons) */}
               {previewLines.length > 0 && (
-                <div className="bg-[#05080f] divide-y divide-slate-800/40 font-mono text-[11.5px] leading-relaxed">
+                <div className="bg-code divide-y divide-subtle/60 font-mono text-[11.5px] leading-relaxed">
                   {previewLines.map((line) => (
                     <button
                       key={`${hit.id}-L${line.lineNumber}`}
                       type="button"
                       data-testid={`hit-line-jump-${line.lineNumber}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectHit(hit.id, line.lineNumber);
-                      }}
-                      className="w-full text-left flex items-start hover:bg-sky-950/30 transition-colors cursor-pointer focus:outline-none focus-visible:bg-sky-950/40"
+                      onClick={() => onSelectHit(hit.id, line.lineNumber)}
+                      className="w-full text-left flex items-start hover:bg-accent-tint transition-colors cursor-pointer focus:outline-none focus-visible:bg-accent-tint"
                       title={`Inspect line ${line.lineNumber} in ${hit.filePath}`}
                     >
-                      <span className="w-12 shrink-0 px-2 py-0.5 text-right select-none text-slate-400 tabular-nums border-r border-slate-800/60 bg-[#080c16]">
+                      <span className="w-12 shrink-0 px-2 py-0.5 text-right select-none text-ink-muted tabular-nums border-r border-subtle bg-gutter">
                         {line.lineNumber}
                       </span>
-                      <code className="px-3 py-0.5 text-slate-200 whitespace-pre-wrap break-all flex-1">
+                      <code className="px-3 py-0.5 text-ink whitespace-pre-wrap break-all flex-1">
                         {renderHighlightedLineText(line.lineText, line.matchSpans)}
                       </code>
                     </button>
                   ))}
                 </div>
               )}
-            </div>
+            </article>
           );
         })}
       </div>
@@ -298,16 +290,16 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
           type="button"
           data-testid="toggle-all-search-hits-btn"
           onClick={() => setExpanded((prev) => !prev)}
-          className="w-full py-1.5 px-3 rounded-lg bg-[#0c111d] hover:bg-[#121929] border border-slate-800 text-xs font-medium text-slate-300 hover:text-sky-300 flex items-center justify-center space-x-1.5 transition-colors cursor-pointer emil-press"
+          className="w-full py-1.5 px-3 rounded-lg bg-panel hover:bg-elevated border border-subtle hover:border-strong text-xs font-medium text-ink-secondary hover:text-accent flex items-center justify-center gap-1.5 transition-colors cursor-pointer emil-press"
         >
           {expanded ? (
             <>
-              <ChevronUp className="w-3.5 h-3.5" />
+              <CaretUp size={13} weight="bold" />
               <span>Show top {DEFAULT_VISIBLE_HITS} matches</span>
             </>
           ) : (
             <>
-              <ChevronDown className="w-3.5 h-3.5" />
+              <CaretDown size={13} weight="bold" />
               <span>Show all {hits.length} matches (+{hiddenCount} more)</span>
             </>
           )}

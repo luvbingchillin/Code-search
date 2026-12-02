@@ -43,8 +43,8 @@ export default defineConfig({
           if (id.includes('prismjs')) {
             return 'prism-highlighter';
           }
-          if (id.includes('lucide-react')) {
-            return 'lucide-icons';
+          if (id.includes('@phosphor-icons/react')) {
+            return 'phosphor-icons';
           }
           if (id.includes('node_modules')) {
             return 'vendor';

@@ -88,7 +88,7 @@ describe('EvidenceInspector & Syntax Highlighting Suite', () => {
 
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(mockAstChunks[0].code);
     expect(copyBtn).toHaveAttribute('title', 'Copied!');
-    expect(copyBtn.className).toContain('text-emerald-300');
+    expect(copyBtn.className).toContain('text-ok');
   });
 
   it('highlights matching search terms with <mark> tags inside code display without corrupting Prism tokens', async () => {
@@ -122,7 +122,7 @@ describe('EvidenceInspector & Syntax Highlighting Suite', () => {
 
     // Verify <mark> tags highlight occurrences in code display
     const codeDisplay = screen.getByTestId('code-display');
-    expect(codeDisplay.innerHTML).toContain('<mark class="bg-amber-400/30 text-amber-200 border-b border-amber-400 font-semibold px-0.5 rounded">token</mark>');
+    expect(codeDisplay.innerHTML).toContain('<mark class="bg-warn-mark text-warn-mark-fg border-b border-warn font-semibold px-0.5 rounded">token</mark>');
 
     // Crucial: verify HTML tag attributes were NOT corrupted by the search term
     // Prism's keyword class should be intact: <span class="token keyword">def</span>, NOT <span class="<mark>token</mark> keyword">
@@ -183,7 +183,7 @@ describe('EvidenceInspector & Syntax Highlighting Suite', () => {
     fireEvent.change(searchInput, { target: { value: '[' } });
     expect(screen.getByTestId('search-match-count')).toHaveTextContent('1/1');
     const codeDisplay = screen.getByTestId('code-display');
-    expect(codeDisplay.innerHTML).toContain('<mark class="bg-amber-400/30 text-amber-200 border-b border-amber-400 font-semibold px-0.5 rounded">[</mark>');
+    expect(codeDisplay.innerHTML).toContain('<mark class="bg-warn-mark text-warn-mark-fg border-b border-warn font-semibold px-0.5 rounded">[</mark>');
 
     // Test asterisk '*' (no match, does not throw SyntaxError)
     fireEvent.change(searchInput, { target: { value: '*' } });
