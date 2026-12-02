@@ -30,6 +30,15 @@ export const VALID_SLASH_COMMANDS = [
  * - Unprefixed text binds strictly to `defaultMode` (`'search'` or `'chat'`). In `'chat'` mode,
  *   all unprefixed text routes directly to the local SLM.
  */
+function isSlashRegexLiteral(trimmed: string): boolean {
+  if (trimmed.length < 3 || !trimmed.startsWith('/') || !trimmed.endsWith('/')) {
+    return false;
+  }
+  return !/^\/(search|ask|reposearch|chat|ask-anything|overview|status|repo|help|about)(\s|$)/i.test(
+    trimmed
+  );
+}
+
 export function parseCommandInput(
   rawInput: string,
   defaultMode: InputQueryMode = 'search'
@@ -37,7 +46,7 @@ export function parseCommandInput(
   const trimmed = rawInput.trim();
   const lower = trimmed.toLowerCase();
 
-  if (trimmed.startsWith('/')) {
+  if (trimmed.startsWith('/') && !isSlashRegexLiteral(trimmed)) {
     const spaceIdx = trimmed.search(/\s/);
     const cmdToken = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
     const arg = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx).trim();
@@ -123,7 +132,7 @@ export function parseCommandInput(
 export function formatCommandSubmission(rawInput: string, activeMode: InputQueryMode): string {
   const trimmed = rawInput.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/')) {
+  if (trimmed.startsWith('/') && !isSlashRegexLiteral(trimmed)) {
     return trimmed;
   }
   return activeMode === 'chat' ? `/chat ${trimmed}` : `/search ${trimmed}`;

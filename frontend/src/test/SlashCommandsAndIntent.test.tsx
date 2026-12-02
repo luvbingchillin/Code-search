@@ -203,7 +203,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
 
       const textarea = screen.getByTestId('chat-input-textarea');
       expect(textarea.getAttribute('placeholder')).toMatch(
-        /Connect a repository for Codebase RAG/
+        /Connect a repository to search code/
       );
     });
 
@@ -223,7 +223,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       const textarea = screen.getByTestId('chat-input-textarea');
       expect(textarea).toHaveAttribute(
         'placeholder',
-        'Research psf/requests via LanceDB + AST (type / for commands)...'
+        'Search psf/requests (type / for commands)...'
       );
     });
 
@@ -338,11 +338,11 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
 
       const btn = screen.getByTestId('webllm-load-toggle-btn');
       expect(btn).toHaveTextContent('SLM:');
-      expect(btn).toHaveTextContent('Offline');
+      expect(btn).toHaveTextContent('Idle');
       expect(btn).toHaveTextContent('Load');
       expect(btn).toHaveAttribute(
         'title',
-        expect.stringContaining('Local SLM offline')
+        expect.stringContaining('Local SLM idle')
       );
     });
 

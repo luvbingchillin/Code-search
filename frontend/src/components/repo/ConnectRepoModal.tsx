@@ -15,16 +15,65 @@ import {
   FileCode,
   FolderUp,
   FolderPlus,
+  Layers,
+  Trash2,
+  Check,
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
-import { RepositoryItem } from '../../types';
+import { RepoGroup, RepositoryItem } from '../../types';
+import {
+  createRepoGroupRecord,
+  loadRepoGroups,
+  saveRepoGroups,
+} from '../../utils/repoGroups';
+
+const SUPPORTED_UPLOAD_EXTENSIONS = new Set([
+  '.py',
+  '.pyi',
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.go',
+  '.rs',
+  '.java',
+  '.md',
+  '.yml',
+  '.yaml',
+  '.toml',
+  '.json',
+  '.sql',
+  '.sh',
+]);
+
+const SPECIAL_UPLOAD_FILENAMES = new Set([
+  'dockerfile',
+  'makefile',
+  'readme',
+  'readme.md',
+  'license',
+]);
+
+function isSupportedSourceFile(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  if (SPECIAL_UPLOAD_FILENAMES.has(lower)) return true;
+  const dotIdx = lower.lastIndexOf('.');
+  if (dotIdx === -1) return false;
+  return SUPPORTED_UPLOAD_EXTENSIONS.has(lower.slice(dotIdx));
+}
 
 interface ConnectRepoModalProps {
   isOpen: boolean;
   onClose: () => void;
   activeRepoId?: string | null;
   onSelectRepo?: (repo: RepositoryItem) => void;
-  onIndexed?: (stats: { files: number; chunks: number; time: number; repoPath: string }) => void;
+  onIndexed?: (stats: { files: number; chunks: number; time: number; repoPath: string; repoId?: string }) => void;
+  initialTab?: 'existing' | 'groups' | 'add';
+  groups?: RepoGroup[];
+  activeGroupId?: string | null;
+  onCreateGroup?: (name: string, repoIds: string[]) => RepoGroup;
+  onDeleteGroup?: (groupId: string) => void;
+  onSelectGroup?: (group: RepoGroup) => void;
 }
 
 export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
@@ -33,16 +82,36 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   activeRepoId,
   onSelectRepo,
   onIndexed,
+  initialTab = 'existing',
+  groups: controlledGroups,
+  activeGroupId,
+  onCreateGroup,
+  onDeleteGroup,
+  onSelectGroup,
 }) => {
-  const [activeTab, setActiveTab] = useState<'existing' | 'add'>('existing');
+  const [activeTab, setActiveTab] = useState<'existing' | 'groups' | 'add'>(initialTab);
+  const [internalGroups, setInternalGroups] = useState<RepoGroup[]>(() => loadRepoGroups());
+  const [groupNameInput, setGroupNameInput] = useState<string>('');
+  const [selectedGroupRepoIds, setSelectedGroupRepoIds] = useState<string[]>([]);
   const [repos, setRepos] = useState<RepositoryItem[]>([]);
+
+  const effectiveGroups = controlledGroups ?? internalGroups;
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
   const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(false);
   const [reposOffline, setReposOffline] = useState<boolean>(false);
   const [retryReposTick, setRetryReposTick] = useState<number>(0);
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   // Add / Index Form State
+  const [addSourceMode, setAddSourceMode] = useState<'local' | 'github'>('local');
   const [repoPath, setRepoPath] = useState<string>('fixtures/requests');
+  const [githubUrl, setGithubUrl] = useState<string>('');
+  const [githubBranch, setGithubBranch] = useState<string>('');
   const [isIndexing, setIsIndexing] = useState<boolean>(false);
   const [indexingRepoId, setIndexingRepoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,14 +183,70 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         const rel = f.webkitRelativePath || f.name;
         const segments = rel.split(/[\\/]/);
         const isHiddenOrEnv = segments.some(
-          (seg) => seg.startsWith('.') || seg === 'node_modules' || seg === '__pycache__' || seg === 'venv'
+          (seg) =>
+            seg.startsWith('.') ||
+            seg === 'node_modules' ||
+            seg === '__pycache__' ||
+            seg === 'venv' ||
+            seg === 'dist' ||
+            seg === 'build' ||
+            seg === 'target'
         );
-        return !isHiddenOrEnv && (f.name.endsWith('.py') || f.name.endsWith('.pyi'));
+        return !isHiddenOrEnv && isSupportedSourceFile(f.name);
       });
 
       setPickedPythonFiles(pyFiles);
       setRepoPath(folderName);
       setPickedFolderInfo({ name: folderName, fileCount: fileArr.length, pyCount: pyFiles.length });
+    }
+  };
+
+  const finalizeIndexedRepo = async (
+    resp: {
+      repo_id?: string | null;
+      repo_path?: string | null;
+      indexed_files: number;
+      extracted_chunks: number;
+      elapsed_seconds: number;
+    },
+    effectiveRepoPath: string,
+    effectiveRepoName: string
+  ) => {
+    const normalizedRepoId = resp.repo_id ?? undefined;
+    const stats = {
+      files: resp.indexed_files,
+      chunks: resp.extracted_chunks,
+      time: resp.elapsed_seconds,
+      repoPath: effectiveRepoPath,
+      repoId: normalizedRepoId,
+      repoName: effectiveRepoName,
+    };
+    setSuccessStats(stats);
+    setPickedPythonFiles([]);
+
+    const refreshed = await apiClient.getRepositories();
+    setRepos(refreshed);
+
+    if (onIndexed) {
+      onIndexed(stats);
+    }
+
+    const matched: RepositoryItem = refreshed.find(
+      (r) =>
+        (resp.repo_id && r.id === resp.repo_id) ||
+        r.path.toLowerCase() === effectiveRepoPath.toLowerCase() ||
+        r.id === stats.repoName
+    ) || {
+      id: resp.repo_id || stats.repoName || 'indexed-repo',
+      name: stats.repoName || effectiveRepoPath,
+      path: effectiveRepoPath,
+      chunksCount: stats.chunks,
+      filesCount: stats.files,
+      status: 'indexed',
+    };
+
+    if (onSelectRepo) {
+      onSelectRepo(matched);
     }
   };
 
@@ -141,7 +266,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     try {
       let resp;
       let effectiveRepoPath = pathToIndex;
-      let effectiveRepoName = pathToIndex.split(/[\\/]/).pop() || pathToIndex;
+      const effectiveRepoName = pathToIndex.split(/[\\/]/).pop() || pathToIndex;
 
       if (shouldUploadPicked) {
         const payloads = await Promise.all(
@@ -153,46 +278,11 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         resp = await apiClient.indexUploadedFiles(effectiveRepoName, payloads);
         effectiveRepoPath = resp.repo_path || effectiveRepoPath;
       } else {
-        resp = await apiClient.indexRepository(pathToIndex);
+        resp = await apiClient.indexRepository(pathToIndex, { includeAllLanguages: true });
         effectiveRepoPath = resp.repo_path || pathToIndex;
       }
 
-      const stats = {
-        files: resp.indexed_files,
-        chunks: resp.extracted_chunks,
-        time: resp.elapsed_seconds,
-        repoPath: effectiveRepoPath,
-        repoName: effectiveRepoName,
-      };
-      setSuccessStats(stats);
-      setPickedPythonFiles([]);
-
-      // Refresh repos list
-      const refreshed = await apiClient.getRepositories();
-      setRepos(refreshed);
-
-      if (onIndexed) {
-        onIndexed(stats);
-      }
-
-      // Automatically select the newly indexed repository
-      const matched = refreshed.find(
-        (r) =>
-          (resp.repo_id && r.id === resp.repo_id) ||
-          r.path.toLowerCase() === effectiveRepoPath.toLowerCase() ||
-          r.id === stats.repoName
-      ) || {
-        id: resp.repo_id || stats.repoName || 'indexed-repo',
-        name: stats.repoName || effectiveRepoPath,
-        path: effectiveRepoPath,
-        chunksCount: stats.chunks,
-        filesCount: stats.files,
-        status: 'indexed',
-      };
-
-      if (onSelectRepo) {
-        onSelectRepo(matched);
-      }
+      await finalizeIndexedRepo(resp, effectiveRepoPath, effectiveRepoName);
     } catch (err: any) {
       setError(err?.message || 'Failed to index repository. Please verify the folder path.');
     } finally {
@@ -201,9 +291,85 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     }
   };
 
+  const handleGitHubIndex = async () => {
+    const urlToClone = githubUrl.trim();
+    if (!urlToClone) {
+      setError('Please enter a public GitHub repository URL or owner/repo slug.');
+      return;
+    }
+
+    setIsIndexing(true);
+    setError(null);
+    setSuccessStats(null);
+
+    try {
+      const resp = await apiClient.indexGitHubRepo(
+        urlToClone,
+        githubBranch.trim() || undefined
+      );
+      const effectiveRepoPath = resp.repo_path || urlToClone;
+      const repoLabel = resp.repo_id?.replace('__', '/') || urlToClone;
+      await finalizeIndexedRepo(resp, effectiveRepoPath, repoLabel);
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          'Failed to clone & index GitHub repository. Ensure git is installed and URL is public.'
+      );
+    } finally {
+      setIsIndexing(false);
+    }
+  };
+
   const handleOpenRepo = (repo: RepositoryItem) => {
     if (onSelectRepo) {
       onSelectRepo(repo);
+    }
+    onClose();
+  };
+
+  const handleToggleGroupRepo = (repoId: string) => {
+    setSelectedGroupRepoIds((prev) =>
+      prev.includes(repoId) ? prev.filter((id) => id !== repoId) : [...prev, repoId]
+    );
+  };
+
+  const handleCreateGroupSubmit = () => {
+    const cleanName = groupNameInput.trim();
+    if (!cleanName || selectedGroupRepoIds.length < 2) {
+      setError('Enter a group name and select at least 2 repositories.');
+      return;
+    }
+    setError(null);
+    let created: RepoGroup;
+    if (onCreateGroup) {
+      created = onCreateGroup(cleanName, selectedGroupRepoIds);
+    } else {
+      created = createRepoGroupRecord(cleanName, selectedGroupRepoIds);
+      const next = [...internalGroups, created];
+      setInternalGroups(next);
+      saveRepoGroups(next);
+    }
+    setGroupNameInput('');
+    setSelectedGroupRepoIds([]);
+    if (onSelectGroup) {
+      onSelectGroup(created);
+      onClose();
+    }
+  };
+
+  const handleDeleteGroupClick = (groupId: string) => {
+    if (onDeleteGroup) {
+      onDeleteGroup(groupId);
+    } else {
+      const next = internalGroups.filter((g) => g.id !== groupId);
+      setInternalGroups(next);
+      saveRepoGroups(next);
+    }
+  };
+
+  const handleOpenGroup = (group: RepoGroup) => {
+    if (onSelectGroup) {
+      onSelectGroup(group);
     }
     onClose();
   };
@@ -238,15 +404,12 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             <div>
               <h3
                 id="connect-repo-modal-title"
-                className="text-base font-semibold text-slate-100 font-sans flex items-center space-x-2"
+                className="text-base font-semibold text-slate-100 font-sans"
               >
-                <span>Codebase Repository Hub</span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
-                  Code Index + LanceDB
-                </span>
+                Repositories
               </h3>
               <p className="text-xs text-slate-400">
-                Open pre-indexed repositories or scan and index new Python codebases
+                Open indexed repositories, group related repos, or index a local or GitHub codebase
               </p>
             </div>
           </div>
@@ -288,6 +451,34 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               }`}
             >
               {repos.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'groups'}
+            data-testid="tab-repo-groups"
+            onClick={() => {
+              setActiveTab('groups');
+              setError(null);
+            }}
+            className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press ${
+              activeTab === 'groups'
+                ? 'bg-sky-700 text-white shadow-xs'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Repo Groups</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                activeTab === 'groups'
+                  ? 'bg-sky-800 text-white'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {effectiveGroups.length}
             </span>
           </button>
 
@@ -475,9 +666,314 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
           </div>
         )}
 
-        {/* Tab 2: Add New Repository */}
+        {/* Tab 2: Multi-Repository Groups */}
+        {activeTab === 'groups' && (
+          <div
+            data-testid="repo-groups-panel"
+            className="flex-1 flex flex-col space-y-4 overflow-y-auto pr-1 min-h-[300px]"
+          >
+            {/* Existing Groups */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">
+                  Saved Repository Groups ({effectiveGroups.length})
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Group related repos (e.g. frontend + backend) for focused multi-repo search
+                </span>
+              </div>
+
+              {effectiveGroups.length === 0 ? (
+                <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400">
+                  No repository groups yet. Combine 2 or more indexed repositories below to search across them together without noise from unrelated codebases.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {effectiveGroups.map((group) => {
+                    const isGroupActive = activeGroupId === group.id;
+                    const memberRepos = group.repoIds
+                      .map((id) => repos.find((r) => r.id === id))
+                      .filter(Boolean) as RepositoryItem[];
+                    const totalChunks = memberRepos.reduce(
+                      (sum, r) => sum + (r.chunksCount ?? r.chunks_count ?? 0),
+                      0
+                    );
+
+                    return (
+                      <div
+                        key={group.id}
+                        data-testid={`repo-group-card-${group.id}`}
+                        className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                          isGroupActive
+                            ? 'bg-sky-950/30 border-sky-500/60'
+                            : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex items-center space-x-2">
+                            <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            <span className="font-semibold text-xs text-slate-100 truncate">
+                              {group.name}
+                            </span>
+                            {isGroupActive && (
+                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-600/60">
+                                Active Group
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono text-slate-400">
+                              {group.repoIds.length} repos · {totalChunks} defs
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {group.repoIds.map((rid) => {
+                              const found = repos.find((r) => r.id === rid);
+                              return (
+                                <span
+                                  key={rid}
+                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-sky-300"
+                                >
+                                  {found?.name || rid}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center space-x-1.5 shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`open-group-btn-${group.id}`}
+                            onClick={() => handleOpenGroup(group)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center space-x-1.5 cursor-pointer emil-press ${
+                              isGroupActive
+                                ? 'bg-slate-800 text-sky-300 border border-slate-700 hover:bg-slate-700'
+                                : 'bg-sky-600 hover:bg-sky-500 text-white shadow-xs'
+                            }`}
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>{isGroupActive ? 'Active' : 'Open Group'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`delete-group-btn-${group.id}`}
+                            onClick={() => handleDeleteGroupClick(group.id)}
+                            aria-label={`Delete group ${group.name}`}
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-700/60 text-slate-400 hover:text-rose-300 transition-colors cursor-pointer"
+                            title="Delete group"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Create New Group Builder */}
+            <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-200">
+                  Create New Group
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {selectedGroupRepoIds.length} selected (min 2)
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  data-testid="group-name-input"
+                  value={groupNameInput}
+                  onChange={(e) => setGroupNameInput(e.target.value)}
+                  placeholder="Group name (e.g. Full-Stack App, HTTP Clients)"
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  data-testid="create-group-btn"
+                  onClick={handleCreateGroupSubmit}
+                  disabled={!groupNameInput.trim() || selectedGroupRepoIds.length < 2}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center space-x-1.5 shrink-0 transition-colors ${
+                    !groupNameInput.trim() || selectedGroupRepoIds.length < 2
+                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer emil-press'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create &amp; Open Group</span>
+                </button>
+              </div>
+
+              {repos.length < 2 ? (
+                <p className="text-[11px] text-amber-300/90">
+                  Index at least 2 repositories first (in &ldquo;Add New Repository&rdquo;) to build a multi-repo group.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                  {repos.map((repo) => {
+                    const checked = selectedGroupRepoIds.includes(repo.id);
+                    return (
+                      <button
+                        key={repo.id}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        data-testid={`group-repo-checkbox-${repo.id}`}
+                        onClick={() => handleToggleGroupRepo(repo.id)}
+                        className={`p-2 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          checked
+                            ? 'bg-sky-950/50 border-sky-500/60 text-sky-200'
+                            : 'bg-slate-900/70 border-slate-800 hover:border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{repo.name}</div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {repo.chunksCount ?? repo.chunks_count ?? 0} defs
+                          </div>
+                        </div>
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                            checked
+                              ? 'bg-sky-500 border-sky-400 text-slate-950'
+                              : 'border-slate-600 bg-slate-950'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {error && (
+                <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/60 flex items-center space-x-2 text-xs text-rose-300">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Add New Repository */}
         {activeTab === 'add' && (
           <div className="flex-1 flex flex-col space-y-4 overflow-y-auto pr-1">
+            {/* Source Mode Switcher: Local Directory vs Clone Public GitHub Repo */}
+            <div
+              data-testid="add-source-mode-toggle"
+              className="flex items-center space-x-1 p-1 rounded-lg bg-slate-950 border border-slate-800 self-start"
+            >
+              <button
+                type="button"
+                data-testid="source-mode-local-btn"
+                onClick={() => {
+                  setAddSourceMode('local');
+                  setError(null);
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-medium flex items-center space-x-1.5 transition-colors cursor-pointer ${
+                  addSourceMode === 'local'
+                    ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                <FolderCode className="w-3.5 h-3.5" />
+                <span>Local Path / Folder</span>
+              </button>
+              <button
+                type="button"
+                data-testid="source-mode-github-btn"
+                onClick={() => {
+                  setAddSourceMode('github');
+                  setError(null);
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-medium flex items-center space-x-1.5 transition-colors cursor-pointer ${
+                  addSourceMode === 'github'
+                    ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                <FolderGit2 className="w-3.5 h-3.5" />
+                <span>Clone GitHub URL</span>
+              </button>
+            </div>
+
+            {addSourceMode === 'github' ? (
+              <div className="space-y-3" data-testid="github-clone-panel">
+                <div className="space-y-2">
+                  <label htmlFor="github-url-input" className="text-xs font-medium text-slate-300 block">
+                    Public GitHub URL or <code className="font-mono text-sky-300">owner/repo</code>:
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="github-url-input"
+                      type="text"
+                      data-testid="github-url-input"
+                      value={githubUrl}
+                      onChange={(e) => setGithubUrl(e.target.value)}
+                      placeholder="https://github.com/psf/requests or psf/requests"
+                      disabled={isIndexing}
+                      className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
+                    />
+                    <input
+                      type="text"
+                      data-testid="github-branch-input"
+                      value={githubBranch}
+                      onChange={(e) => setGithubBranch(e.target.value)}
+                      placeholder="Branch/tag (optional)"
+                      disabled={isIndexing}
+                      className="sm:w-40 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      data-testid="trigger-github-index-btn"
+                      onClick={handleGitHubIndex}
+                      disabled={isIndexing || !githubUrl.trim()}
+                      className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors shadow-sm flex items-center justify-center space-x-1.5 shrink-0 ${
+                        isIndexing || !githubUrl.trim()
+                          ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          : 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
+                      }`}
+                    >
+                      {isIndexing ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Cloning...</span>
+                        </>
+                      ) : (
+                        <>
+                          <FolderGit2 className="w-3.5 h-3.5" />
+                          <span>Clone &amp; Index</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                  <span>Quick OSS examples:</span>
+                  {['psf/requests', 'pallets/click', 'encode/httpx'].map((slug) => (
+                    <button
+                      key={slug}
+                      type="button"
+                      onClick={() => setGithubUrl(slug)}
+                      className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 hover:border-sky-500/50 text-sky-300 font-mono cursor-pointer transition-colors"
+                    >
+                      {slug}
+                    </button>
+                  ))}
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Performs a shallow <code className="font-mono text-slate-300">git clone --depth 1</code> into your local workspace and indexes Python code structure plus TypeScript, JavaScript, Go, Rust, Markdown, YAML, JSON, and SQL files for fast local search.
+                </p>
+              </div>
+            ) : (
+              <>
             {/* Hidden Native Directory Picker */}
             <input
               type="file"
@@ -519,9 +1015,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                     setPickedFolderInfo(null);
                     setPickedPythonFiles([]);
                   }}
-                  placeholder="e.g. fixtures/requests or C:/repos/my-python-app"
+                  placeholder="e.g. fixtures/requests or C:/repos/my-oss-project"
                   disabled={isIndexing}
-                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
+                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-hidden focus:border-sky-500 disabled:opacity-50"
                 />
                 <button
                   type="button"
@@ -565,11 +1061,11 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   <span>
                     {pickedFolderInfo.pyCount === 0 ? (
                       <>
-                        Selected <strong className="font-mono text-white">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.fileCount} files), but no Python (<code className="font-mono">.py</code>) source files were found.
+                        Selected <strong className="font-mono text-white">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.fileCount} files), but no supported source or documentation files were found.
                       </>
                     ) : (
                       <>
-                        Selected via File Explorer: <strong className="font-mono text-white">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.pyCount} Python files ready to upload &amp; index locally).
+                        Selected via File Explorer: <strong className="font-mono text-white">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.pyCount} source/doc files ready to upload &amp; index locally).
                       </>
                     )}
                   </span>
@@ -624,13 +1120,15 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                 </button>
               </div>
             </div>
+              </>
+            )}
 
             {/* Indexing Feedback */}
             {isIndexing && (
               <div className="p-3.5 rounded-xl bg-sky-950/40 border border-sky-800/60 flex items-center space-x-2.5 text-xs text-sky-300">
                 <Loader2 className="w-4 h-4 animate-spin text-sky-400 shrink-0" />
                 <span>
-                  Scanning directory, extracting complete function/class nodes via Tree-sitter, and persisting vectors into LanceDB...
+                  Scanning directory, indexing functions, classes, and source files locally...
                 </span>
               </div>
             )}
@@ -667,7 +1165,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         {/* Footer */}
         <div className="pt-3 flex justify-between items-center border-t border-slate-800 text-xs">
           <span className="text-[11px] text-slate-400 font-mono">
-            {repos.length} repositories registered · 100% local indexing (zero cloud upload)
+            {repos.length} {repos.length === 1 ? 'repository' : 'repositories'}
           </span>
           <button
             type="button"

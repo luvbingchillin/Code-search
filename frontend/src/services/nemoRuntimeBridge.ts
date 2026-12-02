@@ -232,22 +232,12 @@ export function createDeterministicSummaryAdapter(
       return { content: JSON.stringify({ answer }), toolCalls: [] };
     },
     async *stream(request: ModelRequest): AsyncIterable<ModelStreamChunk> {
-      const answer = runSummary();
-      const words = answer.split(/(\s+)/);
-      let chunkBuf = '';
-      for (const piece of words) {
-        if (request.signal?.aborted) {
-          throw new DOMException('Cancelled by user', 'AbortError');
-        }
-        chunkBuf += piece;
-        if (chunkBuf.length >= 32) {
-          yield { kind: 'delta', channel: 'assistant', text: chunkBuf };
-          chunkBuf = '';
-          await new Promise((r) => setTimeout(r, 2));
-        }
+      if (request.signal?.aborted) {
+        throw new DOMException('Cancelled by user', 'AbortError');
       }
-      if (chunkBuf) {
-        yield { kind: 'delta', channel: 'assistant', text: chunkBuf };
+      const answer = runSummary();
+      if (answer) {
+        yield { kind: 'delta', channel: 'assistant', text: answer };
       }
       yield {
         kind: 'completed',

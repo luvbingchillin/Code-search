@@ -41,6 +41,52 @@ const isTestEnv =
 export interface UseWebLLMOptions {
   initialModel?: string;
   autoInit?: boolean;
+  /** Automatically unload WebGPU weights after inactivity (ms). Defaults to 15 min in browser, 0 in tests. */
+  idleUnloadMs?: number;
+}
+
+const DEFAULT_IDLE_UNLOAD_MS = 15 * 60 * 1000;
+
+function pickBestLightModel(
+  catalog: readonly WebLlmModelInfo[],
+  report: DeviceCapabilityReport
+): string {
+  const needsF32 = report.webgpu.shaderF16Supported === false;
+  if (needsF32) {
+    const q4f32Match =
+      catalog.find((m) => m.modelId.includes('Qwen2.5-Coder-0.5B') && m.modelId.includes('q4f32')) ||
+      catalog.find((m) => m.modelId.includes('Qwen2.5-Coder-1.5B') && m.modelId.includes('q4f32')) ||
+      catalog.find((m) => !m.requiredFeatures?.includes('shader-f16'));
+    if (q4f32Match) return q4f32Match.modelId;
+  }
+  return TURBO_MODEL;
+}
+
+function shouldAutoDowngradeToTurbo(
+  report: DeviceCapabilityReport,
+  catalog: readonly WebLlmModelInfo[],
+  cachedSet: ReadonlySet<string>
+): boolean {
+  if (report.webgpu.shaderF16Supported === false) {
+    return true;
+  }
+  const precisionFit = computeModelFit(PRECISION_MODEL, catalog, report, cachedSet);
+  if (
+    precisionFit &&
+    (precisionFit.category === 'oversized_vram' ||
+      precisionFit.category === 'buffer_limit' ||
+      precisionFit.category === 'missing_feature')
+  ) {
+    return true;
+  }
+  const mem =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      : undefined;
+  if (typeof mem === 'number' && mem <= 4) {
+    return true;
+  }
+  return false;
 }
 
 export function checkWebGPUSupport(): { supported: boolean; reason?: string } {
@@ -119,10 +165,13 @@ export function useWebLLM(
     typeof initialModelOrOptions === 'string'
       ? initialModelOrOptions
       : initialModelOrOptions?.initialModel;
+  const hasExplicitOrStoredModelRef = useRef<boolean | null>(null);
   const resolvedInitialModelRef = useRef<string | null>(null);
   if (resolvedInitialModelRef.current === null) {
+    const storedModel = readStoredSelectedModel();
+    hasExplicitOrStoredModelRef.current = Boolean(explicitlyProvidedInitial || storedModel);
     resolvedInitialModelRef.current =
-      explicitlyProvidedInitial ?? readStoredSelectedModel() ?? DEFAULT_MODEL;
+      explicitlyProvidedInitial ?? storedModel ?? DEFAULT_MODEL;
   }
   const initialModel = resolvedInitialModelRef.current;
 
@@ -130,6 +179,13 @@ export function useWebLLM(
     typeof initialModelOrOptions === 'object'
       ? Boolean(initialModelOrOptions?.autoInit)
       : Boolean(legacyOptions?.autoInit);
+
+  const idleUnloadMs =
+    typeof initialModelOrOptions === 'object' && initialModelOrOptions?.idleUnloadMs !== undefined
+      ? initialModelOrOptions.idleUnloadMs
+      : isTestEnv
+      ? 0
+      : DEFAULT_IDLE_UNLOAD_MS;
 
   const [status, setStatus] = useState<WebLLMLoadingStatus>('unloaded');
   const [progress, setProgress] = useState<number>(0);
@@ -157,6 +213,8 @@ export function useWebLLM(
   modelsRef.current = models;
   const cachedModelsRef = useRef<readonly string[]>([]);
   cachedModelsRef.current = cachedModels;
+  const lastProgressCommitRef = useRef<{ time: number; pct: number }>({ time: 0, pct: -1 });
+  const idleUnloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isWebGPUSupported = checkWebGPUSupport().supported;
 
@@ -186,8 +244,18 @@ export function useWebLLM(
       onProgress: (report) => {
         const pct =
           report.progress <= 1 ? Math.round(report.progress * 100) : Math.round(report.progress);
-        setProgress(pct);
-        setProgressText(report.text);
+        const now = Date.now();
+        const prev = lastProgressCommitRef.current;
+        if (
+          pct === 100 ||
+          pct === 0 ||
+          Math.abs(pct - prev.pct) >= 2 ||
+          now - prev.time >= 120
+        ) {
+          lastProgressCommitRef.current = { time: now, pct };
+          setProgress(pct);
+          setProgressText(report.text);
+        }
       },
     }).then((session) => {
       sessionRef.current = session;
@@ -264,6 +332,46 @@ export function useWebLLM(
     [deviceCapabilities]
   );
 
+  const unload = useCallback(async (reasonText?: string) => {
+    if (idleUnloadTimerRef.current) {
+      clearTimeout(idleUnloadTimerRef.current);
+      idleUnloadTimerRef.current = null;
+    }
+    isInterruptedRef.current = true;
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    isLoadedRef.current = false;
+    setActiveAdapter(null);
+
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    if (session) {
+      try {
+        await session.dispose();
+      } catch {
+        // Ignore dispose error
+      }
+    }
+    updateStatus('unloaded');
+    setProgress(0);
+    setProgressText(typeof reasonText === 'string' ? reasonText : 'WebLLM Engine unloaded');
+    setError(null);
+    setClassifiedError(null);
+  }, [updateStatus]);
+
+  const touchIdleUnloadTimer = useCallback(() => {
+    if (idleUnloadTimerRef.current) {
+      clearTimeout(idleUnloadTimerRef.current);
+      idleUnloadTimerRef.current = null;
+    }
+    if (idleUnloadMs <= 0) return;
+    idleUnloadTimerRef.current = setTimeout(() => {
+      if (isLoadedRef.current && statusRef.current === 'ready') {
+        void unload('Unloaded after idle timeout to free GPU VRAM');
+      }
+    }, idleUnloadMs);
+  }, [idleUnloadMs, unload]);
+
   const runWarmupIfNeeded = useCallback(async (session: WebLlmSession) => {
     if (isTestEnv) return;
     try {
@@ -325,6 +433,7 @@ export function useWebLLM(
         setProgress(100);
         setProgressText(`WebLLM ready: ${targetModel}`);
         setActiveAdapter(session.adapter);
+        touchIdleUnloadTimer();
 
         void syncCacheAndStorage(session, targetModel);
         void runWarmupIfNeeded(session);
@@ -345,7 +454,7 @@ export function useWebLLM(
         }
       }
     },
-    [ensureSession, runWarmupIfNeeded, syncCacheAndStorage, updateStatus]
+    [ensureSession, runWarmupIfNeeded, syncCacheAndStorage, touchIdleUnloadTimer, updateStatus]
   );
 
   const loadModel = useCallback(
@@ -405,6 +514,20 @@ export function useWebLLM(
         .then((report) => {
           if (cancelled) return;
           setDeviceCapabilities(report);
+          if (
+            !hasExplicitOrStoredModelRef.current &&
+            !autoInit &&
+            statusRef.current === 'unloaded' &&
+            !loadAbortRef.current &&
+            shouldAutoDowngradeToTurbo(report, modelsRef.current, new Set(cachedModelsRef.current))
+          ) {
+            const lightModel = pickBestLightModel(modelsRef.current, report);
+            if (lightModel !== currentModelRef.current) {
+              currentModelRef.current = lightModel;
+              setCurrentModel(lightModel);
+              setProgressText(`Auto-selected ${lightModel} for constrained GPU/RAM`);
+            }
+          }
         })
         .catch(() => {
           // Best-effort hardware probe
@@ -432,9 +555,13 @@ export function useWebLLM(
     setModelFit(computeModelFit(currentModel, models, deviceCapabilities, cachedSet));
   }, [deviceCapabilities, currentModel, models, cachedModels, status]);
 
-  // Cleanup active worker/session on hook unmount
+  // Cleanup active worker/session & idle timer on hook unmount
   useEffect(() => {
     return () => {
+      if (idleUnloadTimerRef.current) {
+        clearTimeout(idleUnloadTimerRef.current);
+        idleUnloadTimerRef.current = null;
+      }
       loadAbortRef.current?.abort();
       const s = sessionRef.current;
       sessionRef.current = null;
@@ -525,12 +652,14 @@ export function useWebLLM(
 
         if (isLoadedRef.current) {
           updateStatus('ready');
+          touchIdleUnloadTimer();
         }
         return lastCleanAccumulated;
       } catch (err: any) {
         if (isInterruptedRef.current) {
           if (isLoadedRef.current) {
             updateStatus('ready');
+            touchIdleUnloadTimer();
           }
           return lastCleanAccumulated;
         }
@@ -542,7 +671,7 @@ export function useWebLLM(
         throw err;
       }
     },
-    [updateStatus]
+    [touchIdleUnloadTimer, updateStatus]
   );
 
   const generateStream = useCallback(
@@ -568,27 +697,6 @@ export function useWebLLM(
     if (isLoadedRef.current) {
       updateStatus('ready');
     }
-  }, [updateStatus]);
-
-  const unload = useCallback(async () => {
-    isInterruptedRef.current = true;
-    loadAbortRef.current?.abort();
-    loadAbortRef.current = null;
-    isLoadedRef.current = false;
-    setActiveAdapter(null);
-
-    if (sessionRef.current) {
-      try {
-        await sessionRef.current.dispose();
-      } catch {
-        // Ignore dispose error
-      }
-    }
-    updateStatus('unloaded');
-    setProgress(0);
-    setProgressText('WebLLM Engine unloaded');
-    setError(null);
-    setClassifiedError(null);
   }, [updateStatus]);
 
   const deleteModelCache = useCallback(
@@ -635,6 +743,7 @@ export function useWebLLM(
         }
         const prepared = unwrapWebLLMSynthesisRequest(request);
         const res = await base.complete(prepared);
+        touchIdleUnloadTimer();
         return {
           ...res,
           content: sanitizeJsonOrText(res.content),
@@ -675,10 +784,11 @@ export function useWebLLM(
             yield chunk;
           }
         }
+        touchIdleUnloadTimer();
       },
     };
     return adapter;
-  }, []);
+  }, [touchIdleUnloadTimer]);
 
   return {
     status,

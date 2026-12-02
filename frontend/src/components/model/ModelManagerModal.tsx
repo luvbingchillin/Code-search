@@ -431,15 +431,12 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             <div>
               <h3
                 id="model-manager-modal-title"
-                className="text-base font-semibold text-slate-100 font-sans flex flex-wrap items-center gap-2"
+                className="text-base font-semibold text-slate-100 font-sans"
               >
-                <span>Edge SLM Model Manager</span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-sky-300 border border-slate-700">
-                  @nemoir/web-runtime
-                </span>
+                Local AI Models
               </h3>
               <p className="text-xs text-slate-400">
-                Select, cache, and switch local WebGPU language models inside a dedicated Web Worker
+                Download, cache, and switch models running on your browser GPU
               </p>
             </div>
           </div>
@@ -603,8 +600,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
               {cachedEntries.length > 0 && (
                 <section data-testid="model-group-cached" className="space-y-2">
                   <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-emerald-300">
-                    <span>Cached Locally ({cachedEntries.length})</span>
-                    <span className="text-slate-400">Instant startup</span>
+                    <span>Cached ({cachedEntries.length})</span>
                   </div>
                   <div className="space-y-2">
                     {cachedEntries.map((item) => renderModelRow(item, true))}
@@ -618,9 +614,8 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                     <span>
                       {showAllModels
                         ? `Available Models (${availableEntries.length})`
-                        : `Curated Coding SLMs (${availableEntries.length})`}
+                        : `Recommended Models (${availableEntries.length})`}
                     </span>
-                    <span>100% local download</span>
                   </div>
                   <div className="space-y-2">
                     {availableEntries.map((item) => renderModelRow(item, false))}

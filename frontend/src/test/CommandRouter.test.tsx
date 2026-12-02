@@ -113,7 +113,7 @@ describe('Deterministic Slash-Command Routing & Mode Pill Suite', () => {
       expect(chatPill).toHaveTextContent('General');
       expect(textarea).toHaveAttribute(
         'placeholder',
-        'Ask General Chat (multi-turn local SLM, no repo lookup)...'
+        'Ask General Chat (local AI model, no repo lookup)...'
       );
       expect(sendBtn).toHaveTextContent('Ask AI');
 
@@ -257,7 +257,7 @@ describe('Deterministic Slash-Command Routing & Mode Pill Suite', () => {
         />
       );
       expect(screen.getByTestId('message-mode-badge')).toHaveTextContent('Codebase AST · No Match');
-      expect(screen.getByTestId('ast-search-upgrade-bar')).toHaveTextContent('No local SLM loaded');
+      expect(screen.getByTestId('ast-search-upgrade-bar')).toHaveTextContent('Local AI model not loaded');
 
       rerender(
         <ResearchFeed

@@ -366,7 +366,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
             ))}
           </div>
         ) : (
-          <div className="text-[11px] text-slate-500 italic">
+          <div className="text-[11px] text-slate-400 italic">
             {hasRelationships
               ? 'Entrypoint / no internal repo callers indexed'
               : 'No internal repo callers indexed'}
@@ -392,7 +392,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                     className="px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-700/60 text-[11px] font-mono inline-flex items-center space-x-1 cursor-default select-none"
                   >
                     <span>{call}</span>
-                    <span className="text-[9px] text-slate-500 font-sans tracking-wide">built-in</span>
+                    <span className="text-[10px] text-slate-400 font-sans tracking-wide">built-in</span>
                   </span>
                 );
               }
@@ -431,7 +431,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                   : `File Imports (${unusedFileImports.length}):`}
               </span>
               {usedImports.length === 0 && (
-                <span className="text-[10px] text-slate-500 italic ml-1">
+                <span className="text-[11px] text-slate-400 italic ml-1">
                   (module-level)
                 </span>
               )}

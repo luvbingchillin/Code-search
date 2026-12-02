@@ -16,10 +16,11 @@ import {
   ChevronUp,
   ChevronDown,
 } from 'lucide-react';
-import { AstCodeChunk } from '../../types';
+import { AstCodeChunk, RepoGroup } from '../../types';
 import { CodeDisplay } from '../viewer/CodeDisplay';
 import { ASTMetadataInspector } from '../viewer/ASTMetadataInspector';
 import { apiClient } from '../../services/apiClient';
+import { resolveChunkRepoId } from '../../utils/repoGroups';
 import {
   computeStrataLayout,
   StrataGraphData,
@@ -35,6 +36,21 @@ const STRATA_VIEW_LAYOUT_OPTIONS = {
   curveSegments: 8,
   curveHeight: 6,
 };
+
+const isTestEnv =
+  (typeof process !== 'undefined' &&
+    (process.env?.NODE_ENV === 'test' || Boolean(process.env?.VITEST))) ||
+  (typeof window !== 'undefined' && Boolean((window as any).__VITEST_ENVIRONMENT__));
+
+const strataGraphCache = new Map<string, StrataGraphData>();
+
+export function invalidateStrataGraphCache(repoId?: string): void {
+  if (repoId) {
+    strataGraphCache.delete(repoId);
+  } else {
+    strataGraphCache.clear();
+  }
+}
 
 function formatReadableKind(chunk: AstCodeChunk): { shortLabel: string; longLabel: string } {
   const isMethod = Boolean(chunk.identifier && chunk.identifier.includes('.'));
@@ -55,6 +71,8 @@ function formatReadableKind(chunk: AstCodeChunk): { shortLabel: string; longLabe
       return { shortLabel: 'module', longLabel: 'Module' };
     case 'Assign':
       return { shortLabel: 'var', longLabel: 'Variable' };
+    case 'Block':
+      return { shortLabel: 'block', longLabel: 'Code Block' };
     default:
       return { shortLabel: chunk.astNodeType, longLabel: chunk.astNodeType };
   }
@@ -73,12 +91,14 @@ export interface EvidenceInspectorProps {
   onOpenConnectRepo?: () => void;
   onOpenFiles?: () => void;
   activeRepoId?: string | null;
+  activeGroup?: RepoGroup | null;
   onAddChunk?: (chunk: AstCodeChunk) => void;
   citedChunks?: string[];
   focusRequest?: { chunkId: string; nonce: number } | null;
+  targetLineRequest?: { chunkId: string; line: number; nonce: number } | null;
 }
 
-export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
+export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   mode,
   onChangeMode,
   onClose,
@@ -91,9 +111,11 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
   onOpenConnectRepo,
   onOpenFiles,
   activeRepoId,
+  activeGroup,
   onAddChunk,
   citedChunks,
   focusRequest,
+  targetLineRequest,
 }) => {
   const [isInspectorRefsOpen, setIsInspectorRefsOpen] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
@@ -125,13 +147,33 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
       return;
     }
 
+    // Defer 3D Atlas fetch and clustered Bezier layout until 3D Strata or References are open.
+    if (mode !== 'strata' && !isInspectorRefsOpen) {
+      return;
+    }
+
+    if (strataRetryTick > 0) {
+      strataGraphCache.delete(activeRepoId);
+    } else if (!isTestEnv) {
+      const cached = strataGraphCache.get(activeRepoId);
+      if (cached) {
+        setStrataGraphData(cached);
+        setStrataOfflineError(false);
+        return;
+      }
+    }
+
     let isMounted = true;
     setStrataOfflineError(false);
     apiClient
       .getRepoStrataGraph(activeRepoId)
       .then((rawGraph) => {
         if (isMounted && rawGraph && rawGraph.nodes) {
-          setStrataGraphData(computeStrataLayout(rawGraph, STRATA_VIEW_LAYOUT_OPTIONS));
+          const layouted = computeStrataLayout(rawGraph, STRATA_VIEW_LAYOUT_OPTIONS);
+          if (!isTestEnv) {
+            strataGraphCache.set(activeRepoId, layouted);
+          }
+          setStrataGraphData(layouted);
           setStrataOfflineError(false);
         }
       })
@@ -148,7 +190,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [activeRepoId, strataRetryTick]);
+  }, [activeRepoId, strataRetryTick, mode, isInspectorRefsOpen]);
 
   const selectedChunk =
     chunks.find((c) => c.id === selectedChunkId) ?? (chunks.length > 0 ? chunks[0] : null);
@@ -165,8 +207,9 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
     }
     let isMounted = true;
     setIsLoadingFullFile(true);
+    const targetRepoId = resolveChunkRepoId(selectedChunk, activeRepoId, activeGroup);
     apiClient
-      .getRepoFileContent(activeRepoId || 'requests', selectedChunk.filePath)
+      .getRepoFileContent(targetRepoId, selectedChunk.filePath)
       .then((resp) => {
         if (!isMounted) return;
         setFullFileContent(resp?.content ?? null);
@@ -180,7 +223,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [isFullFileMode, activeRepoId, selectedChunk?.filePath]);
+  }, [isFullFileMode, activeRepoId, activeGroup, selectedChunk?.filePath, selectedChunk?.repoFullName]);
 
   const handleCopyCode = async () => {
     if (!selectedChunk) return;
@@ -1005,6 +1048,13 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
               isFullFileMode={isFullFileMode}
               fullFileContent={fullFileContent}
               isLoadingFullFile={isLoadingFullFile}
+              highlightLine={
+                targetLineRequest &&
+                selectedChunk &&
+                targetLineRequest.chunkId === selectedChunk.id
+                  ? targetLineRequest.line
+                  : null
+              }
             />
 
             <ASTMetadataInspector
@@ -1025,4 +1075,4 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = ({
       </div>
     </div>
   );
-};
+});

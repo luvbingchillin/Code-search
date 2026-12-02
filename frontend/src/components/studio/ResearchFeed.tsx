@@ -22,10 +22,12 @@ import {
   AgentStatus,
   AstCodeChunk,
   ChatMessage,
+  RepoGroup,
   RepositoryItem,
   WebLLMLoadingStatus,
 } from '../../types';
 import { RepoBriefing } from './RepoBriefing';
+import { SearchHitCards } from './SearchHitCards';
 
 export interface ResearchFeedProps {
   messages: ChatMessage[];
@@ -33,10 +35,12 @@ export interface ResearchFeedProps {
   status: AgentStatus;
   streamingTokens?: string;
   activeRepo?: RepositoryItem | null;
+  activeGroup?: RepoGroup | null;
   webLLMStatus?: WebLLMLoadingStatus;
   selectedModelLabel?: string;
   traceAvailable?: boolean;
   onSelectChunk: (chunkId: string) => void;
+  onSelectChunkLine?: (chunkId: string, lineNumber?: number) => void;
   onSelectPrompt: (query: string) => void;
   onCancel?: () => void;
   onOpenConnectRepo: () => void;
@@ -46,7 +50,7 @@ export interface ResearchFeedProps {
   onOpenTraceAudit?: () => void;
 }
 
-const CodeBlock: React.FC<{ code: string; language?: string }> = ({
+const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
   code,
   language = 'python',
 }) => {
@@ -118,7 +122,7 @@ const CodeBlock: React.FC<{ code: string; language?: string }> = ({
       </div>
     </div>
   );
-};
+});
 
 function renderFormattedInlineText(
   text: string,
@@ -178,7 +182,7 @@ const MarkdownAnswerContent: React.FC<{
   content: string;
   symbolMap?: Map<string, string>;
   onSelectChunk?: (chunkId: string) => void;
-}> = ({ content, symbolMap, onSelectChunk }) => {
+}> = React.memo(({ content, symbolMap, onSelectChunk }) => {
   const parts = content.split(/(```[\s\S]*?```)/g);
 
   return (
@@ -268,7 +272,7 @@ const MarkdownAnswerContent: React.FC<{
       })}
     </div>
   );
-};
+});
 
 function formatPromptDisplay(rawContent: string): {
   modeBadge: 'Codebase' | 'General' | 'Command';
@@ -293,16 +297,18 @@ function formatPromptDisplay(rawContent: string): {
   return { modeBadge: 'Codebase', displayText: trimmed };
 }
 
-export const ResearchFeed: React.FC<ResearchFeedProps> = ({
+export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   messages,
   chunks,
   status,
   streamingTokens: _streamingTokens,
   activeRepo,
+  activeGroup,
   webLLMStatus = 'unloaded',
   selectedModelLabel = 'Qwen 1.5B',
   traceAvailable = false,
   onSelectChunk,
+  onSelectChunkLine,
   onSelectPrompt,
   onCancel,
   onOpenConnectRepo,
@@ -344,6 +350,31 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
   );
 
   const visibleMessages = showBriefing ? [] : messages;
+  const lastUpgradeEligibleId = useMemo(() => {
+    for (let i = visibleMessages.length - 1; i >= 0; i--) {
+      const m = visibleMessages[i];
+      if (
+        m.role === 'assistant' &&
+        (m.synthesisMode === 'ast-search' ||
+          m.synthesisMode === 'no-match' ||
+          (m.synthesisMode === 'chat' && !m.modelLabel))
+      ) {
+        return m.id;
+      }
+    }
+    return null;
+  }, [visibleMessages]);
+  const hasSearchHits = visibleMessages.some(
+    (m) => Array.isArray(m.searchHits) && m.searchHits.length > 0
+  );
+
+  const handleSelectHit = (chunkId: string, lineNumber?: number) => {
+    if (onSelectChunkLine) {
+      onSelectChunkLine(chunkId, lineNumber);
+    } else {
+      onSelectChunk(chunkId);
+    }
+  };
 
   return (
     <div
@@ -356,6 +387,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
       {showBriefing && (
         <RepoBriefing
           activeRepo={activeRepo}
+          activeGroup={activeGroup}
           webLLMStatus={webLLMStatus}
           selectedModelLabel={selectedModelLabel}
           onSelectPrompt={onSelectPrompt}
@@ -368,7 +400,11 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
       )}
 
       {(visibleMessages.length > 0 || isBusy) && (
-        <div className="w-full max-w-[68ch] mx-auto py-6 space-y-8">
+        <div
+          className={`w-full ${
+            hasSearchHits ? 'max-w-4xl' : 'max-w-[68ch]'
+          } mx-auto py-6 space-y-8`}
+        >
           {visibleMessages.map((msg) => {
             if (msg.role === 'user') {
               const { modeBadge, displayText } = formatPromptDisplay(msg.content);
@@ -460,9 +496,24 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
                   )}
                 </div>
 
-                {/* Source Evidence Cards (placed prominently like Perplexity/NotebookLM citations) */}
-                {msg.citedChunks && msg.citedChunks.length > 0 && (
-                  <div data-testid="source-evidence-strip" className="space-y-1.5">
+                {/* Ranked Search Hit Cards (for ast-search, prioritize scannable hits above summary) */}
+                {msg.searchHits &&
+                  msg.searchHits.length > 0 &&
+                  msg.synthesisMode === 'ast-search' && (
+                    <SearchHitCards
+                      hits={msg.searchHits}
+                      matcher={msg.searchMatcher}
+                      scope={msg.searchScope}
+                      groupName={msg.searchGroupName}
+                      onSelectHit={handleSelectHit}
+                    />
+                  )}
+
+                {/* Source Evidence Cards (when searchHits are absent, e.g. manifest/cited-only replies) */}
+                {(!msg.searchHits || msg.searchHits.length === 0) &&
+                  msg.citedChunks &&
+                  msg.citedChunks.length > 0 && (
+                  <div data-testid="source-evidence-strip" className="space-y-1.5 max-w-[68ch]">
                     <div className="text-xs font-medium text-slate-400 flex items-center space-x-1.5">
                       <Code2 className="w-3.5 h-3.5 text-sky-400" />
                       <span>Sources ({msg.citedChunks.length})</span>
@@ -510,12 +561,48 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
                   </div>
                 )}
 
-                {/* Answer Body */}
-                <MarkdownAnswerContent
-                  content={msg.content}
-                  symbolMap={symbolMap}
-                  onSelectChunk={onSelectChunk}
-                />
+                {/* Answer Body (collapse redundant deterministic text list when SearchHitCards are already shown) */}
+                {msg.synthesisMode === 'ast-search' &&
+                msg.searchHits &&
+                msg.searchHits.length > 0 ? (
+                  <details
+                    data-testid="ast-summary-details"
+                    className="rounded-xl bg-[#0c111d] border border-slate-800/70 px-3 py-2 text-xs max-w-[68ch]"
+                  >
+                    <summary className="cursor-pointer text-slate-400 hover:text-slate-200 select-none flex items-center justify-between">
+                      <span>Text summary</span>
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    </summary>
+                    <div className="mt-2 pt-2 border-t border-slate-800/70">
+                      <MarkdownAnswerContent
+                        content={msg.content}
+                        symbolMap={symbolMap}
+                        onSelectChunk={onSelectChunk}
+                      />
+                    </div>
+                  </details>
+                ) : (
+                  <div className="max-w-[68ch]">
+                    <MarkdownAnswerContent
+                      content={msg.content}
+                      symbolMap={symbolMap}
+                      onSelectChunk={onSelectChunk}
+                    />
+                  </div>
+                )}
+
+                {/* Ranked Search Hit Cards (for hybrid SLM RAG, display supporting hits below AI answer) */}
+                {msg.searchHits &&
+                  msg.searchHits.length > 0 &&
+                  msg.synthesisMode !== 'ast-search' && (
+                    <SearchHitCards
+                      hits={msg.searchHits}
+                      matcher={msg.searchMatcher}
+                      scope={msg.searchScope}
+                      groupName={msg.searchGroupName}
+                      onSelectHit={handleSelectHit}
+                    />
+                  )}
 
                 {/* Optional Reasoning Steps Accordion */}
                 {msg.thoughts && msg.thoughts.length > 0 && (
@@ -538,10 +625,8 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
                   </details>
                 )}
 
-                {/* Explicit Mode Reminder & 1-Click SLM Load Strip when no SLM is active */}
-                {(msg.synthesisMode === 'ast-search' ||
-                  msg.synthesisMode === 'no-match' ||
-                  (msg.synthesisMode === 'chat' && !msg.modelLabel)) &&
+                {/* Explicit Mode Reminder & 1-Click SLM Load Strip (shown once on the latest eligible reply) */}
+                {msg.id === lastUpgradeEligibleId &&
                   webLLMStatus === 'unloaded' &&
                   onLoadWebLLM && (
                     <div
@@ -550,10 +635,10 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
                     >
                       <span>
                         {msg.synthesisMode === 'chat'
-                          ? 'No local SLM loaded — load one to use General Chat'
+                          ? 'Local AI model not loaded — load one to use General Chat'
                           : msg.synthesisMode === 'no-match'
-                          ? 'No local SLM loaded (AST lookup only) — load one for AI synthesis or General Chat'
-                          : 'No local SLM loaded — showing deterministic AST results'}
+                          ? 'Local AI model not loaded — load one for AI explanations or General Chat'
+                          : 'Local AI model not loaded — showing direct code search matches'}
                       </span>
                       <button
                         type="button"
@@ -582,14 +667,15 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
                 {/* Quiet Execution Metadata Footer (Latency, Retrieved Count, Audit Trace Trigger) */}
                 {msg.metrics && (msg.metrics.latencyMs > 0 || (msg.metrics.astNodesSearched ?? 0) > 0) && (
                   <div className="flex items-center flex-wrap gap-3 text-[11px] font-mono text-slate-400 pt-1">
-                    <span className="inline-flex items-center space-x-1">
+                    <span className="inline-flex items-center space-x-1 tabular-nums">
                       <Clock className="w-3 h-3" />
                       <span>{(msg.metrics.latencyMs / 1000).toFixed(1)}s</span>
                     </span>
-                    {(msg.metrics.astNodesSearched ?? 0) > 0 && (
+                    {(!msg.searchHits || msg.searchHits.length === 0) &&
+                      (msg.metrics.astNodesSearched ?? 0) > 0 && (
                       <span className="inline-flex items-center space-x-1">
                         <Layers className="w-3 h-3" />
-                        <span>{msg.metrics.astNodesSearched} AST matches</span>
+                        <span>{msg.metrics.astNodesSearched} matches</span>
                       </span>
                     )}
                     {traceAvailable && onOpenTraceAudit && msg.id !== 'welcome-msg' && (
@@ -653,4 +739,4 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = ({
       <div ref={bottomRef} />
     </div>
   );
-};
+});

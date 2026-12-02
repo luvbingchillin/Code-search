@@ -9,6 +9,7 @@ import {
   RepositoryItem,
   RepositoryTreeResponse,
   RepositoryManifestResponse,
+  SearchMatcherMode,
   StrataGraphResponse,
 } from '../types';
 
@@ -17,6 +18,7 @@ export interface SearchResponse {
   total_results: number;
   chunks: AstCodeChunk[];
   latency_ms: number;
+  applied_operators?: Record<string, unknown> | null;
 }
 
 export interface EntityLookupResponse {
@@ -47,6 +49,9 @@ export interface SearchRequest {
   ast_node_type?: AstNodeType;
   file_path?: string;
   repo_id?: string;
+  search_mode?: SearchMatcherMode | 'semantic';
+  language?: string;
+  offset?: number;
 }
 
 export interface ApiClientConfig {
@@ -181,16 +186,38 @@ export class ApiClient {
 
   public async indexRepository(
     sourceDir: string,
-    options?: { forceReindex?: boolean; signal?: AbortSignal; timeoutMs?: number }
+    options?: {
+      forceReindex?: boolean;
+      includeAllLanguages?: boolean;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    }
   ): Promise<IndexResponse> {
     return this.request<IndexResponse>('/api/v1/index', {
       method: 'POST',
       body: JSON.stringify({
         source_dir: sourceDir,
         force_reindex: options?.forceReindex ?? false,
+        include_all_languages: options?.includeAllLanguages ?? false,
       }),
       signal: options?.signal,
       timeoutMs: options?.timeoutMs ?? 60000,
+    });
+  }
+
+  public async indexGitHubRepo(
+    repoUrl: string,
+    branch?: string,
+    options?: { signal?: AbortSignal; timeoutMs?: number }
+  ): Promise<IndexResponse> {
+    return this.request<IndexResponse>('/api/v1/index/github', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo_url: repoUrl,
+        ...(branch ? { branch } : {}),
+      }),
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs ?? 90000,
     });
   }
 
@@ -245,7 +272,9 @@ export class ApiClient {
     const trimmed = query.trim();
     if (!trimmed) return [];
 
-    const scopedRepo = options?.repoId ?? options?.filters?.repo ?? this.activeRepoId ?? undefined;
+    const requestedRepo = options?.repoId ?? options?.filters?.repo;
+    const isAllRepos = requestedRepo === '__all__' || requestedRepo === '*';
+    const scopedRepo = isAllRepos ? '__all__' : requestedRepo ?? this.activeRepoId ?? undefined;
     const isExplicitExact = options?.searchType === 'exact' || options?.exactMatch === true;
     const isEntityPrefix = trimmed.startsWith('entity:') || trimmed.startsWith('exact:');
     const entityTarget = isEntityPrefix
@@ -255,7 +284,7 @@ export class ApiClient {
     if (isExplicitExact || isEntityPrefix || options?.filters?.identifier || options?.identifier) {
       const target = entityTarget || trimmed;
       const response = await this.lookupEntity(target, {
-        ...(scopedRepo ? { repoId: scopedRepo } : {}),
+        ...(scopedRepo && !isAllRepos ? { repoId: scopedRepo } : {}),
         signal: options?.signal,
       });
       let chunks = response.chunks || [];
@@ -271,6 +300,15 @@ export class ApiClient {
       ast_node_type: options?.filters?.astNodeType,
       file_path: options?.filters?.filePath || options?.filePath,
     };
+    if (options?.searchMode) {
+      searchPayload.search_mode = options.searchMode;
+    }
+    if (options?.language ?? options?.filters?.language) {
+      searchPayload.language = options?.language ?? options?.filters?.language;
+    }
+    if (options?.offset !== undefined) {
+      searchPayload.offset = options.offset;
+    }
     if (scopedRepo) {
       searchPayload.repo_id = scopedRepo;
     }

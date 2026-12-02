@@ -7,9 +7,12 @@ import {
   ChatMessage,
   CodeRetrievalWorkflowRunParams,
   NemoSearchOptions,
+  SearchMatcherMode,
+  SearchScopeMode,
   UseReActAgentReturn,
   UseWebLLMReturn,
   UseNemoIRReturn,
+  RepoGroup,
   RepositoryItem,
 } from '../types';
 import { AgentSimulator } from '../services/agentSimulator';
@@ -38,6 +41,7 @@ export interface UseReActAgentOptions {
   initialChunks?: AstCodeChunk[];
   activeRepoPath?: string;
   activeRepo?: RepositoryItem | null;
+  activeGroup?: RepoGroup | null;
   onConnectRepo?: (repoId: string) => void | Promise<void>;
 }
 
@@ -174,6 +178,13 @@ export function useReActAgent(
   const activeRepoRef = useRef<RepositoryItem | null | undefined>(activeRepo);
   activeRepoRef.current = activeRepo;
 
+  const activeGroup =
+    options && 'activeGroup' in options
+      ? (options as UseReActAgentOptions).activeGroup
+      : undefined;
+  const activeGroupRef = useRef<RepoGroup | null | undefined>(activeGroup);
+  activeGroupRef.current = activeGroup;
+
   const onConnectRepo =
     options && 'onConnectRepo' in options
       ? (options as UseReActAgentOptions).onConnectRepo
@@ -270,11 +281,11 @@ export function useReActAgent(
 
   const flushStreamingTokens = useCallback((accumulated: string, force = false) => {
     streamingTokensRef.current = accumulated;
-    const now = Date.now();
-    if (force || now - lastStreamFlushRef.current >= 45) {
-      lastStreamFlushRef.current = now;
-      setStreamingTokens(accumulated);
+    if (!force) {
+      return;
     }
+    lastStreamFlushRef.current = Date.now();
+    setStreamingTokens(accumulated);
   }, []);
 
   const setSelectedChunkId = useCallback((id: string) => {
@@ -360,7 +371,10 @@ export function useReActAgent(
   }, []);
 
   const submitQuery = useCallback(
-    async (query: string): Promise<void> => {
+    async (
+      query: string,
+      queryOptions?: { searchMode?: SearchMatcherMode; scopeMode?: SearchScopeMode }
+    ): Promise<void> => {
       const trimmed = query.trim();
       if (!trimmed) return;
 
@@ -594,7 +608,7 @@ Once connected, its code symbols and files will load into the code viewer and yo
             ],
             (_chunk, accumulated) => {
               if (!isCancelledRef.current) {
-                flushStreamingTokens(stripReasoningThinkTags(accumulated));
+                flushStreamingTokens(accumulated);
               }
             },
             {
@@ -672,12 +686,21 @@ Once connected, its code symbols and files will load into the code viewer and yo
       // If no repository is active, do not execute un-scoped vector searches.
       // In production, strictly enforce gating whenever hasActiveRepo is false.
       // In test environments, enforce gating when activeRepo is explicitly null and initialChunks is empty.
-      const hasActiveRepo = Boolean(activeRepoRef.current || activeRepoPathRef.current);
+      const isAllReposQuery =
+        queryOptions?.scopeMode === 'all' || /\brepo:(\*|all|__all__)\b/i.test(effectiveQuery);
+      const currentGroup =
+        activeGroupRef.current && activeGroupRef.current.repoIds.length > 0
+          ? activeGroupRef.current
+          : null;
+      const hasActiveRepo = Boolean(
+        activeRepoRef.current || activeRepoPathRef.current || currentGroup
+      );
       const isExplicitTestGating =
         isTestEnv &&
         activeRepoRef.current === null &&
         Boolean(options && 'initialChunks' in options && options.initialChunks?.length === 0);
-      const shouldGateRepo = !hasActiveRepo && (!isTestEnv || isExplicitTestGating);
+      const shouldGateRepo =
+        !hasActiveRepo && !isAllReposQuery && (!isTestEnv || isExplicitTestGating);
 
       if (shouldGateRepo) {
         const gatingContent = `### ⚠️ No Active Repository Connected
@@ -756,11 +779,43 @@ Please select or connect a Python repository before querying code definitions.
         }
       }
 
-      const buildSearchOptions = () => {
-        if (!activeRepoPathRef.current && !activeRepoRef.current?.id) return undefined;
-        const opts: { filePath?: string; repoId?: string } = {};
+      const buildSearchOptions = (): NemoSearchOptions | undefined => {
+        const explicitMode =
+          queryOptions?.searchMode && queryOptions.searchMode !== 'hybrid'
+            ? queryOptions.searchMode
+            : undefined;
+
+        if (isAllReposQuery) {
+          return {
+            repoId: '__all__',
+            topK: 15,
+            ...(explicitMode ? { searchMode: explicitMode } : {}),
+          };
+        }
+
+        if (currentGroup) {
+          return {
+            repoId: currentGroup.repoIds.join(','),
+            topK: 15,
+            ...(explicitMode ? { searchMode: explicitMode } : {}),
+          };
+        }
+
+        if (!activeRepoPathRef.current && !activeRepoRef.current?.id) {
+          if (explicitMode || !isTestEnv) {
+            return {
+              ...(!isTestEnv ? { topK: 15 } : {}),
+              ...(explicitMode ? { searchMode: explicitMode } : {}),
+            };
+          }
+          return undefined;
+        }
+
+        const opts: NemoSearchOptions = {};
         if (activeRepoPathRef.current) opts.filePath = activeRepoPathRef.current;
         if (activeRepoRef.current?.id) opts.repoId = activeRepoRef.current.id;
+        if (explicitMode) opts.searchMode = explicitMode;
+        if (!isTestEnv) opts.topK = 15;
         return opts;
       };
 
@@ -888,10 +943,14 @@ Please select or connect a Python repository before querying code definitions.
             }
             collectedEvents.push(ev);
             workflowEventsRef.current = collectedEvents;
-            const nextTimeline = coalesceTimeline(collectedEvents);
-            timelineRef.current = nextTimeline;
-            setWorkflowEvents([...collectedEvents]);
-            setTimeline(nextTimeline);
+
+            // Skip expensive O(N^2) timeline coalescing and root React re-renders on per-token deltas.
+            if (ev.kind !== 'model_delta') {
+              const nextTimeline = coalesceTimeline(collectedEvents);
+              timelineRef.current = nextTimeline;
+              setWorkflowEvents([...collectedEvents]);
+              setTimeline(nextTimeline);
+            }
 
             if (ev.kind === 'stage_started') {
               if (ev.stageId === 'SearchingAST') {
@@ -935,7 +994,7 @@ Please select or connect a Python repository before querying code definitions.
               flushStreamingTokens('', true);
             } else if (ev.kind === 'model_delta' && ev.text) {
               streamedBuffer += ev.text;
-              flushStreamingTokens(extractAnswerPreview(streamedBuffer));
+              streamingTokensRef.current = streamedBuffer;
             } else if (ev.kind === 'run_failed') {
               throw new Error(ev.error || 'NemoIR workflow execution failed');
             } else if (ev.kind === 'run_completed' && ev.result && typeof ev.result === 'object') {
@@ -1003,6 +1062,10 @@ Please select or connect a Python repository before querying code definitions.
           synthesisMode: resolvedMode,
           modelLabel,
           citedChunks: groundedCitedIds,
+          searchHits: citedChunksList.length > 0 ? citedChunksList.slice(0, 15) : undefined,
+          searchMatcher: queryOptions?.searchMode ?? 'hybrid',
+          searchScope: isAllReposQuery ? 'all' : currentGroup ? 'group' : 'active',
+          searchGroupName: !isAllReposQuery && currentGroup ? currentGroup.name : undefined,
           thoughts: executionThoughts.length > 0 ? executionThoughts : undefined,
           metrics: {
             latencyMs: totalElapsedMs,

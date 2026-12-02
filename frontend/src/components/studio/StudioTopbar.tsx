@@ -11,8 +11,19 @@ import {
   Zap,
   ChevronDown,
   RotateCcw,
+  Layers,
+  Sun,
+  Moon,
 } from 'lucide-react';
-import { AgentStatus, InspectorMode, RepositoryItem, UseNemoIRReturn, UseWebLLMReturn } from '../../types';
+import {
+  AgentStatus,
+  InspectorMode,
+  RepoGroup,
+  RepositoryItem,
+  UseNemoIRReturn,
+  UseWebLLMReturn,
+} from '../../types';
+import { ThemeMode } from '../../hooks/useTheme';
 import { apiClient as defaultApiClient, HealthResponse } from '../../services/apiClient';
 import { formatBytesCompact, getCuratedProfile, getSlmShortLabel } from '../../utils/slmCatalog';
 
@@ -21,6 +32,7 @@ export interface StudioTopbarProps {
   nemoIR?: UseNemoIRReturn;
   agentStatus: AgentStatus;
   activeRepo?: RepositoryItem | null;
+  activeGroup?: RepoGroup | null;
   healthRefreshTrigger?: number;
   apiClient?: { getHealth: (options?: { signal?: AbortSignal }) => Promise<HealthResponse> };
   onBackendHealthChange?: (healthy: boolean) => void;
@@ -32,6 +44,8 @@ export interface StudioTopbarProps {
   onClearSession?: () => void;
   onOpenConnectRepo?: () => void;
   onOpenModelManager?: () => void;
+  theme?: ThemeMode;
+  onToggleTheme?: () => void;
 }
 
 export const StudioTopbar: React.FC<StudioTopbarProps> = ({
@@ -39,6 +53,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   nemoIR,
   agentStatus,
   activeRepo,
+  activeGroup,
   healthRefreshTrigger = 0,
   apiClient: apiClientProp,
   onBackendHealthChange,
@@ -50,6 +65,8 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   onClearSession,
   onOpenConnectRepo,
   onOpenModelManager,
+  theme = 'dark',
+  onToggleTheme,
 }) => {
   const client = apiClientProp ?? defaultApiClient;
   const [health, setHealth] = React.useState<HealthResponse | null>(null);
@@ -136,7 +153,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   const getWebLLMLabel = () => {
     if (isWebGPUUnsupported) return 'No WebGPU';
     if (webLLM.status === 'ready') return 'Ready';
-    if (webLLM.status === 'unloaded') return 'Offline';
+    if (webLLM.status === 'unloaded') return 'Idle';
     if (webLLM.status === 'loading') {
       const clampedPct = Math.min(100, Math.max(0, Math.round(webLLM.progress)));
       return clampedPct > 0 ? `${clampedPct}%` : 'Loading';
@@ -175,18 +192,27 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
             onClick={onOpenConnectRepo}
             className="flex items-center space-x-1.5 px-2.5 h-7 rounded-md bg-[#0c111d] hover:bg-[#121929] border border-slate-700/80 text-xs text-slate-200 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press whitespace-nowrap min-w-0"
             title={
-              activeRepo
+              activeGroup
+                ? `Active repository group: ${activeGroup.name} (${activeGroup.repoIds.join(', ')}). Click to switch repo or manage groups.`
+                : activeRepo
                 ? `Active repository: ${activeRepo.name} (${activeRepo.chunksCount ?? 0} definitions). Click to switch or index.`
-                : 'Connect or index a Python repository'
+                : 'Connect or index a repository'
             }
           >
-            <FolderCode className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            {activeGroup ? (
+              <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            ) : (
+              <FolderCode className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            )}
             <span className="font-medium max-w-[120px] sm:max-w-[160px] truncate">
-              {activeRepo ? activeRepo.name : 'Connect Repo'}
+              {activeGroup ? activeGroup.name : activeRepo ? activeRepo.name : 'Connect Repo'}
             </span>
-            {activeRepo && (
-              <span className="hidden md:inline-block px-1.5 py-0.2 rounded bg-[#070a12] text-[11px] font-mono text-slate-400 border border-slate-800">
-                {activeRepo.chunksCount ?? 0}
+            {activeGroup && (
+              <span
+                data-testid="active-group-count-badge"
+                className="hidden md:inline-block px-1.5 py-0.2 rounded bg-sky-950/80 text-[11px] font-mono text-sky-300 border border-sky-500/40"
+              >
+                {activeGroup.repoIds.length} repos
               </span>
             )}
           </button>
@@ -292,7 +318,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
               isBackendHealthy ? 'bg-emerald-400' : 'bg-amber-400'
             }`}
           />
-          <span data-testid="backend-health-label" className="font-medium">
+          <span data-testid="backend-health-label" className="font-medium tabular-nums">
             {isBackendHealthy ? `API · ${health?.total_chunks ?? 0}` : 'API Offline'}
           </span>
         </button>
@@ -319,7 +345,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
                 return 'WebGPU is unavailable in this browser (deterministic AST retrieval remains active).';
               }
               if (webLLM.status === 'unloaded') {
-                return `Local SLM offline (AST retrieval active${webLLM.modelFit ? ` • ${webLLM.modelFit.message}` : ''}). Click to load ${activeLabel}${sizeStr} onto WebGPU.`;
+                return `Local SLM idle (AST search active${webLLM.modelFit ? ` • ${webLLM.modelFit.message}` : ''}). Click to load ${activeLabel}${sizeStr} onto WebGPU.`;
               }
               if (webLLM.status === 'ready') {
                 return `Local SLM ready (${activeLabel} on WebGPU${nemoIR?.provenance?.irSha256 ? ` • NemoIR ${nemoIR.provenance.irSha256.slice(0, 12)}` : ''}). Click to unload.`;
@@ -364,6 +390,23 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
             <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
           </button>
         </div>
+
+        {onToggleTheme && (
+          <button
+            type="button"
+            data-testid="theme-toggle-btn"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="w-7 h-7 rounded-md bg-[#0c111d] hover:bg-[#121929] border border-slate-800 text-slate-300 hover:text-sky-300 flex items-center justify-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 emil-press shrink-0"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-3.5 h-3.5" />
+            ) : (
+              <Moon className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
       </div>
     </header>
   );

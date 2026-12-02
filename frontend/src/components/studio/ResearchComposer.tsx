@@ -10,21 +10,38 @@ import {
   MessageSquare,
   Database,
   Loader2,
+  Layers,
 } from 'lucide-react';
-import { AgentStatus, InputQueryMode, WebLLMLoadingStatus } from '../../types';
+import {
+  AgentStatus,
+  InputQueryMode,
+  RepoGroup,
+  SearchMatcherMode,
+  SearchScopeMode,
+  WebLLMLoadingStatus,
+} from '../../types';
 import { formatCommandSubmission } from '../../utils/commandRouter';
+
+export interface ResearchComposerSubmitOptions {
+  searchMode?: SearchMatcherMode;
+  scopeMode?: SearchScopeMode;
+}
 
 export interface ResearchComposerProps {
   status: AgentStatus;
-  onSubmit: (query: string) => void;
+  onSubmit: (query: string, options?: ResearchComposerSubmitOptions) => void;
   onCancel: () => void;
   activeRepoName?: string | null;
+  activeGroup?: RepoGroup | null;
+  onOpenRepoGroups?: () => void;
   hasActiveRepo?: boolean;
   webLLMStatus?: WebLLMLoadingStatus;
   selectedModelLabel?: string;
   webLLMProgress?: number;
   activeMode?: InputQueryMode;
   onModeChange?: (mode: InputQueryMode) => void;
+  searchMode?: SearchMatcherMode;
+  onSearchModeChange?: (mode: SearchMatcherMode) => void;
 }
 
 interface SlashCommandItem {
@@ -40,7 +57,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     cmd: '/search ',
     label: '/search <query>',
-    desc: 'Query repository AST + LanceDB index (Codebase mode)',
+    desc: 'Search your repository code and docs (Codebase mode)',
     icon: <Search className="w-3.5 h-3.5 text-sky-400" />,
     directSubmit: false,
     switchMode: 'search',
@@ -48,7 +65,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     cmd: '/chat ',
     label: '/chat <prompt>',
-    desc: 'Multi-turn General Chat on local WebGPU SLM (no repo search)',
+    desc: 'General chat with the local AI model (no repo search)',
     icon: <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />,
     directSubmit: false,
     switchMode: 'chat',
@@ -63,7 +80,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     cmd: '/status',
     label: '/status',
-    desc: 'Inspect active repository, indexed symbols, and local SLM state',
+    desc: 'Inspect active repository, indexed files, and local AI model state',
     icon: <Activity className="w-3.5 h-3.5 text-emerald-400" />,
     directSubmit: true,
   },
@@ -81,15 +98,20 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
   onSubmit,
   onCancel,
   activeRepoName,
+  activeGroup,
+  onOpenRepoGroups,
   hasActiveRepo = false,
   webLLMStatus = 'unloaded',
   selectedModelLabel = 'Qwen 1.5B',
   webLLMProgress = 0,
   activeMode: controlledMode,
   onModeChange,
+  searchMode: controlledSearchMode,
+  onSearchModeChange,
 }) => {
   const [input, setInput] = useState('');
   const [internalMode, setInternalMode] = useState<InputQueryMode>('search');
+  const [internalSearchMode, setInternalSearchMode] = useState<SearchMatcherMode>('hybrid');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -100,6 +122,14 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       setInternalMode(next);
     }
     onModeChange?.(next);
+  };
+
+  const effectiveSearchMode = controlledSearchMode ?? internalSearchMode;
+  const setSearchMode = (next: SearchMatcherMode) => {
+    if (controlledSearchMode === undefined) {
+      setInternalSearchMode(next);
+    }
+    onSearchModeChange?.(next);
   };
 
   const isBusy =
@@ -139,7 +169,13 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       ? rawTarget
       : formatCommandSubmission(rawTarget, effectiveMode);
     if (!formatted) return;
-    onSubmit(formatted);
+    if (effectiveMode === 'search' && effectiveSearchMode !== 'hybrid') {
+      onSubmit(formatted, {
+        searchMode: effectiveSearchMode,
+      });
+    } else {
+      onSubmit(formatted);
+    }
     setInput('');
   };
 
@@ -200,10 +236,12 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
 
   const placeholderText =
     effectiveMode === 'chat'
-      ? 'Ask General Chat (multi-turn local SLM, no repo lookup)...'
+      ? 'Ask General Chat (local AI model, no repo lookup)...'
+      : activeGroup
+      ? `Search ${activeGroup.name} group (type / for commands)...`
       : hasActiveRepo || activeRepoName
-      ? `Research ${activeRepoName || 'repository'} via LanceDB + AST (type / for commands)...`
-      : 'Connect a repository for Codebase RAG, or switch to General mode...';
+      ? `Search ${activeRepoName || 'repository'} (type / for commands)...`
+      : 'Connect a repository to search code, or switch to General mode...';
 
   return (
     <div className="w-full px-3 sm:px-6 pb-3 sm:pb-4 pt-2 shrink-0 bg-gradient-to-t from-[#070a12] via-[#070a12]/95 to-transparent">
@@ -279,9 +317,9 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
           />
 
           {/* Bottom Action Bar */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
-            {/* Left: Mode Switcher + Optional Non-Blocking SLM Download Status */}
-            <div className="flex items-center space-x-2 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+            {/* Left: Mode Switcher + Search Precision Controls + Optional Non-Blocking SLM Download Status */}
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <div
                 data-testid="chat-mode-selector"
                 role="group"
@@ -299,7 +337,7 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                       ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'
                   }`}
-                  title="Codebase Chat (/search): LanceDB vector + Tree-sitter AST RAG"
+                  title="Codebase Search (/search): Keyword, regex, and semantic code search"
                 >
                   <Database className="w-3 h-3 shrink-0" />
                   <span>Codebase</span>
@@ -322,6 +360,72 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                 </button>
               </div>
 
+              {effectiveMode === 'search' && (
+                <>
+                  {/* Matcher Mode Selector: Hybrid | Exact | Regex */}
+                  <div
+                    data-testid="search-matcher-selector"
+                    role="group"
+                    aria-label="Search matcher mode"
+                    className="h-7 p-0.5 rounded-lg bg-[#070a12] border border-slate-800 flex items-center shrink-0 select-none"
+                  >
+                    {(['hybrid', 'exact', 'regex'] as const).map((matcher) => (
+                      <button
+                        key={matcher}
+                        type="button"
+                        data-testid={`matcher-pill-${matcher}`}
+                        aria-pressed={effectiveSearchMode === matcher}
+                        onClick={() => setSearchMode(matcher)}
+                        disabled={isBusy}
+                        className={`h-full px-2 rounded-md text-[10.5px] font-mono capitalize transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
+                          effectiveSearchMode === matcher
+                            ? matcher === 'hybrid'
+                              ? 'bg-sky-950/90 text-sky-300 border border-sky-500/40'
+                              : 'bg-amber-950/80 text-amber-300 border border-amber-500/40'
+                            : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                        }`}
+                        title={
+                          matcher === 'hybrid'
+                            ? 'Hybrid search: combines exact keywords, code structure, and meaning'
+                            : matcher === 'exact'
+                            ? 'Exact literal text match across indexed files'
+                            : 'Regular expression match (/pattern/)'
+                        }
+                      >
+                        {matcher}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Active Repo Group / Scope Pill */}
+                  {(activeGroup || onOpenRepoGroups) && (
+                    <button
+                      type="button"
+                      data-testid="composer-scope-chip"
+                      onClick={() => onOpenRepoGroups?.()}
+                      disabled={isBusy || !onOpenRepoGroups}
+                      className={`h-7 px-2 rounded-lg border text-[10.5px] font-mono flex items-center space-x-1.5 transition-colors shrink-0 select-none ${
+                        activeGroup
+                          ? 'bg-sky-950/80 border-sky-500/40 text-sky-300 hover:bg-sky-900/70 cursor-pointer'
+                          : 'bg-[#070a12] border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700 cursor-pointer'
+                      } disabled:opacity-50`}
+                      title={
+                        activeGroup
+                          ? `Searching group "${activeGroup.name}" (${activeGroup.repoIds.join(', ')}). Click to manage Repo Groups.`
+                          : 'Group multiple related repositories for focused cross-repo search'
+                      }
+                    >
+                      <Layers className="w-3 h-3 text-sky-400 shrink-0" />
+                      <span className="max-w-[140px] truncate">
+                        {activeGroup
+                          ? `${activeGroup.name} (${activeGroup.repoIds.length})`
+                          : 'Repo Groups'}
+                      </span>
+                    </button>
+                  )}
+                </>
+              )}
+
               {isSlmLoading && (
                 <div
                   data-testid="webllm-loading-banner"
@@ -331,7 +435,7 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                 >
                   <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                   <span className="truncate">
-                    Loading {selectedModelLabel} ({clampedPct}%) &mdash; AST search stays ready
+                    Loading {selectedModelLabel} ({clampedPct}%) &mdash; code search stays ready
                   </span>
                 </div>
               )}
@@ -379,6 +483,23 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
               )}
             </div>
           </div>
+
+          {effectiveMode === 'search' && !isBusy && (
+            <div
+              data-testid="search-operator-hints"
+              className="hidden sm:flex items-center px-1 text-[11px] text-slate-400 font-mono"
+            >
+              <span className="truncate">
+                Filters: <span className="text-slate-300">repo:</span>{' '}
+                <span className="text-slate-300">path:</span>{' '}
+                <span className="text-slate-300">-path:</span>{' '}
+                <span className="text-slate-300">lang:</span>{' '}
+                <span className="text-slate-300">type:</span>{' '}
+                <span className="text-slate-300">&quot;exact&quot;</span>{' '}
+                <span className="text-slate-300">/regex/</span>
+              </span>
+            </div>
+          )}
         </div>
       </form>
     </div>

@@ -27,12 +27,29 @@ export interface RepositoryItem {
   last_indexed?: string;
 }
 
+export interface RepoGroup {
+  id: string;
+  name: string;
+  repoIds: string[];
+  createdAt?: string;
+}
+
 export type AstNodeType =
   | 'FunctionDef'
   | 'AsyncFunctionDef'
   | 'ClassDef'
   | 'Module'
-  | 'Assign';
+  | 'Assign'
+  | 'Block';
+
+export interface MatchLinePreview {
+  lineNumber: number;
+  lineText: string;
+  matchSpans: number[][];
+}
+
+export type SearchMatcherMode = 'hybrid' | 'exact' | 'regex';
+export type SearchScopeMode = 'active' | 'group' | 'all';
 
 export interface AstCodeChunk {
   id: string;
@@ -47,12 +64,14 @@ export interface AstCodeChunk {
   docstring?: string;
   parameters?: string[];
   decorators?: string[];
-  language?: 'python';
+  language?: string;
   repoFullName?: string;
   summary?: string;
   imports?: string[];
   calls?: string[];
   bases?: string[];
+  matchLines?: MatchLinePreview[];
+  matchKind?: 'exact' | 'regex' | 'fts' | 'semantic' | 'hybrid' | string;
 }
 
 export type ReActState =
@@ -87,6 +106,10 @@ export interface ChatMessage {
   modelLabel?: string;
   thoughts?: string[];
   citedChunks?: string[]; // IDs of AstCodeChunk
+  searchHits?: AstCodeChunk[]; // Snapshot of ranked hits + matched lines for SearchHitCards
+  searchMatcher?: SearchMatcherMode;
+  searchScope?: SearchScopeMode;
+  searchGroupName?: string;
   metrics?: {
     latencyMs: number;
     tokensGenerated?: number;
@@ -150,12 +173,16 @@ export interface NemoSearchOptions {
     astNodeType?: AstNodeType;
     filePath?: string;
     identifier?: string;
+    language?: string;
   };
   searchType?: 'semantic' | 'exact';
+  searchMode?: SearchMatcherMode | 'semantic';
   exactMatch?: boolean;
   filePath?: string;
   identifier?: string;
   repoId?: string;
+  language?: string;
+  offset?: number;
 }
 
 export interface CodeRetrievalWorkflowRunParams {
@@ -278,7 +305,10 @@ export interface UseReActAgentReturn {
   timeline?: readonly CoalescedTimelineItem[];
   traceBytes?: Uint8Array | null;
   exportTrace?: () => boolean;
-  submitQuery: (query: string) => Promise<void>;
+  submitQuery: (
+    query: string,
+    options?: { searchMode?: SearchMatcherMode; scopeMode?: SearchScopeMode }
+  ) => Promise<void>;
   cancelQuery: () => void;
   setSelectedChunkId: (id: string) => void;
   setActiveChunks?: (chunks: AstCodeChunk[]) => void;

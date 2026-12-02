@@ -288,7 +288,7 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
                         </div>
                         <span className="flex items-center space-x-1 shrink-0 ml-1">
                           <span className={`text-[9px] font-mono px-1 rounded ${
-                            isClass ? 'text-sky-400 bg-sky-950/60' : 'text-slate-500'
+                            isClass ? 'text-sky-400 bg-sky-950/60' : 'text-slate-400'
                           }`}>
                             {kindTag}
                           </span>

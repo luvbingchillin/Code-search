@@ -1,6 +1,19 @@
 import React, { useMemo, useEffect, useRef } from 'react';
 import Prism from 'prismjs';
+import 'prismjs/components/prism-clike';
+import 'prismjs/components/prism-markup';
 import 'prismjs/components/prism-python';
+import 'prismjs/components/prism-javascript';
+import 'prismjs/components/prism-typescript';
+import 'prismjs/components/prism-jsx';
+import 'prismjs/components/prism-tsx';
+import 'prismjs/components/prism-json';
+import 'prismjs/components/prism-markdown';
+import 'prismjs/components/prism-yaml';
+import 'prismjs/components/prism-bash';
+import 'prismjs/components/prism-sql';
+import 'prismjs/components/prism-rust';
+import 'prismjs/components/prism-go';
 import { FolderCode, FolderPlus, FolderTree, Loader2 } from 'lucide-react';
 import { AstCodeChunk } from '../../types';
 
@@ -15,6 +28,48 @@ interface CodeDisplayProps {
   isFullFileMode?: boolean;
   fullFileContent?: string | null;
   isLoadingFullFile?: boolean;
+  highlightLine?: number | null;
+}
+
+const LANG_ALIASES: Record<string, string> = {
+  py: 'python',
+  python: 'python',
+  pyi: 'python',
+  ts: 'typescript',
+  typescript: 'typescript',
+  tsx: 'tsx',
+  js: 'javascript',
+  javascript: 'javascript',
+  jsx: 'jsx',
+  json: 'json',
+  md: 'markdown',
+  markdown: 'markdown',
+  yml: 'yaml',
+  yaml: 'yaml',
+  sh: 'bash',
+  bash: 'bash',
+  shell: 'bash',
+  sql: 'sql',
+  rs: 'rust',
+  rust: 'rust',
+  go: 'go',
+  golang: 'go',
+  java: 'clike',
+  toml: 'yaml',
+};
+
+function resolvePrismLanguage(chunk: AstCodeChunk | null): string {
+  const explicit = (chunk?.language || '').toLowerCase().trim();
+  if (explicit && LANG_ALIASES[explicit]) {
+    return LANG_ALIASES[explicit];
+  }
+  const filePath = (chunk?.filePath || chunk?.fileName || '').toLowerCase();
+  const ext = filePath.includes('.') ? filePath.split('.').pop() || '' : '';
+  if (ext && LANG_ALIASES[ext]) {
+    return LANG_ALIASES[ext];
+  }
+  if (explicit) return explicit;
+  return 'python';
 }
 
 const escapeRegex = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
@@ -26,7 +81,7 @@ const escapeHtml = (s: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-export const CodeDisplay: React.FC<CodeDisplayProps> = ({
+export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
   chunk,
   onOpenConnectRepo,
   searchTerm = '',
@@ -37,11 +92,13 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
   isFullFileMode = false,
   fullFileContent = null,
   isLoadingFullFile = false,
+  highlightLine = null,
 }) => {
   const codeContainerRef = useRef<HTMLDivElement | null>(null);
   const showingFullFile = Boolean(isFullFileMode && fullFileContent !== null);
   const displayCode = showingFullFile ? fullFileContent || '' : chunk?.code || '';
   const startLineOffset = showingFullFile ? 1 : chunk?.startLine ?? 1;
+  const prismLang = useMemo(() => resolvePrismLanguage(chunk), [chunk]);
 
   const lines = useMemo(() => {
     return chunk ? displayCode.split('\n') : [];
@@ -50,15 +107,16 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
   const highlightedHtml = useMemo(() => {
     if (!displayCode) return '';
     try {
-      if (Prism.languages.python) {
-        return Prism.highlight(displayCode, Prism.languages.python, 'python');
+      const grammar = Prism.languages[prismLang];
+      if (grammar) {
+        return Prism.highlight(displayCode, grammar, prismLang);
       }
       return escapeHtml(displayCode);
     } catch (err) {
-      console.error('Prism Python highlighting error:', err);
+      console.error('Prism syntax highlighting error:', err);
       return escapeHtml(displayCode);
     }
-  }, [displayCode]);
+  }, [displayCode, prismLang]);
 
   const { safeHtml, matchCount } = useMemo(() => {
     if (!highlightedHtml || !searchTerm || !searchTerm.trim()) {
@@ -110,16 +168,18 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
     }
   }, [currentMatchIndex, matchCount, searchTerm]);
 
-  // Auto-scroll to the active symbol's start line when entering Full File mode
+  // Auto-scroll to targeted hit line or symbol start line
   useEffect(() => {
-    if (!showingFullFile || !chunk || !codeContainerRef.current) return;
+    if (!chunk || !codeContainerRef.current) return;
+    const targetLine = highlightLine ?? (showingFullFile ? chunk.startLine : null);
+    if (!targetLine) return;
     const targetLineEl = codeContainerRef.current.querySelector<HTMLElement>(
-      `[data-line-number="${chunk.startLine}"]`
+      `[data-line-number="${targetLine}"]`
     );
     if (targetLineEl && typeof targetLineEl.scrollIntoView === 'function') {
       targetLineEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-  }, [showingFullFile, chunk?.id, chunk?.startLine]);
+  }, [highlightLine, showingFullFile, chunk?.id, chunk?.startLine]);
 
   if (!chunk) {
     if (hasActiveRepo) {
@@ -204,10 +264,11 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
       {/* Aligned Line Numbers Gutter with High Contrast Border */}
       <div
         data-testid="code-line-numbers"
-        className="select-none py-3 px-3.5 text-right text-slate-400 bg-[#06090f] border-r border-slate-800 sticky left-0 z-10 shrink-0 font-mono"
+        className="select-none py-3 px-3.5 text-right text-slate-400 bg-[#06090f] border-r border-slate-800 sticky left-0 z-10 shrink-0 font-mono tabular-nums"
       >
         {lines.map((_, index) => {
           const lineNumber = startLineOffset + index;
+          const isTargetHighlight = Boolean(highlightLine && lineNumber === highlightLine);
           const isInSymbolRange =
             showingFullFile && lineNumber >= chunk.startLine && lineNumber <= chunk.endLine;
           return (
@@ -215,8 +276,13 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
               key={index}
               data-testid="line-number"
               data-line-number={lineNumber}
+              data-highlighted={isTargetHighlight ? 'true' : undefined}
               className={`h-6 font-mono ${
-                isInSymbolRange ? 'text-sky-400 font-semibold pr-1 border-r-2 border-sky-400' : ''
+                isTargetHighlight
+                  ? 'bg-amber-950/70 text-amber-300 font-bold pr-1 border-r-2 border-amber-400'
+                  : isInSymbolRange
+                  ? 'text-sky-400 font-semibold pr-1 border-r-2 border-sky-400'
+                  : ''
               }`}
             >
               {lineNumber}
@@ -227,13 +293,13 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = ({
 
       {/* Synchronized Code Content Area */}
       <div className="py-3 px-4 flex-1 overflow-x-auto bg-[#070a12]">
-        <pre className="language-python !bg-transparent !p-0 !m-0 font-mono">
+        <pre className={`language-${prismLang} !bg-transparent !p-0 !m-0 font-mono`}>
           <code
-            className="language-python"
+            className={`language-${prismLang}`}
             dangerouslySetInnerHTML={{ __html: safeHtml }}
           />
         </pre>
       </div>
     </div>
   );
-};
+});
