@@ -47,13 +47,20 @@ def create_app(
             else:
                 app.state.embedder = SentenceTransformerEmbedder(model_name=app_settings.model_name)
 
-        # Pre-warm embedder in worker thread so cold start latency doesn't impact user queries
+        # Pre-warm embedder asynchronously in the background so FastAPI binds immediately
+        import asyncio
+        warmup_task: Optional[asyncio.Task] = None
         try:
-            import asyncio
-            await asyncio.to_thread(app.state.embedder.warmup)
-            logger.info("Embedder model weights pre-warmed successfully.")
+            async def _background_warmup() -> None:
+                try:
+                    await asyncio.to_thread(app.state.embedder.warmup)
+                    logger.info("Embedder model weights pre-warmed in background.")
+                except Exception as exc:
+                    logger.warning(f"Background embedder warmup skipped: {exc}")
+
+            warmup_task = asyncio.create_task(_background_warmup())
         except Exception as exc:
-            logger.warning(f"Embedder warmup skipped: {exc}")
+            logger.warning(f"Embedder warmup scheduling skipped: {exc}")
 
         logger.info(
             f"Initialized {app_settings.project_name} "
@@ -62,6 +69,16 @@ def create_app(
         )
 
         yield
+
+        # Cancel background warmup cleanly if still running on shutdown
+        if warmup_task is not None and not warmup_task.done():
+            warmup_task.cancel()
+            try:
+                await warmup_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
 
         # Teardown: close vector store connections and release file locks
         if hasattr(app.state, "vector_store") and app.state.vector_store is not None:

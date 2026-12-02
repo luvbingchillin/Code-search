@@ -1,9 +1,9 @@
 """Pydantic request and response schemas for AST chunk retrieval API."""
 
-from typing import List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, ConfigDict
 
-from app.models.chunk import AstCodeChunk, AstNodeType
+from app.models.chunk import AstCodeChunk, AstNodeType, MatchLinePreview
 from app.schemas.strata import (
     StrataNode,
     StrataEdge,
@@ -12,25 +12,35 @@ from app.schemas.strata import (
 )
 
 
+SearchModeType = Literal["hybrid", "exact", "regex", "semantic"]
+
+
 class SearchRequest(BaseModel):
-    """Request payload for semantic vector search."""
+    """Request payload for hybrid, exact, regex, or semantic code search."""
     model_config = ConfigDict(populate_by_name=True)
 
-    query: str = Field(..., min_length=1, description="Natural language search query or concept")
-    top_k: int = Field(default=5, ge=1, le=100, description="Maximum number of results to return (>= 1)")
+    query: str = Field(..., min_length=1, description="Natural language query, exact text, regex, or search operators")
+    top_k: int = Field(default=10, ge=1, le=100, description="Maximum number of results to return (>= 1)")
     ast_node_type: Optional[AstNodeType] = Field(default=None, description="Optional AST node type filter")
     file_path: Optional[str] = Field(default=None, description="Optional relative file path filter")
-    repo_id: Optional[str] = Field(default=None, description="Optional repository identifier filter")
+    repo_id: Optional[str] = Field(default=None, description="Optional repository filter ('__all__' or omitted searches all repos)")
+    search_mode: SearchModeType = Field(default="hybrid", description="Search strategy: hybrid, exact, regex, or semantic")
+    language: Optional[str] = Field(default=None, description="Optional language filter (e.g. python, typescript, markdown)")
+    offset: int = Field(default=0, ge=0, description="Result pagination offset")
 
 
 class SearchResponse(BaseModel):
-    """Response payload for semantic vector search."""
+    """Response payload for hybrid code search."""
     model_config = ConfigDict(populate_by_name=True)
 
     query: str = Field(..., description="Original search query string")
     total_results: int = Field(..., description="Number of retrieved matching chunks")
-    chunks: List[AstCodeChunk] = Field(default_factory=list, description="List of matched AST code chunks")
+    chunks: List[AstCodeChunk] = Field(default_factory=list, description="List of matched AST/code chunks")
     latency_ms: float = Field(..., description="Search latency in milliseconds")
+    applied_operators: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Parsed search operators such as repo:, path:, lang:, type:, and regex",
+    )
 
 
 class EntityLookupResponse(BaseModel):
@@ -59,6 +69,7 @@ class IndexRequest(BaseModel):
 
     source_dir: str = Field(..., min_length=1, description="Absolute or relative path to directory to index")
     force_reindex: bool = Field(default=False, description="Whether to re-extract and re-index all chunks")
+    include_all_languages: bool = Field(default=False, description="When true, index multi-language OSS code and docs beyond Python")
 
 
 class IndexResponse(BaseModel):
@@ -81,11 +92,19 @@ class UploadedSourceFile(BaseModel):
 
 
 class UploadIndexRequest(BaseModel):
-    """Request payload for indexing Python source files uploaded from the browser."""
+    """Request payload for indexing Python/source files uploaded from the browser."""
     model_config = ConfigDict(populate_by_name=True)
 
     repo_name: str = Field(..., min_length=1, description="Display name of the uploaded repository")
-    files: List[UploadedSourceFile] = Field(..., min_length=1, description="Python source files to index")
+    files: List[UploadedSourceFile] = Field(..., min_length=1, description="Source files to index")
+
+
+class GitHubIndexRequest(BaseModel):
+    """Request payload for shallow-cloning and indexing a public GitHub repository."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    repo_url: str = Field(..., min_length=3, description="GitHub HTTPS URL (e.g. https://github.com/owner/repo) or owner/repo shorthand")
+    branch: Optional[str] = Field(default=None, description="Optional branch or tag name")
 
 
 class RepositoryItem(BaseModel):

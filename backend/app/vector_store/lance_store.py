@@ -32,6 +32,7 @@ class LanceDBVectorStore(BaseVectorStore):
         self.dimension = dimension
         self._db: Optional[lancedb.DBConnection] = None
         self._table = None
+        self._repo_where_cache: dict[tuple[int, str], str] = {}
 
     def initialize(self) -> None:
         """Initialize LanceDB database connection and ensure table exists."""
@@ -78,6 +79,8 @@ class LanceDBVectorStore(BaseVectorStore):
         data = dict(record)
         data.pop("vector", None)
         data.pop("_distance", None)
+        if data.get("code") is None:
+            data["code"] = ""
         if relevance_override is not None:
             data["relevanceScore"] = relevance_override
         for list_key in ("parameters", "decorators", "imports", "calls", "bases"):
@@ -94,13 +97,22 @@ class LanceDBVectorStore(BaseVectorStore):
         safe = clean.replace("'", "''")
 
         if clean.lower() in ("requests", "psf/requests"):
+            table_len = len(self._table) if self._table is not None else 0
+            cache_key = (table_len, clean.lower())
+            cached_clause = self._repo_where_cache.get(cache_key)
+            if cached_clause is not None:
+                return cached_clause
             try:
                 explicit = self._table.search().where("repoFullName = 'requests' OR repoFullName = 'psf/requests'").limit(1).to_list()
                 if explicit:
-                    return "(repoFullName = 'requests' OR repoFullName = 'psf/requests')"
+                    clause = "(repoFullName = 'requests' OR repoFullName = 'psf/requests')"
+                    self._repo_where_cache[cache_key] = clause
+                    return clause
             except Exception:
                 pass
-            return "(repoFullName = 'requests' OR repoFullName = 'psf/requests' OR (repoFullName = 'local' AND filePath NOT LIKE '%sample_codebase%' AND filePath NOT LIKE '%sample_service%'))"
+            clause = "(repoFullName = 'requests' OR repoFullName = 'psf/requests' OR (repoFullName = 'local' AND filePath NOT LIKE '%sample_codebase%' AND filePath NOT LIKE '%sample_service%'))"
+            self._repo_where_cache[cache_key] = clause
+            return clause
 
         return f"repoFullName = '{safe}'"
 
@@ -147,6 +159,7 @@ class LanceDBVectorStore(BaseVectorStore):
             records.append(row)
 
         self._table.add(records)
+        self._repo_where_cache.clear()
 
     def delete_by_ids(self, chunk_ids: List[str]) -> int:
         """Delete records matching chunk IDs for idempotent re-indexing."""
@@ -161,6 +174,7 @@ class LanceDBVectorStore(BaseVectorStore):
                 self._table.delete(f"id IN ({clause})")
             except Exception:
                 pass
+        self._repo_where_cache.clear()
         return max(0, before_count - len(self._table))
 
     def delete_by_repo(self, repo_id: str) -> int:
@@ -176,9 +190,15 @@ class LanceDBVectorStore(BaseVectorStore):
             self._table.delete(where_clause)
         except Exception:
             pass
+        self._repo_where_cache.clear()
         return max(0, before_count - len(self._table))
 
-    def list_by_repo(self, repo_id: str, limit: int = 5000) -> List[AstCodeChunk]:
+    def list_by_repo(
+        self,
+        repo_id: str,
+        limit: int = 5000,
+        include_code: bool = True,
+    ) -> List[AstCodeChunk]:
         """List stored chunks belonging to the given repository ID."""
         self._ensure_initialized()
         if len(self._table) == 0:
@@ -187,6 +207,13 @@ class LanceDBVectorStore(BaseVectorStore):
         query = self._table.search()
         if where_clause:
             query = query.where(where_clause)
+        if hasattr(self._table, "schema") and hasattr(query, "select"):
+            excluded = {"vector"}
+            if not include_code:
+                excluded.add("code")
+            projected_cols = [name for name in self._table.schema.names if name not in excluded]
+            if projected_cols:
+                query = query.select(projected_cols)
         try:
             results = query.limit(limit).to_list()
         except Exception:
@@ -303,6 +330,8 @@ class LanceDBVectorStore(BaseVectorStore):
         if not repo_clause:
             return len(self._table)
         try:
+            if hasattr(self._table, "count_rows"):
+                return int(self._table.count_rows(repo_clause))
             return len(self._table.search().where(repo_clause).limit(50000).to_list())
         except Exception:
             return 0

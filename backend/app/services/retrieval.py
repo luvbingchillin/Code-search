@@ -1,14 +1,16 @@
-"""Retrieval orchestration service coordinating hybrid vector + lexical search and entity lookup."""
+"""Retrieval orchestration service coordinating hybrid BM25 + vector + exact/regex search and entity lookup."""
 
+from dataclasses import dataclass, field
 import re
 import time
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from app.core.embedding import BaseEmbeddingModel, MockEmbeddingModel
 from app.models.chunk import AstCodeChunk, AstNodeType
-from app.schemas.ast_chunk import EntityLookupResponse, HealthResponse, SearchResponse
+from app.schemas.ast_chunk import EntityLookupResponse, HealthResponse, SearchModeType, SearchResponse
 from app.vector_store.base import BaseVectorStore
+from app.vector_store.fts_index import SQLiteFTSIndex, extract_match_line_previews
 
 _EXPLICIT_SYMBOL_QUERY_RE = re.compile(
     r"^(?:[a-z]+_[a-z0-9_]{3,}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*|[A-Z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]*)$"
@@ -22,6 +24,122 @@ _STOPWORDS: Set[str] = {
 }
 
 _SYMBOL_CANDIDATE_RE = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*|[A-Z][a-zA-Z0-9]{2,}|[a-z]+_[a-z0-9_]+)\b")
+
+_TYPE_ALIAS_MAP: Dict[str, AstNodeType] = {
+    "fn": "FunctionDef",
+    "func": "FunctionDef",
+    "function": "FunctionDef",
+    "functiondef": "FunctionDef",
+    "async": "AsyncFunctionDef",
+    "asyncfn": "AsyncFunctionDef",
+    "asyncfunctiondef": "AsyncFunctionDef",
+    "class": "ClassDef",
+    "classdef": "ClassDef",
+    "mod": "Module",
+    "module": "Module",
+    "var": "Assign",
+    "const": "Assign",
+    "assign": "Assign",
+    "block": "Block",
+}
+
+
+@dataclass
+class ParsedSearchQuery:
+    raw_query: str
+    free_text: str
+    quoted_phrases: List[str] = field(default_factory=list)
+    repo_ids: Optional[List[str]] = None
+    path_filter: Optional[str] = None
+    exclude_paths: List[str] = field(default_factory=list)
+    language: Optional[str] = None
+    ast_node_type: Optional[AstNodeType] = None
+    regex_pattern: Optional[str] = None
+
+    def to_metadata_dict(self) -> Dict[str, Any]:
+        return {
+            "repos": self.repo_ids,
+            "path": self.path_filter,
+            "excludePaths": self.exclude_paths or None,
+            "language": self.language,
+            "astNodeType": self.ast_node_type,
+            "regex": self.regex_pattern,
+            "quoted": self.quoted_phrases or None,
+        }
+
+
+def parse_search_operators(raw_query: str) -> ParsedSearchQuery:
+    """Parse developer code-search operators (repo:, path:, -path:, lang:, type:, "...", /regex/)."""
+    working = raw_query.strip()
+    quoted_phrases: List[str] = []
+
+    def _collect_quote(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        if inner:
+            quoted_phrases.append(inner)
+        return f" {inner} " if inner else " "
+
+    working = re.sub(r'"([^"]{1,160})"', _collect_quote, working)
+
+    regex_pattern: Optional[str] = None
+    # Explicit /pattern/ (single-segment regex without extra slashes like /api/v1/search)
+    regex_match = re.match(r"^/([^/\n]{1,160})/$", working)
+    if regex_match and not working.lower() in ("/search", "/chat", "/overview", "/status", "/help"):
+        regex_pattern = regex_match.group(1)
+        working = ""
+
+    repo_ids: Optional[List[str]] = None
+    path_filter: Optional[str] = None
+    exclude_paths: List[str] = []
+    language: Optional[str] = None
+    ast_node_type: Optional[AstNodeType] = None
+    remaining_tokens: List[str] = []
+
+    for tok in working.split():
+        low = tok.lower()
+        if low.startswith("repo:") and len(tok) > 5:
+            val = tok[5:].strip()
+            if val in ("*", "all", "__all__"):
+                repo_ids = ["__all__"]
+            else:
+                repo_ids = [r.strip() for r in val.split(",") if r.strip()]
+        elif low.startswith("path:") and len(tok) > 5:
+            path_filter = tok[5:].strip()
+        elif low.startswith("-path:") and len(tok) > 6:
+            exclude_paths.append(tok[6:].strip())
+        elif (low.startswith("lang:") or low.startswith("language:")) and ":" in tok:
+            val = tok.split(":", 1)[1].strip().lower()
+            if val:
+                lang_aliases = {"py": "python", "ts": "typescript", "js": "javascript", "md": "markdown", "yml": "yaml", "rs": "rust"}
+                language = lang_aliases.get(val, val)
+        elif low.startswith("type:") and len(tok) > 5:
+            mapped = _TYPE_ALIAS_MAP.get(tok[5:].strip().lower())
+            if mapped:
+                ast_node_type = mapped
+        elif low.startswith("re:/") and low.endswith("/") and len(tok) > 5:
+            regex_pattern = tok[4:-1]
+        else:
+            remaining_tokens.append(tok)
+
+    free_text = " ".join(remaining_tokens).strip()
+    if not free_text and quoted_phrases:
+        free_text = " ".join(quoted_phrases)
+    elif not free_text and regex_pattern:
+        free_text = regex_pattern
+    elif not free_text:
+        free_text = raw_query.strip()
+
+    return ParsedSearchQuery(
+        raw_query=raw_query,
+        free_text=free_text,
+        quoted_phrases=quoted_phrases,
+        repo_ids=repo_ids,
+        path_filter=path_filter,
+        exclude_paths=exclude_paths,
+        language=language,
+        ast_node_type=ast_node_type,
+        regex_pattern=regex_pattern,
+    )
 
 
 def _split_identifier_tokens(text: str) -> Set[str]:
@@ -78,11 +196,19 @@ def _compute_lexical_boost(query: str, chunk: AstCodeChunk) -> float:
     return min(0.45, boost)
 
 
-def _matches_file_or_repo(chunk: AstCodeChunk, file_path: str) -> bool:
+def _matches_file_or_repo(
+    chunk: AstCodeChunk,
+    file_path: str,
+    *,
+    norm_target: Optional[str] = None,
+    target_basename: Optional[str] = None,
+    target_dir_path: Optional[Path] = None,
+) -> bool:
     """Check whether a chunk belongs to the requested file path or repository scope."""
-    norm_target = file_path.replace("\\", "/").strip().lower().rstrip("/")
-    target_path = Path(file_path)
-    target_basename = norm_target.split("/")[-1]
+    if norm_target is None:
+        norm_target = file_path.replace("\\", "/").strip().lower().rstrip("/")
+    if target_basename is None:
+        target_basename = norm_target.split("/")[-1]
     c_norm = (chunk.filePath or "").replace("\\", "/").lower()
     c_repo = (chunk.repoFullName or "").strip().lower()
 
@@ -90,7 +216,7 @@ def _matches_file_or_repo(chunk: AstCodeChunk, file_path: str) -> bool:
         return True
     if norm_target == c_norm or norm_target in c_norm or c_norm.endswith(norm_target):
         return True
-    if target_path.exists() and target_path.is_dir() and (target_path / chunk.filePath).exists():
+    if target_dir_path is not None and (target_dir_path / chunk.filePath).exists():
         return True
     if c_norm == target_basename or c_norm.endswith(f"/{target_basename}"):
         return True
@@ -98,88 +224,321 @@ def _matches_file_or_repo(chunk: AstCodeChunk, file_path: str) -> bool:
 
 
 class RetrievalService:
-    """Service coordinating hybrid vector + lexical embeddings and vector store queries."""
+    """Service coordinating hybrid BM25 + vector + exact/regex search and entity lookup."""
 
-    def __init__(self, vector_store: BaseVectorStore, embedder: BaseEmbeddingModel):
+    def __init__(
+        self,
+        vector_store: BaseVectorStore,
+        embedder: BaseEmbeddingModel,
+        fts_index: Optional[SQLiteFTSIndex] = None,
+    ):
         self.vector_store = vector_store
         self.embedder = embedder
+        self.fts_index = fts_index
+
+    def _matches_repo_scope(self, chunk: AstCodeChunk, scoped_repos: Optional[Sequence[str]]) -> bool:
+        if not scoped_repos:
+            return True
+        c_repo = (chunk.repoFullName or "").strip().lower()
+        c_path = (chunk.filePath or "").replace("\\", "/").lower()
+        for target in scoped_repos:
+            t = target.strip().lower()
+            if not t or t in ("__all__", "*"):
+                return True
+            if t in ("requests", "psf/requests"):
+                if c_repo in ("requests", "psf/requests") or (
+                    c_repo == "local" and "sample_codebase" not in c_path and "sample_service" not in c_path
+                ):
+                    return True
+            elif c_repo == t:
+                return True
+        return False
 
     def search_semantic(
         self,
         query: str,
-        top_k: int = 5,
+        top_k: int = 10,
         ast_node_type: Optional[AstNodeType] = None,
         file_path: Optional[str] = None,
         repo_id: Optional[str] = None,
+        search_mode: SearchModeType = "hybrid",
+        language: Optional[str] = None,
+        offset: int = 0,
     ) -> SearchResponse:
-        """Embed search query and perform hybrid dense + lexical top-K retrieval."""
+        """Perform hybrid BM25 + dense semantic + exact/regex code retrieval."""
         start_time = time.perf_counter()
 
-        # Defensive bounds check on top_k
         safe_top_k = max(1, min(top_k, 100))
-        # Expand candidate pool for hybrid reranking and file_path post-filtering
-        fetch_k = max(safe_top_k * 5, 50)
+        safe_offset = max(0, offset)
+        parsed = parse_search_operators(query)
 
-        # Generate query embedding vector
-        query_vector = self.embedder.embed_query(query)
+        effective_query = parsed.free_text
+        effective_type = ast_node_type or parsed.ast_node_type
+        effective_file_path = file_path or parsed.path_filter
+        effective_language = (language or parsed.language or "").strip().lower() or None
+        effective_exclude_paths = parsed.exclude_paths
 
-        # Retrieve semantic candidates from vector store (pre-filtered by repo_id when supplied)
-        candidates: List[AstCodeChunk] = self.vector_store.search_semantic(
-            query_vector=query_vector,
-            top_k=fetch_k,
-            ast_node_type=ast_node_type,
-            repo_id=repo_id,
+        # Resolve single vs multi-repo vs all-repos scope
+        scoped_repos: Optional[List[str]] = None
+        if parsed.repo_ids is not None:
+            if "__all__" not in parsed.repo_ids:
+                scoped_repos = parsed.repo_ids
+        elif repo_id and repo_id.strip() and repo_id.strip() not in ("__all__", "*"):
+            scoped_repos = [r.strip() for r in repo_id.split(",") if r.strip()]
+
+        single_repo_arg: Optional[str] = (
+            scoped_repos[0] if scoped_repos and len(scoped_repos) == 1 else None
         )
 
-        # Deduplicate semantic candidates by chunk ID while preserving order
-        deduped_candidates: List[AstCodeChunk] = []
-        seen_ids: Set[str] = set()
-        for cand in candidates:
-            if cand.id not in seen_ids:
-                seen_ids.add(cand.id)
-                deduped_candidates.append(cand)
-        candidates = deduped_candidates
+        # Ensure pre-existing vector stores backfill FTS5 seamlessly if attached
+        if self.fts_index is not None:
+            self.fts_index.ensure_synced_from_store(self.vector_store)
 
-        # Merge exact-symbol hits for explicit code identifiers mentioned in query
-        for sym in _SYMBOL_CANDIDATE_RE.findall(query)[:4]:
-            try:
-                exact_hits = self.vector_store.search_exact(sym, repo_id=repo_id)
-            except Exception:
-                exact_hits = []
-            for hit in exact_hits:
-                if hit.id in seen_ids:
-                    continue
-                if ast_node_type and hit.astNodeType != ast_node_type:
-                    continue
-                # Give exact merged hit a strong baseline score before lexical boost
-                hit.relevanceScore = max(0.65, min(0.85, hit.relevanceScore))
-                candidates.append(hit)
-                seen_ids.add(hit.id)
+        effective_mode: SearchModeType = (
+            "regex"
+            if parsed.regex_pattern and search_mode == "hybrid"
+            else "exact"
+            if parsed.quoted_phrases and search_mode == "hybrid" and not effective_query.strip()
+            else search_mode
+        )
 
-        # Optional file_path filter (within scoped candidates)
-        if file_path:
-            candidates = [c for c in candidates if _matches_file_or_repo(c, file_path)]
+        fetch_k = max((safe_top_k + safe_offset) * 5, 50)
+        chunk_by_id: Dict[str, AstCodeChunk] = {}
+        rrf_scores: Dict[str, float] = {}
+        fts_matched_ids: Set[str] = set()
+        exact_matched_ids: Set[str] = set()
 
-        # Hybrid rerank: blend dense semantic score with bounded lexical/identifier boost
-        use_semantic_floor = not isinstance(self.embedder, MockEmbeddingModel)
-        q_tokens = _split_identifier_tokens(query)
-        stripped_query = query.strip()
+        def _register_hit(hit: AstCodeChunk, rank: int, weight: float, kind: str) -> None:
+            if not self._matches_repo_scope(hit, scoped_repos):
+                return
+            if effective_type and hit.astNodeType != effective_type:
+                return
+            if effective_language and (hit.language or "python").lower() != effective_language:
+                return
+            if hit.id not in chunk_by_id:
+                chunk_by_id[hit.id] = hit
+            elif hit.matchLines and not chunk_by_id[hit.id].matchLines:
+                chunk_by_id[hit.id].matchLines = hit.matchLines
+            if not chunk_by_id[hit.id].matchKind:
+                chunk_by_id[hit.id].matchKind = kind
+            rrf_scores[hit.id] = rrf_scores.get(hit.id, 0.0) + weight * (1.0 / (40.0 + rank))
+
+        # 1. Exact or Regex dedicated path (also triggered automatically by /regex/ or "quoted")
+        if effective_mode == "regex" or parsed.regex_pattern:
+            pat = parsed.regex_pattern or query.strip()
+            if self.fts_index is not None:
+                regex_hits = self.fts_index.search_exact_or_regex(
+                    pat,
+                    is_regex=True,
+                    top_k=fetch_k,
+                    repo_ids=scoped_repos,
+                    ast_node_type=effective_type,
+                    language=effective_language,
+                    file_path=effective_file_path,
+                    exclude_paths=effective_exclude_paths,
+                )
+            else:
+                regex_hits = []
+                try:
+                    compiled = re.compile(pat, re.IGNORECASE)
+                    raw_pool = self.vector_store.list_by_repo(single_repo_arg or "", limit=2000)
+                    for item in raw_pool:
+                        if compiled.search(item.code or "") or compiled.search(item.identifier or ""):
+                            item.matchKind = "regex"
+                            item.matchLines = extract_match_line_previews(item, [compiled])
+                            regex_hits.append(item)
+                except re.error:
+                    regex_hits = []
+
+            for r_idx, hit in enumerate(regex_hits, start=1):
+                exact_matched_ids.add(hit.id)
+                _register_hit(hit, r_idx, 2.0, "regex")
+
+        elif effective_mode == "exact" or parsed.quoted_phrases:
+            literal_targets = parsed.quoted_phrases if parsed.quoted_phrases else [effective_query]
+            for lit in literal_targets:
+                if self.fts_index is not None:
+                    exact_hits = self.fts_index.search_exact_or_regex(
+                        lit,
+                        is_regex=False,
+                        top_k=fetch_k,
+                        repo_ids=scoped_repos,
+                        ast_node_type=effective_type,
+                        language=effective_language,
+                        file_path=effective_file_path,
+                        exclude_paths=effective_exclude_paths,
+                    )
+                else:
+                    exact_hits = []
+                    try:
+                        compiled = re.compile(re.escape(lit), re.IGNORECASE)
+                        raw_pool = self.vector_store.list_by_repo(single_repo_arg or "", limit=2000)
+                        for item in raw_pool:
+                            if compiled.search(item.code or "") or compiled.search(item.identifier or ""):
+                                item.matchKind = "exact"
+                                item.matchLines = extract_match_line_previews(item, [compiled])
+                                exact_hits.append(item)
+                    except Exception:
+                        exact_hits = []
+
+                for e_idx, hit in enumerate(exact_hits, start=1):
+                    exact_matched_ids.add(hit.id)
+                    _register_hit(hit, e_idx, 2.0, "exact")
+
+        # 2. Hybrid & BM25 + Vector Retrieval Paths
+        if effective_mode in ("hybrid", "semantic") and not (parsed.regex_pattern and not effective_query):
+            # 2A. Dense Semantic Vector Search
+            query_vector = self.embedder.embed_query(effective_query)
+            semantic_hits = self.vector_store.search_semantic(
+                query_vector=query_vector,
+                top_k=fetch_k,
+                ast_node_type=effective_type,
+                repo_id=single_repo_arg,
+            )
+            for s_idx, cand in enumerate(semantic_hits, start=1):
+                _register_hit(cand, s_idx, 1.0, "semantic")
+
+            # 2B. Exact Entity Symbol Lookup
+            for sym in _SYMBOL_CANDIDATE_RE.findall(effective_query)[:4]:
+                try:
+                    sym_hits = self.vector_store.search_exact(sym, repo_id=single_repo_arg)
+                except Exception:
+                    sym_hits = []
+                for sym_idx, hit in enumerate(sym_hits, start=1):
+                    hit.relevanceScore = max(0.68, min(0.88, hit.relevanceScore))
+                    exact_matched_ids.add(hit.id)
+                    _register_hit(hit, sym_idx, 1.5, "exact")
+
+            # 2C. SQLite FTS5 BM25 Sparse Retrieval + Literal Substring Boost
+            if effective_mode == "hybrid" and self.fts_index is not None:
+                bm25_hits = self.fts_index.search_bm25(
+                    effective_query,
+                    top_k=fetch_k,
+                    repo_ids=scoped_repos,
+                    ast_node_type=effective_type,
+                    language=effective_language,
+                    file_path=effective_file_path,
+                    exclude_paths=effective_exclude_paths,
+                )
+                for b_idx, hit in enumerate(bm25_hits, start=1):
+                    fts_matched_ids.add(hit.id)
+                    _register_hit(hit, b_idx, 1.25, "fts")
+
+                # If query looks like a short literal phrase, config constant, or error text, also check exact substring
+                trimmed_q = effective_query.strip()
+                if 3 <= len(trimmed_q) <= 120 and (
+                    "_" in trimmed_q or "-" in trimmed_q or "." in trimmed_q or " " in trimmed_q or trimmed_q.isupper()
+                ):
+                    sub_hits = self.fts_index.search_exact_or_regex(
+                        trimmed_q,
+                        is_regex=False,
+                        top_k=min(20, fetch_k),
+                        repo_ids=scoped_repos,
+                        ast_node_type=effective_type,
+                        language=effective_language,
+                        file_path=effective_file_path,
+                        exclude_paths=effective_exclude_paths,
+                    )
+                    for sub_idx, hit in enumerate(sub_hits, start=1):
+                        exact_matched_ids.add(hit.id)
+                        _register_hit(hit, sub_idx, 1.75, "exact")
+
+        candidates = list(chunk_by_id.values())
+
+        # Optional file_path filter & -path exclusions (hoist directory existence check once)
+        if effective_file_path:
+            norm_target = effective_file_path.replace("\\", "/").strip().lower().rstrip("/")
+            target_basename = norm_target.split("/")[-1]
+            candidate_dir = Path(effective_file_path)
+            target_dir_path = candidate_dir if candidate_dir.exists() and candidate_dir.is_dir() else None
+            candidates = [
+                c
+                for c in candidates
+                if _matches_file_or_repo(
+                    c,
+                    effective_file_path,
+                    norm_target=norm_target,
+                    target_basename=target_basename,
+                    target_dir_path=target_dir_path,
+                )
+            ]
+
+        if effective_exclude_paths:
+            low_excludes = [ex.replace("\\", "/").lower() for ex in effective_exclude_paths if ex]
+            candidates = [
+                c
+                for c in candidates
+                if not any(ex in (c.filePath or "").replace("\\", "/").lower() for ex in low_excludes)
+            ]
+
+        # Hybrid rerank combining dense vector score, RRF rank signal, and lexical identifier boost
+        use_semantic_floor = (
+            not isinstance(self.embedder, MockEmbeddingModel)
+            and effective_mode in ("hybrid", "semantic")
+            and not parsed.regex_pattern
+            and not parsed.quoted_phrases
+        )
+        q_tokens = _split_identifier_tokens(effective_query)
+        code_token_patterns = [
+            re.compile(rf"(?<![a-z0-9_]){re.escape(tok)}(?![a-z0-9_])", re.IGNORECASE)
+            for tok in q_tokens
+            if len(tok) >= 3
+        ]
+        highlight_patterns = (
+            [re.compile(parsed.regex_pattern or query.strip(), re.IGNORECASE)]
+            if effective_mode == "regex"
+            else [re.compile(re.escape(p), re.IGNORECASE) for p in parsed.quoted_phrases]
+            if parsed.quoted_phrases
+            else code_token_patterns or [re.compile(re.escape(effective_query), re.IGNORECASE)]
+        )
+
+        max_rrf = max((rrf_scores.get(c.id, 0.0) for c in candidates), default=1.0) or 1.0
+        stripped_query = effective_query.strip()
         is_explicit_symbol = bool(_EXPLICIT_SYMBOL_QUERY_RE.match(stripped_query))
-        scored_candidates = []
+        scored_candidates: List[AstCodeChunk] = []
+
+        wants_docs = bool(
+            effective_language in ("markdown", "mdx")
+            or (effective_file_path and any(k in effective_file_path.lower() for k in ("doc", "readme", "changelog")))
+            or any(k in stripped_query.lower() for k in ("readme", "changelog", "documentation"))
+        )
+        wants_tests = bool(
+            (effective_file_path and "test" in effective_file_path.lower())
+            or "test" in stripped_query.lower()
+        )
+
         for c in candidates:
             base_score = float(c.relevanceScore)
-            lex_boost = _compute_lexical_boost(query, c)
-            combined = min(1.0, max(0.0, base_score + lex_boost))
+            lex_boost = _compute_lexical_boost(effective_query, c)
+            norm_rrf = rrf_scores.get(c.id, 0.0) / max_rrf
+            has_strong_lexical_signal = c.id in exact_matched_ids or c.id in fts_matched_ids
 
-            if use_semantic_floor:
+            if effective_mode == "hybrid" and has_strong_lexical_signal:
+                combined = min(1.0, max(base_score, 0.52 * base_score + 0.35 * norm_rrf + lex_boost))
+                if c.id in chunk_by_id and c.matchKind not in ("exact", "regex"):
+                    c.matchKind = "hybrid"
+            else:
+                combined = min(1.0, max(0.0, base_score + lex_boost + (0.15 * norm_rrf if has_strong_lexical_signal else 0.0)))
+
+            # Down-rank changelogs, docs, and test files behind source implementations unless explicitly requested
+            if not wants_docs:
+                path_low = (c.filePath or "").replace("\\", "/").lower()
+                fname_low = (c.fileName or "").lower()
+                lang_low = (c.language or "python").lower()
+                if any(k in fname_low for k in ("changelog", "changes", "history")):
+                    combined = max(0.05, combined - 0.28)
+                elif lang_low in ("markdown", "mdx") or path_low.startswith("docs/") or "/docs/" in path_low:
+                    combined = max(0.10, combined - 0.14)
+            if not wants_tests:
+                path_low = (c.filePath or "").replace("\\", "/").lower()
+                if path_low.startswith("tests/") or "/tests/" in path_low or path_low.endswith("_test.go"):
+                    combined = max(0.10, combined - 0.05)
+
+            if use_semantic_floor and not has_strong_lexical_signal:
                 code_lower = (c.code or "").lower()
-                code_match_tokens = [tok for tok in q_tokens if len(tok) >= 3]
                 has_code_token_hit = (
-                    any(
-                        re.search(rf"(?<![a-z0-9_]){re.escape(tok)}(?![a-z0-9_])", code_lower)
-                        for tok in code_match_tokens
-                    )
-                    if code_match_tokens
+                    any(pat.search(code_lower) for pat in code_token_patterns)
+                    if code_token_patterns
                     else False
                 )
                 if is_explicit_symbol and lex_boost == 0.0 and not has_code_token_hit and base_score < 0.72:
@@ -187,19 +546,55 @@ class RetrievalService:
                 if lex_boost == 0.0 and not has_code_token_hit and combined < 0.62:
                     continue
 
+            if not c.matchLines and c.code and highlight_patterns:
+                try:
+                    c.matchLines = extract_match_line_previews(c, highlight_patterns, max_lines=3)
+                except re.error:
+                    pass
+
             c.relevanceScore = round(combined, 4)
             scored_candidates.append(c)
 
         scored_candidates.sort(key=lambda c: c.relevanceScore, reverse=True)
-        chunks = scored_candidates[:safe_top_k]
+
+        # In multi-repo Group queries, ensure every matching member repo gets fair representation
+        if scoped_repos and len(scoped_repos) > 1 and safe_offset == 0 and len(scored_candidates) > safe_top_k:
+            by_repo: Dict[str, List[AstCodeChunk]] = {}
+            for item in scored_candidates:
+                key = (item.repoFullName or "local").lower()
+                by_repo.setdefault(key, []).append(item)
+            if len(by_repo) > 1:
+                balanced: List[AstCodeChunk] = []
+                buckets = list(by_repo.values())
+                idx = 0
+                while len(balanced) < safe_top_k:
+                    added_any = False
+                    for bucket in buckets:
+                        if idx < len(bucket):
+                            balanced.append(bucket[idx])
+                            added_any = True
+                            if len(balanced) >= safe_top_k:
+                                break
+                    if not added_any:
+                        break
+                    idx += 1
+                chunks = balanced
+            else:
+                chunks = scored_candidates[safe_offset : safe_offset + safe_top_k]
+        else:
+            chunks = scored_candidates[safe_offset : safe_offset + safe_top_k]
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+
+        applied_ops = parsed.to_metadata_dict()
+        has_ops = any(v is not None for v in applied_ops.values())
 
         return SearchResponse(
             query=query,
             total_results=len(chunks),
             chunks=chunks,
             latency_ms=round(elapsed_ms, 2),
+            applied_operators=applied_ops if has_ops else None,
         )
 
     def search_exact(
@@ -209,7 +604,15 @@ class RetrievalService:
     ) -> EntityLookupResponse:
         """Perform exact-match entity lookup for multi-hop dependency resolution."""
         clean_id = identifier.strip()
-        chunks = self.vector_store.search_exact(clean_id, repo_id=repo_id)
+        if repo_id and ("," in repo_id or repo_id.strip() in ("__all__", "*")):
+            raw_chunks = self.vector_store.search_exact(clean_id, repo_id=None)
+            if repo_id.strip() in ("__all__", "*"):
+                chunks = raw_chunks
+            else:
+                scoped = [r.strip() for r in repo_id.split(",") if r.strip()]
+                chunks = [c for c in raw_chunks if self._matches_repo_scope(c, scoped)]
+        else:
+            chunks = self.vector_store.search_exact(clean_id, repo_id=repo_id)
         return EntityLookupResponse(
             identifier=identifier,
             count=len(chunks),

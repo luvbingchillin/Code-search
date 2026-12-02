@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.dependencies import get_retrieval_service
 from app.models.chunk import AstCodeChunk
-from app.parser.scanner import CodebaseScanner
+from app.parser.scanner import CodebaseScanner, LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
 from app.schemas.ast_chunk import (
     RepositoriesResponse,
     RepositoryItem,
@@ -22,19 +22,23 @@ from app.services.strata import build_strata_graph
 
 router = APIRouter()
 
-# In-memory cache for computed 3D strata graphs, keyed by (store_identity, store_count, repo_id)
+# In-memory caches for computed 3D strata graphs & repository symbol trees,
+# keyed by (store_identity, store_count, repo_id)
 _strata_graph_cache: dict[tuple[int, int, str], StrataGraphResponse] = {}
+_repo_tree_cache: dict[tuple[int, int, str], RepositoryTreeResponse] = {}
 
 
 def invalidate_strata_cache(repo_id: Optional[str] = None) -> None:
-    """Clear cached strata graphs (all or for a specific repository)."""
+    """Clear cached strata graphs and repository symbol trees (all or for a specific repository)."""
     if repo_id is None:
         _strata_graph_cache.clear()
+        _repo_tree_cache.clear()
         return
     clean_id = repo_id.strip().lower()
-    keys_to_drop = [k for k in _strata_graph_cache if k[2].lower() == clean_id]
-    for k in keys_to_drop:
+    for k in [k for k in _strata_graph_cache if k[2].lower() == clean_id]:
         _strata_graph_cache.pop(k, None)
+    for k in [k for k in _repo_tree_cache if k[2].lower() == clean_id]:
+        _repo_tree_cache.pop(k, None)
 
 
 @router.get("/repos", response_model=RepositoriesResponse, summary="List Indexed & Available Repositories")
@@ -109,7 +113,20 @@ def get_repository_tree(
         )
 
     vs = retrieval_service.vector_store
-    repo_chunks: List[AstCodeChunk] = vs.list_by_repo(repo.id, limit=5000) if vs is not None else []
+    try:
+        store_count = vs.count() if vs is not None else 0
+    except Exception:
+        store_count = 0
+    cache_key = (id(vs), store_count, repo.id.lower())
+    if cache_key in _repo_tree_cache:
+        return _repo_tree_cache[cache_key]
+
+    try:
+        repo_chunks: List[AstCodeChunk] = (
+            vs.list_by_repo(repo.id, limit=5000, include_code=False) if vs is not None else []
+        )
+    except TypeError:
+        repo_chunks = vs.list_by_repo(repo.id, limit=5000) if vs is not None else []
 
     # Deduplicate chunks by id
     seen_ids = set()
@@ -155,7 +172,7 @@ def get_repository_tree(
         repo_dir = next((cand for cand in candidates if cand.exists() and cand.is_dir()), None)
         if repo_dir is not None:
             scanner = CodebaseScanner()
-            scanned_chunks = scanner.scan_directory(str(repo_dir), repo_root=str(repo_dir))
+            scanned_chunks = scanner.scan_repository(str(repo_dir), repo_root=str(repo_dir))
             for sc in scanned_chunks:
                 if sc.id in seen_ids:
                     continue
@@ -193,13 +210,15 @@ def get_repository_tree(
 
     total_symbols = sum(node.symbols_count for node in tree_nodes)
 
-    return RepositoryTreeResponse(
+    tree_response = RepositoryTreeResponse(
         repo_id=repo.id,
         repo_name=repo.name,
         total_files=len(tree_nodes),
         total_symbols=total_symbols,
         tree=tree_nodes,
     )
+    _repo_tree_cache[cache_key] = tree_response
+    return tree_response
 
 
 @router.get(
@@ -228,7 +247,12 @@ def get_repository_strata_graph(
     if cache_key in _strata_graph_cache:
         return _strata_graph_cache[cache_key]
 
-    all_chunks: List[AstCodeChunk] = vs.list_by_repo(repo.id, limit=5000) if vs is not None else []
+    try:
+        all_chunks: List[AstCodeChunk] = (
+            vs.list_by_repo(repo.id, limit=5000, include_code=False) if vs is not None else []
+        )
+    except TypeError:
+        all_chunks = vs.list_by_repo(repo.id, limit=5000) if vs is not None else []
 
     # 2. Fallback to scanning repository files directly from disk if vector store has no chunks
     if not all_chunks:
@@ -317,11 +341,15 @@ def get_repository_file_content(
             detail="Access denied: file path escapes repository root",
         )
 
-    # Security hardening: restrict file viewer to Python source files and block hidden dotfiles (.env, .git, etc.)
-    if target_file.suffix.lower() not in (".py", ".pyi") or any(part.startswith(".") for part in rel_inside.parts):
+    # Security hardening: allow only supported readable source/doc files and block hidden dotfiles (.env, .git, etc.)
+    is_supported_source = (
+        target_file.suffix.lower() in LANGUAGE_BY_EXTENSION
+        or target_file.name in SPECIAL_FILENAMES
+    )
+    if not is_supported_source or any(part.startswith(".") for part in rel_inside.parts):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Access denied: only visible Python source files (.py / .pyi) can be viewed",
+            detail="Access denied: only supported non-hidden source and documentation files can be viewed",
         )
 
     if not target_file.exists() or not target_file.is_file():

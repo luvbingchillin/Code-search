@@ -1,23 +1,73 @@
 """Codebase scanning, browser folder upload, and vector indexing trigger endpoints."""
 
+import os
 import re
 import shutil
+import stat
+import subprocess
 import time
 from pathlib import Path
-from typing import List
+from typing import List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_ingestion_service
 from app.models.chunk import AstCodeChunk
-from app.schemas.ast_chunk import IndexRequest, IndexResponse, UploadIndexRequest
+from app.parser.scanner import LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
+from app.schemas.ast_chunk import (
+    GitHubIndexRequest,
+    IndexRequest,
+    IndexResponse,
+    UploadIndexRequest,
+)
 from app.services.ingestion import VectorIngestionService
 from app.services.repo_registry import SEED_MANIFESTS, generate_structural_manifest, repo_registry
 
 router = APIRouter()
 
-UPLOAD_REPOS_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent / "data" / "uploaded_repos"
+DATA_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent / "data"
+UPLOAD_REPOS_ROOT = DATA_ROOT / "uploaded_repos"
+CLONED_REPOS_ROOT = DATA_ROOT / "cloned_repos"
 _MAX_UPLOAD_FILES = 500
 _MAX_FILE_BYTES = 1_000_000
+
+
+def _force_rmtree(target: Path) -> None:
+    """Remove a directory tree reliably on Windows even when .git packfiles are read-only."""
+    if not target.exists():
+        return
+
+    def _on_rm_error(func, path, _exc_info):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+
+    try:
+        shutil.rmtree(target, onexc=_on_rm_error)
+    except TypeError:
+        shutil.rmtree(target, onerror=_on_rm_error)
+_GITHUB_URL_RE = re.compile(
+    r"^(?:https://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
+
+
+def parse_github_repo_spec(raw_url: str) -> Tuple[str, str, str]:
+    """Validate and normalize a GitHub repository URL or owner/repo shorthand.
+
+    Returns (owner, repo, canonical_https_url).
+    """
+    cleaned = raw_url.strip()
+    m = _GITHUB_URL_RE.match(cleaned)
+    if not m:
+        raise ValueError(
+            "Invalid GitHub repository URL. Provide https://github.com/owner/repo or owner/repo."
+        )
+    owner, repo = m.group(1), m.group(2)
+    if ".." in owner or ".." in repo or owner.startswith("-") or repo.startswith("-"):
+        raise ValueError("Invalid GitHub owner or repository name.")
+    canonical_url = f"https://github.com/{owner}/{repo}.git"
+    return owner, repo, canonical_url
 
 
 def _sanitize_repo_slug(name: str) -> str:
@@ -61,10 +111,16 @@ def trigger_indexing(
     repo_id = repo_name.lower().replace(" ", "-") or "repo"
 
     start_time = time.perf_counter()
-    files = ingestion_service.scanner.find_python_files(str(src_path))
-    extracted: List[AstCodeChunk] = []
-    for file_path in files:
-        extracted.extend(ingestion_service.scanner.scan_file(file_path, repo_root=str(src_path)))
+    if request.include_all_languages:
+        files = ingestion_service.scanner.find_repository_files(str(src_path))
+        extracted: List[AstCodeChunk] = []
+        for file_path in files:
+            extracted.extend(ingestion_service.scanner.scan_repository_file(file_path, repo_root=str(src_path)))
+    else:
+        files = ingestion_service.scanner.find_python_files(str(src_path))
+        extracted = []
+        for file_path in files:
+            extracted.extend(ingestion_service.scanner.scan_file(file_path, repo_root=str(src_path)))
 
     chunks_count = ingestion_service.ingest_chunks(extracted, repo_id=repo_id, replace_repo=True)
     elapsed = time.perf_counter() - start_time
@@ -128,7 +184,11 @@ def trigger_upload_indexing(
         parts = list(rel_path.parts)
         if len(parts) > 1 and _sanitize_repo_slug(parts[0]) == repo_id:
             rel_path = Path(*parts[1:])
-        if rel_path.suffix.lower() not in (".py", ".pyi") or any(p.startswith(".") for p in rel_path.parts):
+        is_supported = (
+            rel_path.suffix.lower() in LANGUAGE_BY_EXTENSION
+            or rel_path.name in SPECIAL_FILENAMES
+        )
+        if not is_supported or any(p.startswith(".") for p in rel_path.parts):
             continue
         if len(item.content.encode("utf-8", errors="ignore")) > _MAX_FILE_BYTES:
             raise HTTPException(
@@ -151,13 +211,13 @@ def trigger_upload_indexing(
     if not valid_files:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid Python (.py / .pyi) source files found in uploaded folder",
+            detail="No valid supported source or documentation files found in uploaded folder",
         )
 
     start_time = time.perf_counter()
     extracted: List[AstCodeChunk] = []
     for file_path in sorted(valid_files):
-        extracted.extend(ingestion_service.scanner.scan_file(str(file_path), repo_root=str(upload_dir)))
+        extracted.extend(ingestion_service.scanner.scan_repository_file(str(file_path), repo_root=str(upload_dir)))
 
     chunks_count = ingestion_service.ingest_chunks(extracted, repo_id=repo_id, replace_repo=True)
     elapsed = time.perf_counter() - start_time
@@ -178,6 +238,101 @@ def trigger_upload_indexing(
 
     return IndexResponse(
         indexed_files=len(valid_files),
+        extracted_chunks=chunks_count,
+        elapsed_seconds=round(elapsed, 4),
+        repo_id=repo_id,
+        repo_path=repo_path_str,
+    )
+
+
+@router.post("/index/github", response_model=IndexResponse, summary="Shallow-Clone and Index a Public GitHub Repository")
+def trigger_github_indexing(
+    request: GitHubIndexRequest,
+    ingestion_service: VectorIngestionService = Depends(get_ingestion_service),
+) -> IndexResponse:
+    """Shallow-clone (depth=1) a public GitHub repository and index its Python & multi-language files."""
+    try:
+        owner, repo_name, clone_url = parse_github_repo_spec(request.repo_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    repo_id = _sanitize_repo_slug(f"{owner}__{repo_name}")
+    clone_dir = (CLONED_REPOS_ROOT / repo_id).resolve()
+
+    if clone_dir.exists():
+        _force_rmtree(clone_dir)
+    clone_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    cmd = ["git", "clone", "--depth", "1", "--single-branch"]
+    if request.branch and re.match(r"^[A-Za-z0-9._/-]+$", request.branch.strip()):
+        cmd.extend(["--branch", request.branch.strip()])
+    cmd.extend([clone_url, str(clone_dir)])
+
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+
+    start_time = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="git CLI is not installed on the local backend host.",
+        )
+    except subprocess.TimeoutExpired:
+        _force_rmtree(clone_dir)
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"Timed out cloning {owner}/{repo_name} after 60s.",
+        )
+
+    if proc.returncode != 0 or not clone_dir.exists():
+        _force_rmtree(clone_dir)
+        err_detail = (proc.stderr or proc.stdout or "git clone failed").strip().splitlines()[-1]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to clone {owner}/{repo_name}: {err_detail}",
+        )
+
+    files = ingestion_service.scanner.find_repository_files(str(clone_dir))
+    extracted: List[AstCodeChunk] = []
+    for fpath in files:
+        extracted.extend(ingestion_service.scanner.scan_repository_file(fpath, repo_root=str(clone_dir)))
+
+    if not extracted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No supported source or documentation files found in {owner}/{repo_name}.",
+        )
+
+    chunks_count = ingestion_service.ingest_chunks(extracted, repo_id=repo_id, replace_repo=True)
+    elapsed = time.perf_counter() - start_time
+
+    display_name = f"{owner}/{repo_name}"
+    manifest_text = generate_structural_manifest(display_name, extracted)
+    repo_path_str = f"data/cloned_repos/{repo_id}"
+
+    repo_registry.record_indexed_repository(
+        source_dir=repo_path_str,
+        files_count=len(files),
+        chunks_count=chunks_count,
+        name=display_name,
+        description=f"GitHub OSS repo {display_name} ({len(files)} files, {chunks_count} definitions)",
+        manifest=manifest_text,
+    )
+
+    from app.api.v1.endpoints.repos import invalidate_strata_cache
+    invalidate_strata_cache(repo_id)
+
+    return IndexResponse(
+        indexed_files=len(files),
         extracted_chunks=chunks_count,
         elapsed_seconds=round(elapsed, 4),
         repo_id=repo_id,

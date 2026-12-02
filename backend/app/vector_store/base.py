@@ -91,7 +91,12 @@ class BaseVectorStore(ABC):
         """Delete all stored chunks belonging to the given repository ID."""
         return 0
 
-    def list_by_repo(self, repo_id: str, limit: int = 5000) -> List[AstCodeChunk]:
+    def list_by_repo(
+        self,
+        repo_id: str,
+        limit: int = 5000,
+        include_code: bool = True,
+    ) -> List[AstCodeChunk]:
         """List stored chunks belonging to the given repository ID."""
         return []
 

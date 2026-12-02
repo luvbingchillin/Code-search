@@ -162,17 +162,28 @@ class SQLiteVectorStore(BaseVectorStore):
             self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
         return max(0, before - self.count())
 
-    def list_by_repo(self, repo_id: str, limit: int = 5000) -> List[AstCodeChunk]:
+    def list_by_repo(
+        self,
+        repo_id: str,
+        limit: int = 5000,
+        include_code: bool = True,
+    ) -> List[AstCodeChunk]:
         """List stored chunks belonging to the given repository ID."""
         self._ensure_initialized()
+        code_col = "code" if include_code else "'' AS code"
+        cols = (
+            "id, filePath, fileName, astNodeType, identifier, startLine, endLine, "
+            f"{code_col}, relevanceScore, docstring, "
+            "parameters, decorators, language, repoFullName, summary, imports, calls, bases"
+        )
         clause, params = self._build_repo_sql(repo_id)
         if clause:
             cursor = self.conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE {clause} LIMIT ?",
+                f"SELECT {cols} FROM {self.table_name} WHERE {clause} LIMIT ?",
                 (*params, limit),
             )
         else:
-            cursor = self.conn.execute(f"SELECT * FROM {self.table_name} LIMIT ?", (limit,))
+            cursor = self.conn.execute(f"SELECT {cols} FROM {self.table_name} LIMIT ?", (limit,))
         return [self._row_to_chunk(r) for r in cursor.fetchall()]
 
     def search_semantic(

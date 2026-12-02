@@ -1,7 +1,10 @@
 """Embedding models abstraction and implementations for code retrieval."""
 
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 import hashlib
+import os
+import threading
 from typing import List, Optional
 import numpy as np
 
@@ -87,14 +90,37 @@ class SentenceTransformerEmbedder(BaseEmbeddingModel):
         model_name: str = "all-MiniLM-L6-v2",
         device: Optional[str] = None,
         dimension: int = 384,
+        query_cache_size: int = 256,
     ) -> None:
         self.model_name = model_name
         self.device = device
         self._default_dimension = dimension
         self._model = None
+        self._model_lock = threading.Lock()
+        self._query_cache_size = max(0, query_cache_size)
+        self._query_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._cache_lock = threading.Lock()
+
+    def _configure_torch_threads(self) -> None:
+        try:
+            import torch
+
+            raw_threads = os.getenv("CODESEEK_TORCH_THREADS")
+            target_threads = (
+                int(raw_threads)
+                if raw_threads and raw_threads.isdigit()
+                else min(4, max(1, (os.cpu_count() or 2) // 2))
+            )
+            torch.set_num_threads(target_threads)
+        except Exception:
+            pass
 
     def _get_model(self):
-        if self._model is None:
+        if self._model is not None:
+            return self._model
+        with self._model_lock:
+            if self._model is not None:
+                return self._model
             try:
                 from sentence_transformers import SentenceTransformer
             except ImportError as exc:
@@ -103,6 +129,7 @@ class SentenceTransformerEmbedder(BaseEmbeddingModel):
                     "Install it via `pip install sentence-transformers` or "
                     "use MockEmbeddingModel for offline testing."
                 ) from exc
+            self._configure_torch_threads()
             try:
                 self._model = SentenceTransformer(
                     self.model_name,
@@ -119,26 +146,54 @@ class SentenceTransformerEmbedder(BaseEmbeddingModel):
             return int(self._model.get_sentence_embedding_dimension())
         return self._default_dimension
 
+    def _inference_context(self):
+        try:
+            import torch
+
+            return torch.inference_mode()
+        except Exception:
+            from contextlib import nullcontext
+
+            return nullcontext()
+
     def embed_query(self, text: str) -> np.ndarray:
+        if self._query_cache_size > 0:
+            with self._cache_lock:
+                cached = self._query_cache.get(text)
+                if cached is not None:
+                    self._query_cache.move_to_end(text)
+                    return cached.copy()
+
         model = self._get_model()
-        emb = model.encode(
-            text,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-            show_progress_bar=False,
-        )
-        return np.asarray(emb, dtype=np.float32)
+        with self._inference_context():
+            emb = model.encode(
+                text,
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+                show_progress_bar=False,
+            )
+        vec = np.asarray(emb, dtype=np.float32)
+
+        if self._query_cache_size > 0:
+            with self._cache_lock:
+                self._query_cache[text] = vec.copy()
+                self._query_cache.move_to_end(text)
+                while len(self._query_cache) > self._query_cache_size:
+                    self._query_cache.popitem(last=False)
+
+        return vec
 
     def embed_documents(self, texts: List[str]) -> np.ndarray:
         if not texts:
             return np.empty((0, self.dimension), dtype=np.float32)
         model = self._get_model()
-        embs = model.encode(
-            texts,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-            show_progress_bar=False,
-        )
+        with self._inference_context():
+            embs = model.encode(
+                texts,
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+                show_progress_bar=False,
+            )
         return np.asarray(embs, dtype=np.float32)
 
     def warmup(self) -> None:

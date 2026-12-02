@@ -3,7 +3,19 @@
 from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-AstNodeType = Literal['FunctionDef', 'AsyncFunctionDef', 'ClassDef', 'Module', 'Assign']
+AstNodeType = Literal['FunctionDef', 'AsyncFunctionDef', 'ClassDef', 'Module', 'Assign', 'Block']
+
+
+class MatchLinePreview(BaseModel):
+    """Single source line match with character highlight spans [start, end]."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    lineNumber: int = Field(..., ge=1, description="1-indexed source line number")
+    lineText: str = Field(..., description="Matched line text (trimmed/bounded for preview)")
+    matchSpans: List[List[int]] = Field(
+        default_factory=list,
+        description="Highlight character ranges [start, end] within lineText",
+    )
 
 
 class AstCodeChunk(BaseModel):
@@ -32,6 +44,14 @@ class AstCodeChunk(BaseModel):
     imports: Optional[List[str]] = Field(default_factory=list, description="Imports found in scope/file")
     calls: Optional[List[str]] = Field(default_factory=list, description="Function/method calls made inside body")
     bases: Optional[List[str]] = Field(default_factory=list, description="Superclass base names for ClassDef nodes")
+    matchLines: Optional[List[MatchLinePreview]] = Field(
+        default_factory=list,
+        description="Transient search hit line snippets with highlight spans",
+    )
+    matchKind: Optional[str] = Field(
+        default=None,
+        description="Search retrieval signal (exact, regex, fts, semantic, or hybrid)",
+    )
 
     @model_validator(mode="after")
     def validate_line_range(self) -> "AstCodeChunk":
