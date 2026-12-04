@@ -3,93 +3,116 @@ import { describe, it, expect } from 'vitest';
 import App from '../App';
 import { GITHUB_REPO_URL } from '../components/Navbar';
 
-describe('Showcase Application Test Suite', () => {
-  it('renders the navbar with GitHub repository link and branding', () => {
+describe('Showcase Marketing Landing Page Suite', () => {
+  it('renders unified branding, skip link, GitHub CTA, and accessible mobile menu drawer', () => {
     render(<App />);
 
-    const brandLogos = screen.getAllByText(/CODE-SEARCH/i);
-    expect(brandLogos.length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/CODESEEK/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Skip to main content/i)).toHaveAttribute('href', '#main-content');
 
     const githubNavLink = screen.getByTestId('github-nav-link');
-    expect(githubNavLink).toBeInTheDocument();
     expect(githubNavLink).toHaveAttribute('href', GITHUB_REPO_URL);
     expect(githubNavLink).toHaveAttribute('target', '_blank');
     expect(githubNavLink).toHaveAttribute('rel', 'noopener noreferrer');
+
+    const menuBtn = screen.getByRole('button', { name: /Open navigation menu/i });
+    expect(menuBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(menuBtn);
+    expect(menuBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(menuBtn).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('renders the Hero section with primary GitHub CTA and clone snippet', () => {
+  it('renders clean benefit-led Hero search with preset questions and readiness note', () => {
     render(<App />);
 
-    expect(screen.getByText(/Stop Gambling on/i)).toBeInTheDocument();
-    expect(screen.getByText(/Fragmented Codebases/i)).toBeInTheDocument();
+    expect(screen.getByText(/Understand Any Codebase\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Never Leave Your Machine\./i)).toBeInTheDocument();
+    expect(screen.getByTestId('github-hero-cta')).toHaveAttribute('href', GITHUB_REPO_URL);
+    expect(screen.getByTestId('copy-clone-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('hero-readiness-pill')).toBeInTheDocument();
 
-    const heroCta = screen.getByTestId('github-hero-cta');
-    expect(heroCta).toBeInTheDocument();
-    expect(heroCta).toHaveAttribute('href', GITHUB_REPO_URL);
-    expect(heroCta).toHaveAttribute('target', '_blank');
+    expect(screen.getByTestId('hero-hit-req-session-send')).toBeInTheDocument();
 
-    const copyBtn = screen.getByTestId('copy-clone-btn');
-    expect(copyBtn).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('hero-preset-Go router entrypoint'));
+    expect(screen.getByTestId('hero-hit-gin-serve-http')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('hero-search-input'), {
+      target: { value: 'HTTPAdapter' },
+    });
+    expect(screen.getByTestId('hero-hit-req-http-adapter')).toBeInTheDocument();
   });
 
-  it('renders all four architectural pillars with technical summaries', () => {
+  it('renders interactive privacy shutter, repo-group switcher, and mosaic call-circuit diagram', () => {
     render(<App />);
 
-    const pillar1 = screen.getByTestId('pillar-card-01');
-    expect(pillar1).toBeInTheDocument();
-    expect(within(pillar1).getByText(/100% Edge-Computed Privacy/i)).toBeInTheDocument();
+    expect(within(screen.getByTestId('pillar-card-01')).getByText(/Private by Design/i)).toBeInTheDocument();
+    expect(within(screen.getByTestId('pillar-card-02')).getByText(/Search Across Grouped Repos/i)).toBeInTheDocument();
+    expect(within(screen.getByTestId('pillar-card-03')).getByText(/Trace Every Caller and Dependency/i)).toBeInTheDocument();
 
-    const pillar2 = screen.getByTestId('pillar-card-02');
-    expect(pillar2).toBeInTheDocument();
-    expect(within(pillar2).getByText(/Structural AST Ingestion Engine/i)).toBeInTheDocument();
+    const shutterBtn = screen.getByTestId('tracking-eye-shutter-toggle');
+    expect(shutterBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(shutterBtn);
+    expect(shutterBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(within(shutterBtn).getByText(/BLOCKED · LOCAL ONLY/i)).toBeInTheDocument();
 
-    const pillar3 = screen.getByTestId('pillar-card-03');
-    expect(pillar3).toBeInTheDocument();
-    expect(within(pillar3).getByText(/Autonomous Multi-Hop Graph Traversal/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('pillar-repo-pill-gin'));
+    expect(within(screen.getByTestId('pillar-repo-preview-list')).getByText(/Engine\.ServeHTTP/i)).toBeInTheDocument();
 
-    const pillar4 = screen.getByTestId('pillar-card-04');
-    expect(pillar4).toBeInTheDocument();
-    expect(within(pillar4).getByText(/Deterministic Wasm Agentic Loop/i)).toBeInTheDocument();
+    expect(screen.getByTestId('mosaic-circuit-diagram')).toBeInTheDocument();
+    const revealBtn = screen.getByTestId('mosaic-reveal-toggle');
+    expect(revealBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(revealBtn);
+    expect(revealBtn).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('renders the AST vs Naive Chunking Visualizer with side-by-side comparison', () => {
+  it('snaps torn code strips magnetically into a whole-function blueprint without jargon', () => {
     render(<App />);
 
-    const naivePanel = screen.getByTestId('naive-chunk-panel');
-    expect(naivePanel).toBeInTheDocument();
-    expect(screen.getAllByText(/The Naive Chunker's Gamble/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/SBIR: 0.67%/i)).toBeInTheDocument();
+    const stage = screen.getByTestId('torn-blueprint-stage');
+    const seam = screen.getByTestId('chunk-cut-seam');
+    const snapBtn = screen.getByTestId('snap-ast-btn');
 
-    const astPanel = screen.getByTestId('ast-chunk-panel');
-    expect(astPanel).toBeInTheDocument();
-    expect(screen.getByText(/Tree-Sitter AST Determinism/i)).toBeInTheDocument();
-    expect(screen.getByText(/SBIR: 100.0%/i)).toBeInTheDocument();
+    expect(stage).not.toHaveClass('is-snapped');
+    expect(seam).not.toHaveClass('is-stitched');
+    expect(screen.queryByText(/SBIR/i)).not.toBeInTheDocument();
+
+    fireEvent.click(snapBtn);
+    expect(stage).toHaveClass('is-snapped');
+    expect(seam).toHaveClass('is-stitched');
+    expect(screen.getByTestId('torn-consequence-banner')).toHaveTextContent(/All 8 lines/i);
   });
 
-  it('renders the Edge Developer Workspace preview showing the ReAct loop', () => {
+  it('renders distilled full-bleed 3D Astra stage with synced story caption and replay control', () => {
     render(<App />);
 
-    expect(screen.getByText(/ReAct Agent State Loop/i)).toBeInTheDocument();
-    expect(screen.getByText(/01\. Thinking/i)).toBeInTheDocument();
-    expect(screen.getByText(/02\. Searching AST/i)).toBeInTheDocument();
-    expect(screen.getByText(/03\. Explaining/i)).toBeInTheDocument();
+    expect(screen.getByTestId('strata-showcase-section')).toBeInTheDocument();
+    expect(screen.getByTestId('strata-isometric-fallback')).toBeInTheDocument();
+    expect(screen.getByTestId('strata-story-caption')).toBeInTheDocument();
+    expect(screen.queryByTestId('strata-specimen-card')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('strata-replay-build-btn'));
+    expect(screen.getByTestId('strata-story-caption')).toHaveTextContent(/Raw syntax tokens stream/i);
   });
 
-  it('renders the pipeline flow and quickstart commands', () => {
+  it('renders interactive Wi-Fi OFF Faraday laptop cutaway, simple quickstart, and high-level footer', () => {
     render(<App />);
 
-    expect(screen.getByText(/How The Machine/i)).toBeInTheDocument();
-    expect(screen.getByText(/Ready to/i)).toBeInTheDocument();
+    expect(screen.getByText(/Turn Off Wi-Fi\./i)).toBeInTheDocument();
+    expect(screen.getByTestId('flow-airgap-badge')).toBeInTheDocument();
+    expect(screen.getByTestId('flow-airgap-deflection')).toBeInTheDocument();
+    expect(screen.getByText('EXTERNAL CLOUD')).toBeInTheDocument();
 
-    const copyTerminalBtn = screen.getByTestId('copy-terminal-btn');
-    expect(copyTerminalBtn).toBeInTheDocument();
-  });
+    const wifiSwitch = screen.getByTestId('flow-wifi-toggle');
+    expect(wifiSwitch).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(wifiSwitch);
+    expect(wifiSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/CORD PULLED/i)).toBeInTheDocument();
 
-  it('renders the footer with repository link and FYP context', () => {
-    render(<App />);
-
-    const footerLink = screen.getByTestId('github-footer-link');
-    expect(footerLink).toBeInTheDocument();
-    expect(footerLink).toHaveAttribute('href', GITHUB_REPO_URL);
+    expect(screen.queryByTestId('benchmark-proof-ledger')).not.toBeInTheDocument();
+    expect(screen.getByTestId('copy-terminal-btn')).toBeInTheDocument();
+    expect(screen.getByText(/React, TypeScript & Tailwind CSS/i)).toBeInTheDocument();
+    expect(screen.getByText(/Python & FastAPI/i)).toBeInTheDocument();
+    expect(screen.getByTestId('github-footer-link')).toHaveAttribute('href', GITHUB_REPO_URL);
   });
 });

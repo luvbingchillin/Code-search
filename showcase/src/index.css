@@ -1,9 +1,28 @@
 @import "tailwindcss";
 
-@theme {
-  --font-display: 'Phudu', cursive, system-ui, sans-serif;
+:root {
+  --ed-parchment: #f4f3eb;
+  --ed-paper: #ffffff;
+  --ed-moss: #0a1f10;
+  --ed-swamp: #07160c;
+  --ed-deep: #040e07;
+  --ed-forest-mid: #143520;
+  --ed-acid: #68f12b;
+  --ed-acid-hover: #7aff3d;
+  --ed-brass: #dad0a7;
+  --ed-ink-muted: #243d2c;
+}
+
+@theme inline {
+  --font-display: 'Phudu', 'Inter', system-ui, sans-serif;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --color-parchment: var(--ed-parchment);
+  --color-moss: var(--ed-moss);
+  --color-swamp: var(--ed-swamp);
+  --color-acid: var(--ed-acid);
+  --color-brass: var(--ed-brass);
 }
 
 @layer base {
@@ -12,137 +31,267 @@
   }
 
   html {
-    color-scheme: light dark;
+    color-scheme: light;
     scroll-behavior: smooth;
   }
 
   body {
     margin: 0;
     font-family: var(--font-sans);
-    background-color: #f4f3eb;
-    color: #0a1f10;
+    background-color: var(--ed-parchment);
+    color: var(--ed-moss);
+    caret-color: var(--ed-moss);
+    text-underline-offset: 3px;
     overflow-x: hidden;
     line-height: 1.6;
-    background-image: radial-gradient(rgba(16, 42, 25, 0.08) 1px, transparent 0);
+    background-image: radial-gradient(rgba(10, 31, 16, 0.09) 1px, transparent 0);
     background-size: 24px 24px;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
 
   code, pre, .font-mono {
     font-family: var(--font-mono);
     font-feature-settings: 'zero', 'calt';
   }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--ed-acid);
+    outline-offset: 2px;
+  }
 }
 
-/* Green Highlighter Bar Reveal Animation (Sweeps on Hover) */
+/* Custom Editorial Scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: var(--ed-parchment);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(10, 31, 16, 0.28);
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 31, 16, 0.45);
+}
+
+/* Green Highlighter Sweep Animation (multi-line safe via cloned background-image) */
 .highlight-sweep {
-  position: relative;
-  display: inline-block;
-  padding: 0.05em 0.35em;
-  margin: 0 -0.05em;
+  display: inline;
+  padding: 0.02em 0.14em;
+  margin: 0 -0.14em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  background-image: linear-gradient(var(--ed-acid), var(--ed-acid));
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 0% 88%;
   color: inherit;
-  z-index: 1;
-  white-space: nowrap;
-  transition: color 0.3s ease;
-  cursor: pointer;
-}
-
-.highlight-sweep::before {
-  content: '';
-  position: absolute;
-  inset: 0.06em 0;
-  background-color: #68f12b;
-  border-radius: 6px;
-  z-index: -1;
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 2px 14px rgba(104, 241, 43, 0.4);
-}
-
-.highlight-sweep:hover::before,
-.group:hover .highlight-sweep::before,
-h1:hover .highlight-sweep::before,
-h2:hover .highlight-sweep::before,
-header:hover .highlight-sweep::before {
-  transform: scaleX(1);
+  transition: background-size 0.38s cubic-bezier(0.16, 1, 0.3, 1), color 0.25s ease;
 }
 
 .highlight-sweep:hover,
 .group:hover .highlight-sweep,
 h1:hover .highlight-sweep,
 h2:hover .highlight-sweep {
-  color: #0a1f10;
+  background-size: 100% 88%;
+  color: var(--ed-moss);
 }
 
-/* Tactile Card Magnetic Elevation & Glow */
-.chande-card-hover {
-  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s ease, border-color 0.3s ease;
+@keyframes heroHighlightSweep {
+  from {
+    background-size: 0% 88%;
+  }
+  to {
+    background-size: 100% 88%;
+  }
 }
 
-.chande-card-hover:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 20px 40px rgba(10, 31, 16, 0.25);
-  border-color: rgba(104, 241, 43, 0.55);
+.highlight-sweep-intro {
+  color: var(--ed-moss);
+  background-size: 0% 88%;
+  animation: heroHighlightSweep 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.16s forwards;
 }
 
-/* Button & Tab Down-press Physics */
-button, .acid-btn, a[role="button"] {
-  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, box-shadow 0.2s ease;
+/* Editorial Brutalist Tactile Surfaces */
+.editorial-plate-dark {
+  background-color: var(--ed-moss);
+  color: var(--ed-parchment);
+  border: 1.5px solid rgba(218, 208, 167, 0.34);
+  box-shadow: 0 12px 28px rgba(10, 31, 16, 0.16);
 }
 
-button:active, .acid-btn:active {
-  transform: translateY(2px) scale(0.98) !important;
-}
-
-/* Chande Neo-Analog Tactile Cards */
-.chande-dark {
-  background-color: #0a1f10;
-  color: #f4f3eb;
-  border: 1px solid rgba(218, 208, 167, 0.22);
-  box-shadow: 0 8px 30px rgba(10, 31, 16, 0.12);
-}
-
-.chande-light {
-  background-color: #ffffff;
-  color: #0a1f10;
-  border: 1px solid rgba(16, 42, 25, 0.14);
-  box-shadow: 0 4px 20px rgba(10, 31, 16, 0.04);
-}
-
-.chande-border {
-  border: 1px solid rgba(16, 42, 25, 0.14);
+.editorial-plate-light {
+  background-color: var(--ed-paper);
+  color: var(--ed-moss);
+  border: 1.5px solid rgba(10, 31, 16, 0.22);
+  box-shadow: 0 6px 20px rgba(10, 31, 16, 0.06);
 }
 
 .chande-perforated {
-  border-top: 2px dashed rgba(16, 42, 25, 0.25);
+  border-top: 2px dashed rgba(10, 31, 16, 0.28);
 }
 
 .chande-perforated-dark {
-  border-top: 2px dashed rgba(218, 208, 167, 0.3);
+  border-top: 2px dashed rgba(218, 208, 167, 0.36);
 }
 
-/* Acid Neon Button & Badge */
+/* Tactile Card Lift (hit-box remains stationary; inner surface lifts to avoid pointer flicker) */
+.chande-card-hover {
+  transition: box-shadow 0.24s ease, border-color 0.24s ease;
+}
+
+.chande-card-hover:hover {
+  box-shadow: 0 18px 34px rgba(10, 31, 16, 0.22);
+  border-color: rgba(104, 241, 43, 0.65);
+}
+
+.chande-card-surface {
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.chande-card-hover:hover .chande-card-surface {
+  transform: translateY(-2px);
+}
+
+/* Acid Lime Primary Action */
 .acid-btn {
-  background-color: #68f12b;
-  color: #0a1f10;
+  background-color: var(--ed-acid);
+  color: var(--ed-moss);
   font-weight: 700;
-  border: 1px solid rgba(10, 31, 16, 0.2);
-  box-shadow: 0 2px 8px rgba(104, 241, 43, 0.25);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  border: 1.5px solid rgba(10, 31, 16, 0.32);
+  box-shadow: 0 4px 12px rgba(10, 31, 16, 0.14);
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .acid-btn:hover {
-  background-color: #7aff3d;
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(104, 241, 43, 0.4);
+  background-color: var(--ed-acid-hover);
+  box-shadow: 0 8px 18px rgba(10, 31, 16, 0.2);
 }
 
-/* Animated Flowing Circuit Lines */
+.acid-btn:active,
+button:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+/* Torn Paper Strips -> Magnetic Blueprint Deceleration Physics */
+.torn-strip {
+  transition:
+    transform 0.38s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.28s ease,
+    background-color 0.28s ease,
+    border-color 0.28s ease,
+    box-shadow 0.28s ease;
+}
+
+.torn-strip-1 {
+  transform: translate(-3px, -5px) rotate(-1.1deg);
+}
+
+.torn-strip-2 {
+  transform: translate(4px, 0px) rotate(1.05deg);
+}
+
+.torn-strip-3 {
+  transform: translate(-3px, 6px) rotate(-0.8deg);
+}
+
+@media (min-width: 640px) {
+  .torn-strip-1 {
+    transform: translate(-8px, -6px) rotate(-1.25deg);
+  }
+  .torn-strip-2 {
+    transform: translate(12px, 0px) rotate(1.15deg);
+  }
+  .torn-strip-3 {
+    transform: translate(-6px, 8px) rotate(-0.85deg);
+  }
+}
+
+.is-snapped .torn-strip-1,
+.is-snapped .torn-strip-2,
+.is-snapped .torn-strip-3 {
+  transform: translate(0, 0) rotate(0deg);
+}
+
+/* Whole-Function Seam Stitch Transition */
+.seam-collapse-grid {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.32s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+}
+
+.seam-collapse-grid.is-stitched {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.seam-collapse-inner {
+  overflow: hidden;
+}
+
+/* Physical Unplug Cord Transition */
+.cord-plug-group {
+  transition: transform 0.36s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.28s ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.cord-plug-unplugged {
+  transform: translate(34px, 5px) rotate(8deg);
+}
+
+/* Editorial Range Slider (AST Guillotine Scrubber) */
+.guillotine-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.guillotine-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(218, 208, 167, 0.28);
+  border: 1px solid rgba(218, 208, 167, 0.38);
+}
+.guillotine-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--ed-acid);
+  border: 2px solid var(--ed-moss);
+  margin-top: -7px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.guillotine-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(218, 208, 167, 0.28);
+  border: 1px solid rgba(218, 208, 167, 0.38);
+}
+.guillotine-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--ed-acid);
+  border: 2px solid var(--ed-moss);
+}
+
+/* Flowing Circuit Lines (halted when paused or reduced-motion) */
 @keyframes flowDash {
   from {
     stroke-dashoffset: 24;
@@ -154,38 +303,56 @@ button:active, .acid-btn:active {
 
 .flowing-wire {
   stroke-dasharray: 6 6;
-  animation: flowDash 1.4s linear infinite;
+  animation: flowDash 1.2s linear infinite;
 }
 
-@keyframes pulseGlowTrack {
-  0%, 100% {
-    box-shadow: 0 0 8px rgba(104, 241, 43, 0.4), 0 0 16px rgba(104, 241, 43, 0.2);
-  }
-  50% {
-    box-shadow: 0 0 16px rgba(104, 241, 43, 0.8), 0 0 24px rgba(104, 241, 43, 0.4);
-  }
-}
-
-.animate-pulse-glow {
-  animation: pulseGlowTrack 2s infinite ease-in-out;
+.flowing-wire-paused {
+  stroke-dasharray: 6 6;
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .flowing-wire {
+  html {
+    scroll-behavior: auto !important;
+  }
+  .flowing-wire,
+  .animate-pulse,
+  .animate-ping,
+  .animate-spin {
     animation: none !important;
   }
-  .highlight-sweep::before {
-    transform: scaleX(1) !important;
+  .chande-card-hover,
+  .chande-card-surface,
+  .seam-collapse-grid,
+  .torn-strip,
+  .cord-plug-group,
+  .acid-btn,
+  button {
     transition: none !important;
+  }
+  .torn-strip-1,
+  .torn-strip-2,
+  .torn-strip-3,
+  .chande-card-hover:hover .chande-card-surface,
+  .acid-btn:active,
+  button:active {
+    transform: none !important;
+  }
+  .highlight-sweep,
+  .highlight-sweep-intro {
+    animation: none !important;
+    background-size: 100% 88% !important;
+    transition: none !important;
+    color: var(--ed-moss) !important;
   }
   animateMotion {
     display: none !important;
   }
 }
 
-/* Comprehensive Syntax Highlighting for Python AST code blocks */
+/* Syntax Highlighting for Dark Moss Code Wells (WCAG AA+ >= 5:1 on #040e07 / #07160c) */
 .token.comment {
-  color: #718096;
+  color: #9fb4a5;
   font-style: italic;
 }
 .token.keyword {
@@ -200,25 +367,25 @@ button:active, .acid-btn:active {
   font-weight: 600;
 }
 .token.decorator {
-  color: #f472b6;
+  color: #f9a8d4;
   font-style: italic;
 }
 .token.operator {
   color: #dad0a7;
 }
 .token.punctuation {
-  color: #cbd5e1;
+  color: #e2e8f0;
 }
 .token.class-name {
   color: #67e8f9;
   font-weight: 600;
 }
 .token.boolean {
-  color: #fb923c;
-}
-.token.number {
   color: #fdba74;
 }
+.token.number {
+  color: #fed7aa;
+}
 .token.builtin {
-  color: #c084fc;
+  color: #d8b4fe;
 }

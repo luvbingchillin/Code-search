@@ -1,20 +1,25 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { Eye, EyeSlash } from './ShowcaseIcons';
 
 export const MosaicTileReveal: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [isRevealed, setIsRevealed] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    return false;
+  });
   const [isHovered, setIsHovered] = useState(false);
 
   const mouseRef = useRef<{ x: number; y: number; active: boolean }>({
     x: -9999,
     y: -9999,
-    active: false
+    active: false,
   });
+  const wakeRenderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    // Avoid JSDOM canvas warnings during automated testing
-    if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') return;
-
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -27,11 +32,17 @@ export const MosaicTileReveal: React.FC = () => {
     }
     if (!ctx) return;
 
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     let animId = 0;
+    let isVisible = true;
     let width = 0;
     let height = 0;
+    let cachedRect: DOMRect | null = null;
 
-    // Chande Mosaic Colors from window.CHANDE_FIELD.config
     const chandePalette = [
       '#07160c',
       '#0a2212',
@@ -41,8 +52,42 @@ export const MosaicTileReveal: React.FC = () => {
       '#21793a',
       '#309d47',
       '#5cf11e',
-      '#68f12b'
+      '#68f12b',
     ];
+
+    const TILE_SIZE = 22;
+    const GAP = 2.5;
+    const RADIUS = 3;
+    const HOVER_RADIUS = 95;
+
+    // Pre-render the 9 tile variants once onto tiny offscreen canvases for 8x faster blitting
+    const createStamp = (fill: string, stud: string, dpr: number): HTMLCanvasElement | null => {
+      if (typeof document === 'undefined') return null;
+      const off = document.createElement('canvas');
+      off.width = Math.ceil(TILE_SIZE * dpr);
+      off.height = Math.ceil(TILE_SIZE * dpr);
+      const octx = off.getContext('2d');
+      if (!octx) return null;
+      octx.scale(dpr, dpr);
+      octx.beginPath();
+      if (typeof octx.roundRect === 'function') {
+        octx.roundRect(0.5, 0.5, TILE_SIZE - 1, TILE_SIZE - 1, RADIUS);
+      } else {
+        octx.rect(0.5, 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
+      }
+      octx.fillStyle = fill;
+      octx.fill();
+      octx.lineWidth = 1;
+      octx.strokeStyle = 'rgba(233, 255, 209, 0.2)';
+      octx.stroke();
+
+      octx.beginPath();
+      octx.arc(TILE_SIZE / 2, TILE_SIZE / 2, 1.8, 0, Math.PI * 2);
+      octx.fillStyle = stud;
+      octx.globalAlpha = 0.75;
+      octx.fill();
+      return off;
+    };
 
     interface Tile {
       baseX: number;
@@ -52,26 +97,26 @@ export const MosaicTileReveal: React.FC = () => {
       scale: number;
       alpha: number;
       color: string;
-      studColor: string;
+      stamp: HTMLCanvasElement | null;
     }
 
     let tiles: Tile[] = [];
-    const TILE_SIZE = 22; // Small square mosaic tiles from Chande first screen
-    const GAP = 2.5;
-    const RADIUS = 4;
-    const HOVER_RADIUS = 95;
 
     const initTiles = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = container.clientWidth;
-      height = container.clientHeight;
+      width = container.clientWidth || 300;
+      height = container.clientHeight || 128;
+      cachedRect = container.getBoundingClientRect();
 
       canvas.width = width * dpr;
       canvas.height = height * dpr;
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
 
-      ctx.scale(dpr, dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const stampsLow = chandePalette.map((c) => createStamp(c, '#309d47', dpr));
+      const stampsHigh = chandePalette.map((c) => createStamp(c, '#68f12b', dpr));
 
       const step = TILE_SIZE + GAP;
       const cols = Math.ceil(width / step) + 1;
@@ -82,181 +127,242 @@ export const MosaicTileReveal: React.FC = () => {
         for (let c = 0; c < cols; c++) {
           const x = c * step;
           const y = r * step;
-
           const colRatio = c / cols;
-          const colorIdx = Math.floor(colRatio * (chandePalette.length - 1));
-          const color = chandePalette[colorIdx % chandePalette.length];
-          const studColor = colRatio > 0.5 ? '#68f12b' : '#309d47';
-
+          const colorIdx = Math.floor(colRatio * (chandePalette.length - 1)) % chandePalette.length;
           tiles.push({
             baseX: x,
             baseY: y,
             currX: x,
             currY: y,
             scale: 1,
-            alpha: 1,
-            color,
-            studColor
+            alpha: 0.98,
+            color: chandePalette[colorIdx],
+            stamp: colRatio > 0.5 ? stampsHigh[colorIdx] : stampsLow[colorIdx],
           });
         }
       }
     };
 
-    initTiles();
+    const drawFrame = (force = false) => {
+      animId = 0;
+      if (!isVisible && !force) return;
 
-    const handleResize = () => {
-      initTiles();
-    };
-    window.addEventListener('resize', handleResize);
-
-    const render = () => {
       ctx.clearRect(0, 0, width, height);
+      if (isRevealed) return;
 
       const mx = mouseRef.current.x;
       const my = mouseRef.current.y;
-      const mouseActive = mouseRef.current.active;
+      const mouseActive = mouseRef.current.active && !prefersReducedMotion;
+      let stillMoving = false;
 
       for (let i = 0; i < tiles.length; i++) {
         const t = tiles[i];
-
         let targetX = t.baseX;
         let targetY = t.baseY;
         let targetScale = 1;
         let targetAlpha = 0.98;
 
         if (mouseActive) {
-          const dx = (t.baseX + TILE_SIZE / 2) - mx;
-          const dy = (t.baseY + TILE_SIZE / 2) - my;
+          const dx = t.baseX + TILE_SIZE / 2 - mx;
+          const dy = t.baseY + TILE_SIZE / 2 - my;
           const dist = Math.hypot(dx, dy);
 
           if (dist < HOVER_RADIUS) {
             const norm = dist / HOVER_RADIUS;
             const infl = (1 - norm) * (1 - norm);
-
-            // Radial scatter push
             const push = infl * 22;
             const dirX = dist > 1e-3 ? dx / dist : 0;
             const dirY = dist > 1e-3 ? dy / dist : 0;
             targetX += dirX * push;
             targetY += dirY * push;
-
-            // Shrink and dissolve under cursor
             targetScale = Math.max(0.08, norm * norm);
             targetAlpha = Math.max(0, Math.pow(norm, 2.0) - 0.05);
           }
         }
 
-        t.currX += (targetX - t.currX) * 0.22;
-        t.currY += (targetY - t.currY) * 0.22;
-        t.scale += (targetScale - t.scale) * 0.22;
-        t.alpha += (targetAlpha - t.alpha) * 0.25;
+        const dx = targetX - t.currX;
+        const dy = targetY - t.currY;
+        const ds = targetScale - t.scale;
+        const da = targetAlpha - t.alpha;
+
+        t.currX += dx * 0.22;
+        t.currY += dy * 0.22;
+        t.scale += ds * 0.22;
+        t.alpha += da * 0.25;
+
+        if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1 || Math.abs(ds) > 0.01 || Math.abs(da) > 0.01) {
+          stillMoving = true;
+        }
 
         if (t.alpha <= 0.02 || t.scale <= 0.05) continue;
 
         const size = TILE_SIZE * t.scale;
-        const rad = RADIUS * t.scale;
         const renderX = t.currX + (TILE_SIZE - size) / 2;
         const renderY = t.currY + (TILE_SIZE - size) / 2;
 
-        ctx.save();
         ctx.globalAlpha = t.alpha;
-
-        // 1. Draw rounded tile
-        ctx.beginPath();
-        if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(renderX, renderY, size, size, Math.max(1, rad));
+        if (t.stamp) {
+          ctx.drawImage(t.stamp, renderX, renderY, size, size);
         } else {
-          ctx.rect(renderX, renderY, size, size);
+          ctx.fillStyle = t.color;
+          ctx.fillRect(renderX, renderY, size, size);
         }
-        ctx.fillStyle = t.color;
-        ctx.fill();
-
-        // 2. Bevel hairline highlight
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = 'rgba(233, 255, 209, 0.2)';
-        ctx.stroke();
-
-        // 3. Central stud / dot
-        if (size > 12) {
-          const studX = renderX + size / 2;
-          const studY = renderY + size / 2;
-          const studR = Math.max(1, 1.8 * t.scale);
-
-          ctx.beginPath();
-          ctx.arc(studX, studY, studR, 0, Math.PI * 2);
-          ctx.fillStyle = t.studColor;
-          ctx.globalAlpha = t.alpha * 0.75;
-          ctx.fill();
-        }
-
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
 
-      animId = requestAnimationFrame(render);
+      if (stillMoving && isVisible) {
+        animId = requestAnimationFrame(() => drawFrame(false));
+      }
     };
 
-    animId = requestAnimationFrame(render);
+    const wake = () => {
+      if (animId === 0 && isVisible) {
+        animId = requestAnimationFrame(() => drawFrame(false));
+      }
+    };
+    wakeRenderRef.current = wake;
+
+    initTiles();
+    drawFrame(true);
+
+    const refreshRect = () => {
+      if (isVisible) cachedRect = container.getBoundingClientRect();
+    };
+    window.addEventListener('scroll', refreshRect, { passive: true });
+
+    const onLocalMove = (e: PointerEvent) => {
+      if (isRevealed) return;
+      const rect = cachedRect ?? container.getBoundingClientRect();
+      cachedRect = rect;
+      mouseRef.current.x = e.clientX - rect.left;
+      mouseRef.current.y = e.clientY - rect.top;
+      mouseRef.current.active = true;
+      wake();
+    };
+
+    const onPointerEnter = () => {
+      cachedRect = container.getBoundingClientRect();
+    };
+
+    container.addEventListener('pointerenter', onPointerEnter, { passive: true });
+    container.addEventListener('pointermove', onLocalMove, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        initTiles();
+        drawFrame(true);
+      });
+      resizeObserver.observe(container);
+    }
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          isVisible = Boolean(entries[0]?.isIntersecting);
+          if (isVisible) {
+            cachedRect = container.getBoundingClientRect();
+            wake();
+          } else if (animId) {
+            cancelAnimationFrame(animId);
+            animId = 0;
+          }
+        },
+        { threshold: 0.05 }
+      );
+      observer.observe(container);
+    }
 
     return () => {
-      cancelAnimationFrame(animId);
-      window.removeEventListener('resize', handleResize);
+      wakeRenderRef.current = null;
+      window.removeEventListener('scroll', refreshRect);
+      container.removeEventListener('pointerenter', onPointerEnter);
+      container.removeEventListener('pointermove', onLocalMove);
+      if (animId) cancelAnimationFrame(animId);
+      resizeObserver?.disconnect();
+      observer?.disconnect();
     };
+  }, [isRevealed]);
+
+  const handlePointerEnter = useCallback(() => {
+    setIsHovered(true);
   }, []);
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    mouseRef.current = {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      active: true
-    };
-    setIsHovered(true);
-  };
-
-  const handlePointerLeave = () => {
+  const handlePointerLeave = useCallback(() => {
     mouseRef.current.active = false;
     setIsHovered(false);
-  };
+    wakeRenderRef.current?.();
+  }, []);
 
   return (
-    <div className="mb-6 pt-1">
-      {/* Narrative Telemetry Label */}
-      <div className="flex items-center justify-between mb-2 text-[10px] font-mono">
-        <span className="text-[#68f12b] font-bold uppercase tracking-wider flex items-center space-x-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#68f12b] animate-pulse" />
-          <span>HOVER MOSAIC TILES TO REVEAL FULL PICTURE</span>
+    <div className="pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11px] font-mono">
+        <span className="text-[#68f12b] font-bold uppercase tracking-wider">
+          {isRevealed ? 'Call Chain Uncovered' : 'Hover or Toggle Mosaic to Reveal'}
         </span>
-        <span className="text-[#dad0a7]/60">
-          {isHovered ? 'Scatter active' : 'Tiles flush'}
-        </span>
+        <button
+          type="button"
+          data-testid="mosaic-reveal-toggle"
+          aria-pressed={isRevealed}
+          onClick={() => setIsRevealed((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 px-2.5 min-h-[28px] rounded-md bg-[#143520] hover:bg-[#1e4b2e] border border-[#68f12b]/40 text-[#f4f3eb] cursor-pointer transition-colors"
+        >
+          {isRevealed ? <EyeSlash size={13} weight="bold" /> : <Eye size={13} weight="bold" />}
+          <span>{isRevealed ? 'Cover Tiles' : isHovered ? 'Pin Revealed' : 'Reveal'}</span>
+        </button>
       </div>
 
-      {/* Frame Container */}
       <div
         ref={containerRef}
-        onPointerMove={handlePointerMove}
+        onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        className="relative h-28 rounded-2xl bg-[#040e07] border border-[#68f12b]/30 overflow-hidden cursor-crosshair select-none shadow-inner"
+        className="relative h-32 rounded-xl bg-[#040e07] border border-[#68f12b]/35 overflow-hidden cursor-crosshair select-none"
+        style={{ contain: 'layout paint' }}
       >
-        {/* Hidden Multi-Hop Dependency Code Underneath */}
-        <div className="absolute inset-0 p-3.5 font-mono text-[11px] text-[#f4f3eb] leading-relaxed flex flex-col justify-center pointer-events-none z-0">
-          <div className="text-[#68f12b] font-bold text-[10px] uppercase tracking-wider mb-1">
-            ✓ Full Dependency Graph Uncovered:
+        {/* Glowing 3-Hop Call-Circuit Diagram Underneath Tiles */}
+        <div
+          data-testid="mosaic-circuit-diagram"
+          className="absolute inset-0 p-3 font-mono flex flex-col justify-center z-0"
+        >
+          <div className="text-[#68f12b] font-bold text-[10px] uppercase tracking-wider mb-2">
+            3-Hop Static Call Circuit
           </div>
-          <div className="text-[#6ee7b7] truncate">
-            sessions.py <span className="text-[#dad0a7]">&rarr;</span> adapters.HTTPAdapter <span className="text-[#dad0a7]">&rarr;</span> pool.urlopen()
-          </div>
-          <div className="text-[#dad0a7]/75 text-[10px] mt-1 truncate">
-            Resolves 3-hop inheritance chain across 4 modules without truncation.
+
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0a1f10] border border-[#f4f3eb]/45">
+              <div className="text-[11px] font-bold text-[#f4f3eb] truncate">Session.send()</div>
+              <div className="text-[9px] text-[#dad0a7] truncate">sessions.py:703</div>
+            </div>
+
+            <svg width="26" height="14" viewBox="0 0 26 14" className="shrink-0" aria-hidden="true">
+              <line x1="1" y1="7" x2="21" y2="7" stroke="#68f12b" strokeWidth="1.6" strokeDasharray="3 2" />
+              <polygon points="20,3.5 25,7 20,10.5" fill="#68f12b" />
+            </svg>
+
+            <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#143520] border border-[#68f12b]/75">
+              <div className="text-[11px] font-bold text-[#68f12b] truncate">HTTPAdapter.send()</div>
+              <div className="text-[9px] text-[#dad0a7] truncate">adapters.py:472</div>
+            </div>
+
+            <svg width="26" height="14" viewBox="0 0 26 14" className="shrink-0" aria-hidden="true">
+              <line x1="1" y1="7" x2="21" y2="7" stroke="#68f12b" strokeWidth="1.6" strokeDasharray="3 2" />
+              <polygon points="20,3.5 25,7 20,10.5" fill="#68f12b" />
+            </svg>
+
+            <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0a1f10] border border-[#dad0a7]/45">
+              <div className="text-[11px] font-bold text-[#dad0a7] truncate">urlopen()</div>
+              <div className="text-[9px] text-[#dad0a7]/80 truncate">poolmanager.py</div>
+            </div>
           </div>
         </div>
 
-        {/* Chande Mosaic Canvas Layer */}
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 pointer-events-auto z-10"
-          style={{ width: '100%', height: '100%' }}
+          aria-hidden="true"
+          className={`absolute inset-0 z-10 transition-opacity duration-200 ${
+            isRevealed ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
+          }`}
         />
       </div>
     </div>

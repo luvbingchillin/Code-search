@@ -15,7 +15,7 @@ PROGRESS_AUDIT_REPORT.md
 agent_memory/
 
 # Databases & Local Data
-data/
+/data/
 backend/data/
 *.lance
 *.db

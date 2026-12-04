@@ -1,131 +1,184 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { TrackingEye } from './TrackingEye';
 import { MosaicTileReveal } from './MosaicTileReveal';
+import { CallGraphIcon, MagnifyingGlass, Stack } from './ShowcaseIcons';
 
-interface PillarData {
-  number: string;
-  simpleTitle: string;
-  techTitle: string;
-  simpleDescription: string;
-  impactHighlight: string;
-}
+const REPO_GROUPS = [
+  {
+    id: 'all',
+    label: 'All Grouped (3)',
+    items: [
+      { lang: 'Python', path: 'sessions.py · Session.send', badge: 'psf/requests' },
+      { lang: 'Python + Go', path: '_client.py · gin.go', badge: 'httpx + gin' },
+    ],
+  },
+  {
+    id: 'requests',
+    label: 'psf/requests',
+    items: [
+      { lang: 'Python', path: 'sessions.py · Session.send', badge: 'Redirects' },
+      { lang: 'Python', path: 'adapters.py · HTTPAdapter', badge: 'Retries & TLS' },
+    ],
+  },
+  {
+    id: 'httpx',
+    label: 'encode/httpx',
+    items: [
+      { lang: 'Python', path: '_client.py · AsyncClient.send', badge: 'Async HTTP/2' },
+      { lang: 'Python', path: '_models.py · Cookies', badge: 'Cookie Jar' },
+    ],
+  },
+  {
+    id: 'gin',
+    label: 'gin-gonic/gin',
+    items: [
+      { lang: 'Go', path: 'gin.go · Engine.ServeHTTP', badge: 'Entrypoint' },
+      { lang: 'Go', path: 'routergroup.go · RouterGroup', badge: 'Middleware' },
+    ],
+  },
+];
 
 export const ArchitecturePillars: React.FC = () => {
-  const pillars: PillarData[] = [
-    {
-      number: '01',
-      simpleTitle: '100% Private to You',
-      techTitle: '100% Edge-Computed Privacy',
-      simpleDescription:
-        'Your code never leaves your computer. No cloud servers, no third-party data tracking, and zero risk of your intellectual property leaking to outside models.',
-      impactHighlight: 'Zero external cloud transmission'
-    },
-    {
-      number: '02',
-      simpleTitle: 'Hallucination-Free Explanations',
-      techTitle: 'Structural AST Ingestion Engine',
-      simpleDescription:
-        'Normal AI guesses and hallucinates because it tries to explain cut-off fragments. Tree-sitter feeds complete code structures to the AI so its architectural breakdowns are compiler-accurate.',
-      impactHighlight: '100% complete functions feed clean context to the AI'
-    },
-    {
-      number: '03',
-      simpleTitle: 'Sees the Full Picture',
-      techTitle: 'Autonomous Multi-Hop Graph Traversal',
-      simpleDescription:
-        'Code lives in interconnected webs, not isolated files. The assistant automatically traces connected helpers and parent classes across folders.',
-      impactHighlight: 'Follows real code dependencies across files'
-    },
-    {
-      number: '04',
-      simpleTitle: 'Policy-Guarded & Auditable in Browser',
-      techTitle: 'Deterministic Wasm Agentic Loop',
-      simpleDescription:
-        'Compiles your retrieval graph to WebAssembly Workflow IR (@nemoir/compiler-wasm), enforcing localhost-only network egress policies, semantic output retries, and downloadable .nemotrace execution audits inside a dedicated Web Worker.',
-      impactHighlight: 'Compiled .nemo IR + localhost egress guard + .nemotrace export'
-    }
-  ];
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const activeGroup = REPO_GROUPS.find((g) => g.id === selectedGroupId) ?? REPO_GROUPS[0];
 
   return (
-    <section id="architecture" className="py-24 md:py-32 border-b border-[#dad0a7]/30">
-      <div className="max-w-6xl mx-auto px-6 sm:px-8">
-        {/* Section Header */}
-        <div className="max-w-2xl mb-16">
-          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#0a1f10]/5 border border-[#0a1f10]/15 text-xs font-mono font-bold text-[#0a1f10] uppercase tracking-wider mb-3">
-            <span className="w-2 h-2 rounded-full bg-[#68f12b]" />
-            <span>[ SPECIMEN ANALYSIS // CORE PILLARS ]</span>
-          </div>
-          <h2 className="text-3xl sm:text-5xl font-black font-display text-[#0a1f10] uppercase tracking-tight mb-4">
-            Four <span className="highlight-sweep">Core Advantages</span>
+    <section
+      id="architecture"
+      className="py-16 md:py-24 relative chande-perforated"
+    >
+      <div className="max-w-6xl mx-auto px-4 sm:px-8">
+        <div className="max-w-3xl mb-12 text-left">
+          <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-[#0a1f10] font-display uppercase leading-[1.02]">
+            Built for Speed, Clarity, and{' '}
+            <span className="highlight-sweep">Total Privacy</span>
           </h2>
-          <p className="text-base sm:text-lg text-[#0a1f10]/75 leading-relaxed font-sans">
-            Engineered from the ground up to eliminate cloud privacy leaks, broken code fragments, and browser memory crashes.
+          <p className="mt-4 text-base sm:text-lg text-[#243d2c] leading-relaxed font-sans">
+            Stop uploading proprietary code to third-party servers or sifting through broken chat snippets.
           </p>
         </div>
 
-        {/* Tactile Chande-Style Specimen Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
-          {pillars.map((pillar) => (
-            <div
-              key={pillar.number}
-              data-testid={`pillar-card-${pillar.number}`}
-              className="rounded-3xl bg-[#0a1f10] border border-[#dad0a7]/30 p-8 sm:p-9 flex flex-col justify-between text-[#f4f3eb] shadow-xl chande-card-hover relative group overflow-hidden"
-            >
-              {/* Subtle radial dot texture overlay */}
-              <div
-                className="absolute inset-0 pointer-events-none opacity-20"
-                style={{
-                  backgroundImage: 'radial-gradient(rgba(244, 243, 235, 0.15) 1px, transparent 1px)',
-                  backgroundSize: '16px 16px'
-                }}
-              />
+        {/* 3 Clean Benefit Pillars in an Asymmetric Editorial Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Pillar 1 (7 cols): 100% Private + TrackingEye Blast Shutter */}
+          <article
+            data-testid="pillar-card-01"
+            className="lg:col-span-7 chande-card-hover editorial-plate-dark rounded-2xl p-6 sm:p-7 flex flex-col justify-between"
+          >
+            <div className="chande-card-surface">
+              <h3 className="text-2xl sm:text-3xl font-black text-[#f4f3eb] font-display uppercase tracking-tight mb-3">
+                Private by Design
+              </h3>
+              <p className="text-sm sm:text-base text-[#dad0a7] leading-relaxed font-sans mb-6 max-w-xl">
+                Your repository never leaves your laptop. Code search runs locally and optional AI explanations run right inside your browser — even with Wi-Fi turned off.
+              </p>
 
-              <div className="relative z-10">
-                {/* Header row: Index & Category Badge */}
-                <div className="flex items-center justify-between pb-4 mb-5 border-b border-dashed border-[#dad0a7]/20">
-                  <div className="flex items-center space-x-2 font-mono text-xs font-bold text-[#68f12b]">
-                    <span>№</span>
-                    <span className="text-base tracking-wider">{pillar.number}</span>
-                    <span className="text-[#dad0a7]/40">//</span>
-                    <span className="text-[11px] text-[#dad0a7] uppercase tracking-wider">SPECIMEN</span>
-                  </div>
-                  <span className="text-[11px] font-mono px-3 py-1 rounded-full bg-[#143520] text-[#68f12b] border border-[#68f12b]/40 font-semibold tracking-wide">
-                    {pillar.techTitle}
-                  </span>
-                </div>
-
-                {/* Bold Headline in Phudu Display */}
-                <h3 className="text-2xl sm:text-3xl font-black font-display uppercase tracking-tight text-[#f4f3eb] mb-3 group-hover:text-[#68f12b] transition-colors">
-                  {pillar.simpleTitle}
-                </h3>
-
-                {/* Plain-English Explanation */}
-                <p className="text-sm sm:text-base text-[#dad0a7] font-sans leading-relaxed mb-6">
-                  {pillar.simpleDescription}
-                </p>
-
-                {/* Interactive Tracking Eye inside Pillar 01 */}
-                {pillar.number === '01' && (
-                  <div className="mb-6 pt-1">
-                    <TrackingEye
-                      label="CLOUD AI EYE IS WATCHING"
-                      sublabel="Notice how external AI tracks you • Local SLM keeps code 100% blind to cloud"
-                      size="sm"
-                    />
-                  </div>
-                )}
-
-                {/* Interactive Mosaic Tiles inside Pillar 03 to reveal the Full Picture */}
-                {pillar.number === '03' && <MosaicTileReveal />}
-              </div>
-
-              {/* Bottom Impact Highlight with Electric Lime Dot */}
-              <div className="relative z-10 pt-4 border-t border-[#dad0a7]/15 flex items-center space-x-2.5 text-xs font-mono font-medium text-[#68f12b]">
-                <span className="w-2 h-2 rounded-full bg-[#68f12b] shadow-[0_0_8px_#68f12b]" />
-                <span>{pillar.impactHighlight}</span>
+              <div className="mb-6">
+                <TrackingEye
+                  label="Cloud AI Snooping"
+                  sublabel="Hover or click to lock privacy shutter"
+                  size="md"
+                  className="w-full sm:w-auto"
+                />
               </div>
             </div>
-          ))}
+
+            <div className="chande-perforated-dark pt-3.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#dad0a7]">
+              <span className="text-[#68f12b] font-bold">0 BYTES SENT TO THE CLOUD</span>
+              <span>No API keys required</span>
+            </div>
+          </article>
+
+          {/* Pillar 2 (5 cols): Search Multiple Repos Instantly */}
+          <article
+            data-testid="pillar-card-02"
+            className="lg:col-span-5 chande-card-hover editorial-plate-light rounded-2xl p-6 sm:p-7 flex flex-col justify-between"
+          >
+            <div className="chande-card-surface">
+              <div className="flex items-center justify-between gap-2 mb-5">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0a1f10] text-[#68f12b] text-[11px] font-mono font-bold uppercase">
+                  <MagnifyingGlass size={13} weight="bold" />
+                  <span>Instant Search</span>
+                </span>
+                <Stack size={18} weight="duotone" className="text-[#0a1f10]" />
+              </div>
+
+              <h3 className="text-2xl font-black text-[#0a1f10] font-display uppercase tracking-tight mb-3">
+                Search Across Grouped Repos
+              </h3>
+              <p className="text-sm text-[#243d2c] leading-relaxed font-sans mb-4">
+                Look up exact symbols, regex patterns, or natural questions across one project or group related repos together — with instant results before loading any AI model.
+              </p>
+
+              {/* Interactive Repo-Group Switcher */}
+              <div className="flex flex-wrap gap-1.5 mb-3">
+                {REPO_GROUPS.map((group) => {
+                  const isActive = group.id === activeGroup.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      data-testid={`pillar-repo-pill-${group.id}`}
+                      aria-pressed={isActive}
+                      onClick={() => setSelectedGroupId(group.id)}
+                      className={`px-2.5 min-h-[28px] rounded-md font-mono text-[11px] border cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-[#0a1f10] text-[#68f12b] border-[#0a1f10] font-bold'
+                          : 'bg-[#f4f3eb] text-[#0a1f10] border-[#0a1f10]/20 hover:border-[#0a1f10]'
+                      }`}
+                    >
+                      {group.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <ul
+                data-testid="pillar-repo-preview-list"
+                className="space-y-2 text-xs font-mono text-[#0a1f10] mb-5"
+              >
+                {activeGroup.items.map((item) => (
+                  <li
+                    key={item.path}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#f4f3eb] border border-[#0a1f10]/15"
+                  >
+                    <span className="truncate">
+                      <strong className="text-[#195f2d]">{item.lang}</strong> · {item.path}
+                    </span>
+                    <span className="font-bold shrink-0">{item.badge}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="chande-perforated pt-3.5 flex items-center justify-between text-xs font-mono text-[#0a1f10] font-bold">
+              <span>WORKS WITHOUT A GPU</span>
+              <span>REPO GROUPS</span>
+            </div>
+          </article>
+
+          {/* Pillar 3 (12 cols): Full Call-Chain Context + MosaicTileReveal */}
+          <article
+            data-testid="pillar-card-03"
+            className="lg:col-span-12 chande-card-hover editorial-plate-dark rounded-2xl p-6 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+          >
+            <div className="lg:col-span-6 space-y-3 chande-card-surface">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#143520] border border-[#68f12b]/40 text-[#68f12b] text-[11px] font-mono font-bold uppercase tracking-wider">
+                <CallGraphIcon size={13} />
+                <span>Complete Context</span>
+              </span>
+              <h3 className="text-2xl sm:text-3xl font-black text-[#f4f3eb] font-display uppercase tracking-tight">
+                Trace Every Caller and Dependency
+              </h3>
+              <p className="text-sm sm:text-base text-[#dad0a7] leading-relaxed font-sans">
+                Click any search match or symbol citation to open the full source file, see every function it calls and is called by, and jump straight to where it lives in the architecture.
+              </p>
+            </div>
+
+            <div className="lg:col-span-6">
+              <MosaicTileReveal />
+            </div>
+          </article>
         </div>
       </div>
     </section>

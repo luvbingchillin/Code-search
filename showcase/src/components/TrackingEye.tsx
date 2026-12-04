@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useId } from 'react';
+import { ShieldCheck } from './ShowcaseIcons';
 
 interface TrackingEyeProps {
   label?: string;
@@ -8,20 +9,23 @@ interface TrackingEyeProps {
 }
 
 export const TrackingEye: React.FC<TrackingEyeProps> = ({
-  label = 'Cloud LLMs are watching',
-  sublabel = 'Zero bytes leave your machine',
+  label = 'Cloud AI Snooping',
+  sublabel = 'Hover or click to block externally',
   size = 'md',
-  className = ''
+  className = '',
 }) => {
   const clipId = useId().replace(/:/g, '');
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLButtonElement>(null);
   const pupilGroupRef = useRef<SVGGElement>(null);
   const lidRef = useRef<SVGGElement>(null);
 
   const [isHovered, setIsHovered] = useState(false);
-  const [isBlinking, setIsBlinking] = useState(false);
+  const [isShutterLocked, setIsShutterLocked] = useState(false);
 
-  // SVG Coordinate Constants from chande-eye.js
+  const isBlocked = isHovered || isShutterLocked;
+  const isBlockedRef = useRef(isBlocked);
+  isBlockedRef.current = isBlocked;
+
   const W = 70;
   const H = 42;
   const CX = 34.2;
@@ -33,139 +37,141 @@ export const TrackingEye: React.FC<TrackingEyeProps> = ({
   const DX = RX * 0.42;
 
   useEffect(() => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) return;
+
     let rafId = 0;
+    let isVisible = false;
     let targetX = 0;
     let targetY = 0;
     let currentX = 0;
     let currentY = 0;
+    let cachedCenter = { x: 0, y: 0 };
+    let viewportHalfW = 480;
 
-    let isIdle = false;
-    let idleTimer: NodeJS.Timeout;
-    let idleLoopTimer: NodeJS.Timeout;
+    const refreshGeometry = () => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      cachedCenter = {
+        x: rect.left + (CX / W) * rect.width,
+        y: rect.top + (CY / H) * rect.height,
+      };
+      viewportHalfW = Math.max(240, window.innerWidth * 0.35);
+    };
 
-    // Opening animation on mount (spring bounce from scaleY(0.04) to scaleY(1))
+    refreshGeometry();
+
     if (lidRef.current && typeof lidRef.current.animate === 'function') {
       lidRef.current.animate(
         [
-          { transform: 'scaleY(0.04)', opacity: 0 },
-          { transform: 'scaleY(0.04)', opacity: 1, offset: 0.15 },
-          { transform: 'scaleY(1.08)', offset: 0.7 },
-          { transform: 'scaleY(1)', opacity: 1 }
+          { transform: 'scaleY(0.05)', opacity: 0 },
+          { transform: 'scaleY(0.05)', opacity: 1, offset: 0.15 },
+          { transform: 'scaleY(1)', opacity: 1 },
         ],
-        { duration: 700, easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'forwards' }
+        { duration: 520, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' }
       );
     }
 
-    // Step animation loop with lerp (damping factor 0.18)
-    const updatePupil = () => {
-      currentX += (targetX - currentX) * 0.18;
-      currentY += (targetY - currentY) * 0.18;
+    const step = () => {
+      rafId = 0;
+      if (!isVisible || isBlockedRef.current) return;
+
+      const dx = targetX - currentX;
+      const dy = targetY - currentY;
+      currentX += dx * 0.18;
+      currentY += dy * 0.18;
 
       if (pupilGroupRef.current) {
-        pupilGroupRef.current.style.transform = `translate(${currentX.toFixed(2)}px, ${currentY.toFixed(2)}px)`;
+        pupilGroupRef.current.style.transform = `translate3d(${currentX.toFixed(2)}px, ${currentY.toFixed(2)}px, 0)`;
       }
 
-      rafId = requestAnimationFrame(updatePupil);
-    };
-    rafId = requestAnimationFrame(updatePupil);
-
-    // Idle Glancing Loop (looks left -> right -> center if no mouse movement for 2.5s)
-    const runIdleCycle = () => {
-      if (!isIdle) return;
-      targetX = -DX;
-      targetY = -1.5;
-
-      idleLoopTimer = setTimeout(() => {
-        if (!isIdle) return;
-        targetX = DX;
-        targetY = 1;
-
-        idleLoopTimer = setTimeout(() => {
-          if (!isIdle) return;
-          targetX = 0;
-          targetY = 0;
-
-          idleLoopTimer = setTimeout(runIdleCycle, 1200);
-        }, 750);
-      }, 700);
+      if (Math.abs(dx) >= 0.05 || Math.abs(dy) >= 0.05) {
+        rafId = requestAnimationFrame(step);
+      }
     };
 
-    const resetIdleTimer = () => {
-      clearTimeout(idleTimer);
-      clearTimeout(idleLoopTimer);
-      isIdle = false;
-      idleTimer = setTimeout(() => {
-        isIdle = true;
-        runIdleCycle();
-      }, 2500);
-    };
-
-    const handlePointerMove = (e: MouseEvent) => {
-      resetIdleTimer();
-      if (!containerRef.current) return;
-
-      const rect = containerRef.current.getBoundingClientRect();
-      const eyeCenterX = rect.left + (CX / W) * rect.width;
-      const eyeCenterY = rect.top + (CY / H) * rect.height;
-
-      const vx = e.clientX - eyeCenterX;
-      const vy = e.clientY - eyeCenterY;
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!isVisible || isBlockedRef.current) return;
+      const vx = e.clientX - cachedCenter.x;
+      const vy = e.clientY - cachedCenter.y;
       const dist = Math.hypot(vx, vy) || 1;
-
-      // Distance dampening within 35% of innerWidth
-      const damp = Math.min(1, dist / (window.innerWidth * 0.35));
+      const damp = Math.min(1, dist / viewportHalfW);
       targetX = (vx / dist) * damp * DX;
       targetY = (vy / dist) * damp * RY * 0.35;
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(step);
+      }
     };
+
+    let scrollRaf = 0;
+    const handleScroll = () => {
+      if (!isVisible || scrollRaf !== 0) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        refreshGeometry();
+      });
+    };
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined' && containerRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          isVisible = Boolean(entries[0]?.isIntersecting);
+          if (isVisible) {
+            refreshGeometry();
+          } else if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        },
+        { threshold: 0.05 }
+      );
+      observer.observe(containerRef.current);
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      resizeObserver = new ResizeObserver(refreshGeometry);
+      resizeObserver.observe(containerRef.current);
+    }
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    resetIdleTimer();
-
-    // Autonomous Blinking (every 2.5 to 5.5s)
-    let blinkTimeout: NodeJS.Timeout;
-    const triggerBlink = () => {
-      setIsBlinking(true);
-      setTimeout(() => {
-        setIsBlinking(false);
-        // 25% chance of double-blink
-        if (Math.random() < 0.25) {
-          setTimeout(() => {
-            setIsBlinking(true);
-            setTimeout(() => setIsBlinking(false), 200);
-          }, 150);
-        }
-      }, 220);
-
-      const nextInterval = 2500 + Math.random() * 3000;
-      blinkTimeout = setTimeout(triggerBlink, nextInterval);
-    };
-    blinkTimeout = setTimeout(triggerBlink, 3000);
+    window.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
-      cancelAnimationFrame(rafId);
-      clearTimeout(idleTimer);
-      clearTimeout(idleLoopTimer);
-      clearTimeout(blinkTimeout);
+      window.removeEventListener('scroll', handleScroll);
+      observer?.disconnect();
+      resizeObserver?.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
     };
-  }, []);
+  }, [CX, CY, DX, H, RY, W]);
 
-  // Sizing variants
   const sizeClasses = {
     sm: 'w-16 h-10',
     md: 'w-24 h-14',
-    lg: 'w-32 h-20'
+    lg: 'w-32 h-20',
   };
 
   return (
-    <div
+    <button
       ref={containerRef}
+      type="button"
+      data-testid="tracking-eye-shutter-toggle"
+      aria-pressed={isShutterLocked}
+      onClick={() => setIsShutterLocked((prev) => !prev)}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`inline-flex items-center space-x-3.5 p-3 rounded-2xl bg-[#06150b] border border-[#68f12b]/30 shadow-lg ${className}`}
+      className={`group relative inline-flex items-center gap-3.5 p-3 rounded-xl bg-[#06150b] border text-left cursor-pointer transition-colors ${
+        isBlocked ? 'border-[#68f12b]' : 'border-[#68f12b]/40 hover:border-[#68f12b]'
+      } shadow-md ${className}`}
     >
-      {/* Eye Graphic Container */}
-      <div className={`relative ${sizeClasses[size]} flex-shrink-0 cursor-crosshair`}>
+      <div className={`relative ${sizeClasses[size]} shrink-0 rounded-lg overflow-hidden bg-[#040e07] border border-[#dad0a7]/25 flex items-center justify-center`}>
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
@@ -178,29 +184,18 @@ export const TrackingEye: React.FC<TrackingEyeProps> = ({
             </clipPath>
           </defs>
 
-          {/* Eyelid Group with scaling transform origin */}
           <g
             ref={lidRef}
-            className={`transition-transform duration-150 ${isBlinking || isHovered ? 'scale-y-[0.05]' : 'scale-y-100'}`}
+            className={`transition-transform duration-150 ${isBlocked ? 'scale-y-[0.05]' : 'scale-y-100'}`}
             style={{
               transformBox: 'view-box',
-              transformOrigin: `${CX}px ${CY}px`
+              transformOrigin: `${CX}px ${CY}px`,
             }}
           >
-            {/* Sclera (Almond White/Cream) */}
             <path d={ALMOND} fill="#f8e7bf" stroke="#dad0a7" strokeWidth="0.6" />
-
-            {/* Masked Pupil Group — Contains Pupil, Neon Iris, and Specular Highlight in Unified Translation */}
             <g clipPath={`url(#eyeclip-${clipId})`}>
               <g ref={pupilGroupRef} className="transition-none">
-                {/* Base Pupil Circle */}
-                <circle
-                  cx={CX}
-                  cy={CY}
-                  r={PR}
-                  fill="#0a1f10"
-                />
-                {/* Electric Neon Iris Ring — Locked to Pupil */}
+                <circle cx={CX} cy={CY} r={PR} fill="#0a1f10" />
                 <circle
                   cx={CX}
                   cy={CY}
@@ -210,44 +205,54 @@ export const TrackingEye: React.FC<TrackingEyeProps> = ({
                   strokeWidth="1.4"
                   opacity="0.9"
                 />
-                {/* Inner Iris Specular Rim */}
-                <circle
-                  cx={CX}
-                  cy={CY}
-                  r={PR * 0.45}
-                  fill="#0a1f10"
-                />
-                {/* Specular Glint Highlight — Locked to Pupil */}
-                <circle
-                  cx={CX - 3.5}
-                  cy={CY - 3.5}
-                  r={2.2}
-                  fill="#ffffff"
-                  opacity="0.95"
-                />
+                <circle cx={CX} cy={CY} r={PR * 0.45} fill="#0a1f10" />
+                <circle cx={CX - 3.5} cy={CY - 3.5} r={2.2} fill="#ffffff" opacity="0.95" />
               </g>
             </g>
           </g>
         </svg>
 
-        {/* Live Tracking Ring Pulse */}
-        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" />
-        </span>
-      </div>
-
-      {/* Narrative Telemetry Label */}
-      <div className="flex flex-col text-left">
-        <div className="flex items-center space-x-1.5">
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-red-400">
-            {label}
+        {/* Mechanical Air-Gap Blast Shutter */}
+        <div
+          aria-hidden={!isBlocked}
+          className={`absolute inset-0 flex flex-col items-center justify-center bg-[#0a1f10] border-b-2 border-[#68f12b] transition-transform duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            isBlocked ? 'translate-y-0' : '-translate-y-full'
+          }`}
+          style={{
+            backgroundImage:
+              'repeating-linear-gradient(180deg, rgba(104, 241, 43, 0.08) 0px, rgba(104, 241, 43, 0.08) 2px, transparent 2px, transparent 6px)',
+          }}
+        >
+          <ShieldCheck size={16} weight="duotone" className="text-[#68f12b]" />
+          <span className="font-mono text-[8px] font-bold text-[#68f12b] uppercase tracking-wider mt-0.5">
+            LOCKED
           </span>
         </div>
-        <span className="text-[11px] font-mono text-[#dad0a7]/80">
-          {sublabel}
+
+        <span
+          className={`absolute top-1 right-1 z-20 inline-flex rounded-full h-2 w-2 ${
+            isBlocked ? 'bg-[#68f12b]' : 'bg-red-400'
+          }`}
+          aria-hidden="true"
+        />
+      </div>
+
+      <div className="flex flex-col text-left">
+        <span
+          className={`text-[11px] font-mono font-bold uppercase tracking-wider ${
+            isBlocked ? 'text-[#68f12b]' : 'text-[#f8e7bf]'
+          }`}
+        >
+          {isBlocked ? 'BLOCKED · LOCAL ONLY' : label}
+        </span>
+        <span className="text-xs font-mono text-[#dad0a7]">
+          {isShutterLocked
+            ? 'Privacy shutter locked · Click to open'
+            : isHovered
+            ? 'Cloud tracking blocked · Click to lock'
+            : sublabel}
         </span>
       </div>
-    </div>
+    </button>
   );
 };

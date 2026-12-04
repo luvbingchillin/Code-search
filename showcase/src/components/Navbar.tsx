@@ -1,162 +1,223 @@
-import React, { useState, useEffect } from 'react';
-import { ExternalLink, Menu, X, Code2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
 import { GithubIcon } from './GithubIcon';
+import { ArrowSquareOut, BrandMarkIcon, List, X } from './ShowcaseIcons';
 
 export const GITHUB_REPO_URL = 'https://github.com/luvbingchillin/Code-search';
 
+const NAV_CHAPTERS = [
+  { id: 'architecture', label: 'Why CodeSeek' },
+  { id: 'comparison', label: 'Whole-Code Context' },
+  { id: 'strata', label: '3D Map' },
+  { id: 'pipeline', label: 'How It Works' },
+  { id: 'quickstart', label: 'Run Locally' },
+] as const;
+
 export const Navbar: React.FC = () => {
-  const [activeSection, setActiveSection] = useState('hero');
+  const [activeSection, setActiveSection] = useState<string>('hero');
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const progressBarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 40);
+    let rafId = 0;
+    let maxScroll = 1;
+    let sectionOffsets: Array<{ id: string; top: number }> = [];
+    let lastScrolled = false;
+    let lastActive = 'hero';
 
-      const totalScroll = document.documentElement.scrollHeight - window.innerHeight;
-      if (totalScroll > 0) {
-        setScrollProgress((window.scrollY / totalScroll) * 100);
-      }
-
-      const sections = ['architecture', 'comparison', 'pipeline', 'quickstart'];
-      const scrollPos = window.scrollY + 200;
-
-      for (let i = sections.length - 1; i >= 0; i--) {
-        const el = document.getElementById(sections[i]);
-        if (el && el.offsetTop <= scrollPos) {
-          setActiveSection(sections[i]);
-          return;
+    const measureLayout = () => {
+      maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      sectionOffsets = [];
+      for (const chap of NAV_CHAPTERS) {
+        const el = document.getElementById(chap.id);
+        if (el) {
+          sectionOffsets.push({ id: chap.id, top: el.offsetTop });
         }
       }
-      setActiveSection('hero');
     };
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    const syncScroll = () => {
+      rafId = 0;
+      const y = window.scrollY;
+      const nextScrolled = y > 32;
+      if (nextScrolled !== lastScrolled) {
+        lastScrolled = nextScrolled;
+        setScrolled(nextScrolled);
+      }
+
+      const ratio = Math.min(1, Math.max(0, y / maxScroll));
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+
+      const scrollPos = y + 220;
+      let nextActive = 'hero';
+      for (let i = sectionOffsets.length - 1; i >= 0; i--) {
+        if (sectionOffsets[i].top <= scrollPos) {
+          nextActive = sectionOffsets[i].id;
+          break;
+        }
+      }
+      if (nextActive !== lastActive) {
+        lastActive = nextActive;
+        setActiveSection(nextActive);
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(syncScroll);
+      }
+    };
+
+    measureLayout();
+    syncScroll();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        measureLayout();
+        onScroll();
+      });
+      resizeObserver.observe(document.documentElement);
+    }
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', measureLayout, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', measureLayout);
+      resizeObserver?.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, []);
 
-  const navChapters = [
-    { id: 'architecture', label: 'Advantages', num: '01' },
-    { id: 'comparison', label: 'Code & AI Diff', num: '02' },
-    { id: 'pipeline', label: 'Graph Engine', num: '03' },
-    { id: 'quickstart', label: 'Deploy', num: '04' }
-  ];
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   return (
-    <div className="sticky top-0 z-50 pt-3 sm:pt-4 px-4 pointer-events-none">
+    <div className="sticky top-0 z-50 pt-3 px-4 pointer-events-none">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-[60] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#68f12b] focus:text-[#0a1f10] focus:font-mono focus:font-bold focus:text-xs pointer-events-auto"
+      >
+        Skip to main content
+      </a>
+
       <header
-        className={`max-w-5xl mx-auto rounded-full transition-all duration-300 pointer-events-auto flex items-center justify-between px-4 sm:px-6 py-2.5 sm:py-3 border relative overflow-hidden ${
+        className={`max-w-6xl mx-auto rounded-2xl transition-shadow duration-200 pointer-events-auto flex items-center justify-between px-3.5 sm:px-5 py-2.5 border relative ${
           scrolled
-            ? 'bg-[#0a1f10]/95 backdrop-blur-md border-[#dad0a7]/30 shadow-[0_12px_36px_rgba(10,31,16,0.25)]'
-            : 'bg-[#0a1f10]/90 backdrop-blur-sm border-[#dad0a7]/20 shadow-md'
+            ? 'bg-[#0a1f10] border-[#dad0a7]/45 shadow-[0_12px_32px_rgba(10,31,16,0.28)]'
+            : 'bg-[#0a1f10]/96 border-[#dad0a7]/28 shadow-md'
         }`}
       >
-        {/* Hairline Reading Progress Indicator */}
-        <div className="absolute top-0 left-6 right-6 h-[2px] overflow-hidden rounded-t-full pointer-events-none">
+        {/* GPU-Accelerated Reading Progress Bar */}
+        <div
+          aria-hidden="true"
+          className="absolute top-0 left-3 right-3 h-[2px] overflow-hidden rounded-t-2xl pointer-events-none"
+        >
           <div
-            className="h-full bg-[#68f12b] transition-all duration-100 shadow-[0_0_8px_#68f12b]"
-            style={{ width: `${scrollProgress}%` }}
+            ref={progressBarRef}
+            className="h-full w-full bg-[#68f12b] origin-left"
+            style={{ transform: 'scaleX(0)' }}
           />
         </div>
-        {/* Brand Emblem & Context */}
-        <a href="#" className="flex items-center space-x-3 group">
-          <div className="flex items-center justify-center w-8 h-8 rounded-full bg-[#143520] border border-[#68f12b]/40 shadow-inner group-hover:border-[#68f12b] transition-colors">
-            <Code2 className="w-4 h-4 text-[#68f12b]" />
+
+        {/* Unified Brand Mark */}
+        <a href="#hero" className="flex items-center gap-2.5 group shrink-0">
+          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-[#143520] border border-[#68f12b]/50 text-[#68f12b] group-hover:border-[#68f12b] transition-colors">
+            <BrandMarkIcon size={16} />
           </div>
-          <div className="flex items-center space-x-2">
-            <span className="text-sm font-bold tracking-tight text-[#f4f3eb] font-display uppercase">
-              CODE-SEARCH
-            </span>
-            <span className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-[#143520] text-[#68f12b] border border-[#68f12b]/30 text-[11px] font-mono font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#68f12b] animate-pulse" />
-              <span>100% EDGE AI</span>
-            </span>
-          </div>
+          <span className="text-sm font-black tracking-tight text-[#f4f3eb] font-display uppercase">
+            CODESEEK
+          </span>
         </a>
 
-        {/* Desktop Floating Capsule Chapter Navigation */}
-        <nav className="hidden md:flex items-center space-x-1 bg-[#05140b] p-1 rounded-full border border-[#dad0a7]/20 text-xs font-mono">
-          {navChapters.map((chap) => {
+        {/* Desktop Navigation */}
+        <nav
+          aria-label="Primary sections"
+          className="hidden lg:flex items-center gap-1 bg-[#05140b] p-1 rounded-xl border border-[#dad0a7]/25 text-xs font-mono"
+        >
+          {NAV_CHAPTERS.map((chap) => {
             const isActive = activeSection === chap.id;
             return (
               <a
                 key={chap.id}
                 href={`#${chap.id}`}
-                className={`relative px-3 py-1 rounded-full transition-all duration-200 flex items-center space-x-1.5 ${
+                aria-current={isActive ? 'location' : undefined}
+                className={`px-3 py-1.5 rounded-lg transition-colors ${
                   isActive
-                    ? 'bg-[#68f12b] text-[#0a1f10] font-bold shadow-sm'
+                    ? 'bg-[#68f12b] text-[#0a1f10] font-bold'
                     : 'text-[#dad0a7] hover:text-[#f4f3eb] hover:bg-[#143520]'
                 }`}
               >
-                <span className={isActive ? 'text-[#0a1f10]/70 text-[11px]' : 'text-[#68f12b]/80 text-[11px]'}>
-                  {chap.num}
-                </span>
-                <span>{chap.label}</span>
+                {chap.label}
               </a>
             );
           })}
         </nav>
 
-        {/* GitHub Link Capsule & Mobile Menu Trigger */}
-        <div className="flex items-center space-x-2">
+        {/* GitHub CTA & Mobile Toggle */}
+        <div className="flex items-center gap-2 shrink-0">
           <a
             href={GITHUB_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="github-nav-link"
-            className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-[#143520] hover:bg-[#1b442a] border border-[#68f12b]/40 text-[#f4f3eb] text-xs font-medium transition-all shadow-sm group"
+            className="inline-flex items-center gap-2 px-3.5 min-h-[38px] rounded-xl bg-[#143520] hover:bg-[#1b442a] border border-[#68f12b]/45 text-[#f4f3eb] text-xs font-medium transition-colors group"
           >
             <GithubIcon className="w-3.5 h-3.5 text-[#68f12b]" />
-            <span className="font-mono">GitHub</span>
-            <ExternalLink className="w-3 h-3 opacity-60 group-hover:opacity-100 transition-opacity" />
+            <span className="font-mono font-semibold">GitHub</span>
+            <ArrowSquareOut size={13} weight="bold" className="text-[#dad0a7] group-hover:text-[#68f12b] transition-colors" />
           </a>
 
-          {/* Mobile Menu Button */}
           <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            aria-label="Toggle mobile menu"
-            className="md:hidden flex items-center justify-center w-8 h-8 rounded-full bg-[#143520] border border-[#dad0a7]/30 text-[#68f12b] hover:text-[#ffffff]"
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-nav-drawer"
+            className="lg:hidden flex items-center justify-center w-10 h-10 rounded-xl bg-[#143520] border border-[#dad0a7]/35 text-[#68f12b] hover:text-[#f4f3eb] cursor-pointer"
           >
-            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            {mobileMenuOpen ? <X size={18} weight="bold" /> : <List size={18} weight="bold" />}
           </button>
         </div>
       </header>
 
-      {/* Mobile Drawer Navigation */}
+      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden max-w-sm mx-auto mt-2 p-3 rounded-2xl bg-[#0a1f10]/98 backdrop-blur-lg border border-[#dad0a7]/30 shadow-2xl pointer-events-auto animate-in fade-in duration-200">
-          <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-[#dad0a7]/20">
-            <span className="text-xs font-mono font-medium text-[#dad0a7] uppercase tracking-widest">
-              Navigation Chapters
-            </span>
-            <span className="text-[11px] font-mono text-[#68f12b] bg-[#143520] px-2 py-0.5 rounded-full border border-[#68f12b]/30">
-              100% Edge AI
-            </span>
-          </div>
+        <nav
+          id="mobile-nav-drawer"
+          aria-label="Mobile sections"
+          className="lg:hidden max-w-sm ml-auto mt-2 p-3 rounded-2xl bg-[#0a1f10] border border-[#dad0a7]/40 shadow-2xl pointer-events-auto"
+        >
           <div className="grid grid-cols-1 gap-1 font-mono text-xs">
-            {navChapters.map((chap) => {
+            {NAV_CHAPTERS.map((chap) => {
               const isActive = activeSection === chap.id;
               return (
                 <a
                   key={chap.id}
                   href={`#${chap.id}`}
+                  aria-current={isActive ? 'location' : undefined}
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`px-3 py-2 rounded-xl flex items-center justify-between transition-colors ${
+                  className={`px-3.5 min-h-[42px] rounded-xl flex items-center justify-between transition-colors ${
                     isActive
                       ? 'bg-[#68f12b] text-[#0a1f10] font-bold'
                       : 'text-[#dad0a7] hover:text-[#f4f3eb] hover:bg-[#143520]'
                   }`}
                 >
                   <span>{chap.label}</span>
-                  <span className={isActive ? 'text-[#0a1f10]/70 text-[11px]' : 'text-[#68f12b] text-[11px]'}>
-                    {chap.num}
-                  </span>
                 </a>
               );
             })}
           </div>
-        </div>
+        </nav>
       )}
     </div>
   );

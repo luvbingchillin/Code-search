@@ -1,450 +1,473 @@
-import React, { useState, useEffect } from 'react';
-import { Play, Pause, RotateCcw } from 'lucide-react';
-
-interface GraphNode {
-  id: string;
-  stepNum: string;
-  name: string;
-  role: string;
-  x: number;
-  y: number;
-  summary: string;
-  liveData: string;
-}
+import React, { useEffect, useRef, useState } from 'react';
+import { AirplaneTilt, ShieldCheck, WifiHigh, WifiSlash } from './ShowcaseIcons';
 
 export const ArchitectureFlow: React.FC = () => {
-  const [activeNodeIndex, setActiveNodeIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
-
-  const nodes: GraphNode[] = [
-    {
-      id: 'query',
-      stepNum: '01',
-      name: 'User Question',
-      role: 'Browser Input',
-      x: 75,
-      y: 130,
-      summary: 'You ask a question in plain English. The text stays completely inside your local browser memory with zero internet requests.',
-      liveData: '"Where is HTTPAdapter initialized?"'
-    },
-    {
-      id: 'nemoir',
-      stepNum: '02',
-      name: 'NemoIR Runtime',
-      role: 'Compiled .nemo IR',
-      x: 235,
-      y: 130,
-      summary: 'JIT-compiles codeRetrieval.nemo via WebAssembly with SHA-256 provenance, enforcing localhost-only http.fetch egress policies and structured state transitions.',
-      liveData: 'Workflow: SearchingAST → EnrichCallees • Local-only policy'
-    },
-    {
-      id: 'lancedb',
-      stepNum: '03',
-      name: 'LanceDB Vectors',
-      role: 'Semantic Search',
-      x: 425,
-      y: 65,
-      summary: 'Scans your locally stored vector database for files that semantically match the meaning of your question.',
-      liveData: 'Matched: sessions.py (repo-scoped search)'
-    },
-    {
-      id: 'treesitter',
-      stepNum: '04',
-      name: 'Tree-sitter AST',
-      role: 'Syntax Parser',
-      x: 425,
-      y: 195,
-      summary: 'Parses the actual Python grammar to extract complete, intact function and class nodes with decorators, docstrings, and base classes.',
-      liveData: 'Intact: HTTPAdapter.send (Lines 728–765)'
-    },
-    {
-      id: 'multihop',
-      stepNum: '05',
-      name: 'Symbol Graph',
-      role: 'Dependency Resolver',
-      x: 615,
-      y: 130,
-      summary: 'Enriches 1-hop callees and inheritance links across modules while scaling AST context budgets to the active SLM tier.',
-      liveData: 'Resolved: sessions.py -> adapters.py -> pool'
-    },
-    {
-      id: 'webgpu',
-      stepNum: '06',
-      name: 'WebGPU Multi-SLM',
-      role: 'Web Worker Engine',
-      x: 800,
-      y: 130,
-      summary: 'Executes your chosen local SLM (Qwen2.5-Coder 0.5B–7B, Llama 3.2, Phi-3.5) inside a dedicated Web Worker with hardware-fit checks and zero cloud calls.',
-      liveData: 'Web Worker active • Curated WebGPU SLM + retry validation'
-    },
-    {
-      id: 'workspace',
-      stepNum: '07',
-      name: 'IDE & 3D Strata',
-      role: 'Code, Trace & Map',
-      x: 970,
-      y: 130,
-      summary: 'Presents cited explanations alongside syntax-highlighted AST nodes, an interactive Three.js 3D Strata Map, and verifiable .nemotrace audit exports.',
-      liveData: 'Citations synced • 3D Strata & .nemotrace ready'
+  const sectionRef = useRef<HTMLElement>(null);
+  const [wifiOff, setWifiOff] = useState(false);
+  const [pulseSeq, setPulseSeq] = useState(0);
+  const [prefersReducedMotion] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
-  ];
+    return false;
+  });
 
-  // Auto-play timer for query simulation across all 7 nodes
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (isPlaying) {
-      timer = setInterval(() => {
-        setActiveNodeIndex((prev) => (prev < nodes.length - 1 ? prev + 1 : 0));
-      }, 2400);
-    }
-    return () => clearInterval(timer);
-  }, [isPlaying, nodes.length]);
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && (entries[0]?.intersectionRatio ?? 0) >= 0.3) {
+          setPulseSeq((prev) => (prev === 0 ? 1 : prev));
+          observer.disconnect();
+        }
+      },
+      { threshold: [0.3] }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
-  const activeNode = nodes[activeNodeIndex];
+  const handleToggleWifi = () => {
+    setWifiOff((prev) => !prev);
+    setPulseSeq((prev) => prev + 1);
+  };
 
   return (
-    <section id="pipeline" className="py-24 md:py-32 border-b border-[#dad0a7]/30">
-      <div className="max-w-6xl mx-auto px-6 sm:px-8">
-        {/* Section Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 mb-12">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#0a1f10]/5 border border-[#0a1f10]/15 text-xs font-mono font-bold text-[#0a1f10] uppercase tracking-wider mb-3">
-              <span className="w-2 h-2 rounded-full bg-[#68f12b]" />
-              <span>[ RUNTIME BLUEPRINT // DIRECTED PIPELINE ]</span>
-            </div>
-            <h2 className="text-3xl sm:text-5xl font-black font-display text-[#0a1f10] uppercase tracking-tight mb-3">
-              How The Machine <span className="highlight-sweep">Operates</span>
+    <section
+      id="pipeline"
+      ref={sectionRef}
+      className="py-16 md:py-24 relative chande-perforated"
+    >
+      <div className="max-w-6xl mx-auto px-4 sm:px-8">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+          <div className="max-w-2xl text-left">
+            <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-[#0a1f10] font-display uppercase leading-[1.02]">
+              Turn Off Wi-Fi.{' '}
+              <span className="highlight-sweep">It Still Works.</span>
             </h2>
-            <p className="text-base sm:text-lg text-[#0a1f10]/75 leading-relaxed font-sans">
-              Watch information travel across the connected pipeline—from your question to verified code on your screen.
+            <p className="mt-4 text-base sm:text-lg text-[#243d2c] leading-relaxed font-sans">
+              Flip the switch below to unplug the internet. Search, local browser AI, and 3D mapping keep running at full speed — because zero bytes ever leave your laptop.
             </p>
           </div>
 
-          {/* Animation Controls */}
-          <div className="flex items-center space-x-2.5">
-            <button
-              onClick={() => setIsPlaying(!isPlaying)}
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-[#0a1f10] hover:bg-[#143520] border border-[#dad0a7]/30 text-[#f4f3eb] text-xs font-mono font-bold transition-all shadow-md"
-              title={isPlaying ? 'Pause graph animation' : 'Play graph animation'}
+          {/* Chunky Tactile Wi-Fi Hardware Rocker */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!wifiOff}
+            data-testid="flow-wifi-toggle"
+            onClick={handleToggleWifi}
+            className={`inline-flex items-center gap-3 p-1.5 pr-4 rounded-2xl border-2 font-mono text-xs cursor-pointer transition-colors shrink-0 ${
+              wifiOff
+                ? 'bg-[#0a1f10] border-[#68f12b] text-[#68f12b]'
+                : 'bg-white border-[#0a1f10] text-[#0a1f10] hover:bg-[#f4f3eb]'
+            }`}
+          >
+            <span
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-xl transition-colors ${
+                wifiOff
+                  ? 'bg-[#68f12b] text-[#0a1f10]'
+                  : 'bg-[#0a1f10] text-[#68f12b]'
+              }`}
             >
-              {isPlaying ? (
+              {wifiOff ? (
+                <AirplaneTilt size={18} weight="fill" />
+              ) : (
+                <WifiHigh size={18} weight="bold" />
+              )}
+            </span>
+            <div className="flex flex-col text-left leading-tight">
+              <span className="font-bold uppercase tracking-wider">
+                {wifiOff ? 'Wi-Fi: OFF (Unplugged)' : 'Wi-Fi: ON (Shielded)'}
+              </span>
+              <span
+                className={`text-[10px] ${
+                  wifiOff ? 'text-[#dad0a7]' : 'text-[#243d2c]'
+                }`}
+              >
+                {wifiOff ? 'Click to reconnect cord' : 'Click to pull the plug'}
+              </span>
+            </div>
+          </button>
+        </div>
+
+        {/* Sculptural Faraday Laptop Cutaway Stage (isolated paint containment, reaches 0% CPU rest) */}
+        <div
+          className="editorial-plate-dark rounded-2xl overflow-hidden"
+          style={{ contain: 'layout paint' }}
+        >
+          <div className="p-4 sm:p-7 bg-[#040e07]">
+            <svg
+              viewBox="0 0 920 330"
+              className="w-full h-auto"
+              role="img"
+              aria-label="Laptop sealed inside an air-gapped Faraday ring while external cloud stays unplugged"
+            >
+              <defs>
+                <radialGradient id="faradayGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#68f12b" stopOpacity="0.14" />
+                  <stop offset="75%" stopColor="#143520" stopOpacity="0.06" />
+                  <stop offset="100%" stopColor="#040e07" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+
+              {/* Concentric Faraday Shield Halo Around Laptop */}
+              <ellipse cx="326" cy="168" rx="292" ry="144" fill="url(#faradayGlow)" />
+              <ellipse
+                cx="326"
+                cy="168"
+                rx="286"
+                ry="138"
+                fill="none"
+                stroke="#68f12b"
+                strokeOpacity={wifiOff ? '0.9' : '0.62'}
+                strokeWidth="2"
+              />
+              <ellipse
+                cx="326"
+                cy="168"
+                rx="274"
+                ry="127"
+                fill="none"
+                stroke="#68f12b"
+                strokeOpacity="0.32"
+                strokeDasharray="8 6"
+                strokeWidth="1.2"
+              />
+
+              {/* Faraday Top Stamp */}
+              <rect
+                x="216"
+                y="18"
+                width="220"
+                height="22"
+                rx="11"
+                fill="#0a1f10"
+                stroke="#68f12b"
+                strokeWidth="1.2"
+              />
+              <text
+                x="326"
+                y="33"
+                textAnchor="middle"
+                fill="#68f12b"
+                fontSize="10"
+                fontWeight="700"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                {wifiOff ? 'AIRPLANE MODE · 100% OFFLINE' : 'FARADAY SHIELD · 0.00 KB OUT'}
+              </text>
+
+              {/* Sculpted Laptop Lid / Display Cutaway */}
+              <rect
+                x="112"
+                y="62"
+                width="428"
+                height="174"
+                rx="14"
+                fill="#07160c"
+                stroke="#dad0a7"
+                strokeOpacity="0.65"
+                strokeWidth="2"
+              />
+              <circle cx="326" cy="72" r="2.2" fill="#dad0a7" opacity="0.55" />
+
+              {/* Inner Screen Glass */}
+              <rect
+                x="126"
+                y="80"
+                width="400"
+                height="142"
+                rx="8"
+                fill="#040e07"
+                stroke="#68f12b"
+                strokeOpacity="0.35"
+                strokeWidth="1"
+              />
+
+              {/* Live Query Header Inside Laptop Screen */}
+              <rect x="138" y="92" width="376" height="26" rx="6" fill="#0a1f10" />
+              <text
+                x="150"
+                y="109"
+                fill="#68f12b"
+                fontSize="11"
+                fontWeight="700"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                &gt; &quot;How are redirects handled?&quot;
+              </text>
+              <text
+                x="502"
+                y="109"
+                textAnchor="end"
+                fill="#dad0a7"
+                fontSize="10"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                1.1ms · LOCAL
+              </text>
+
+              {/* Harmonic Signal Wave & Bus */}
+              <path
+                d="M 162 166 C 205 136, 245 196, 290 166 C 335 136, 375 196, 420 166 C 450 146, 475 166, 492 166"
+                fill="none"
+                stroke="#68f12b"
+                strokeOpacity="0.35"
+                strokeWidth="2"
+              />
+              <path
+                d="M 175 166 L 326 166 L 477 166"
+                fill="none"
+                stroke="#68f12b"
+                strokeWidth="2.2"
+                strokeDasharray="6 6"
+              />
+              {!prefersReducedMotion && pulseSeq > 0 && (
+                <circle key={`bus-pulse-${pulseSeq}`} r="5" fill="#68f12b" opacity="0">
+                  <animate
+                    attributeName="opacity"
+                    values="0;1;1;0"
+                    keyTimes="0;0.1;0.85;1"
+                    dur="1.1s"
+                    repeatCount="2"
+                    fill="freeze"
+                  />
+                  <animateMotion
+                    dur="1.1s"
+                    repeatCount="2"
+                    fill="freeze"
+                    path="M 175 166 L 326 166 L 477 166"
+                  />
+                </circle>
+              )}
+
+              {/* 3 Compact Internal Silicon Die Nodes */}
+              {[
+                { cx: 185, title: 'INDEX', sub: 'Files' },
+                { cx: 326, title: 'WEBGPU', sub: 'Local AI' },
+                { cx: 467, title: '3D MAP', sub: 'Links' },
+              ].map((chip) => (
+                <g key={chip.title}>
+                  <rect
+                    x={chip.cx - 42}
+                    y="142"
+                    width="84"
+                    height="48"
+                    rx="9"
+                    fill="#0a1f10"
+                    stroke="#68f12b"
+                    strokeWidth="1.5"
+                  />
+                  <text
+                    x={chip.cx}
+                    y="163"
+                    textAnchor="middle"
+                    fill="#f4f3eb"
+                    fontSize="11"
+                    fontWeight="700"
+                    fontFamily="JetBrains Mono, monospace"
+                  >
+                    {chip.title}
+                  </text>
+                  <text
+                    x={chip.cx}
+                    y="179"
+                    textAnchor="middle"
+                    fill="#68f12b"
+                    fontSize="9.5"
+                    fontFamily="JetBrains Mono, monospace"
+                  >
+                    {chip.sub}
+                  </text>
+                </g>
+              ))}
+
+              {/* Machined Laptop Base Deck */}
+              <path
+                d="M 84 238 L 568 238 L 552 258 L 100 258 Z"
+                fill="#0a1f10"
+                stroke="#dad0a7"
+                strokeOpacity="0.65"
+                strokeWidth="1.8"
+              />
+              <rect x="286" y="238" width="80" height="5" rx="2.5" fill="#dad0a7" opacity="0.5" />
+              <circle cx="122" cy="248" r="3" fill="#68f12b" />
+              <text
+                x="133"
+                y="251"
+                fill="#68f12b"
+                fontSize="9.5"
+                fontWeight="700"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                {wifiOff ? 'RUNNING OFFLINE AT FULL SPEED' : 'RUNNING 100% ON YOUR DEVICE'}
+              </text>
+
+              {/* Faraday Bulkhead Socket at x=612 */}
+              <g data-testid="flow-airgap-deflection">
+                <rect
+                  x="604"
+                  y="146"
+                  width="16"
+                  height="44"
+                  rx="4"
+                  fill="#143520"
+                  stroke="#68f12b"
+                  strokeWidth="1.8"
+                />
+                {!wifiOff && (
+                  <path
+                    d="M 624 138 C 634 155, 634 181, 624 198"
+                    fill="none"
+                    stroke="#68f12b"
+                    strokeWidth="2.5"
+                  />
+                )}
+              </g>
+
+              {/* Physical Cloud Plug & Cord (retracts cleanly when Wi-Fi is switched OFF) */}
+              <g className={`cord-plug-group ${wifiOff ? 'cord-plug-unplugged' : ''}`}>
+                <rect
+                  x="628"
+                  y="154"
+                  width="26"
+                  height="28"
+                  rx="4"
+                  fill="#1a0a0c"
+                  stroke={wifiOff ? '#dad0a7' : '#f87171'}
+                  strokeOpacity={wifiOff ? 0.45 : 0.85}
+                  strokeWidth="1.6"
+                />
+                <line
+                  x1="620"
+                  y1="162"
+                  x2="628"
+                  y2="162"
+                  stroke="#dad0a7"
+                  strokeOpacity={wifiOff ? 0.5 : 0.8}
+                  strokeWidth="2.5"
+                />
+                <line
+                  x1="620"
+                  y1="174"
+                  x2="628"
+                  y2="174"
+                  stroke="#dad0a7"
+                  strokeOpacity={wifiOff ? 0.5 : 0.8}
+                  strokeWidth="2.5"
+                />
+                <path
+                  d="M 654 168 C 685 168, 700 168, 732 168"
+                  fill="none"
+                  stroke={wifiOff ? '#dad0a7' : '#f87171'}
+                  strokeOpacity={wifiOff ? 0.22 : 0.55}
+                  strokeDasharray="5 5"
+                  strokeWidth="2"
+                />
+                {!wifiOff && !prefersReducedMotion && pulseSeq > 0 && (
+                  <circle key={`cloud-probe-${pulseSeq}`} r="4" fill="#f87171" opacity="0">
+                    <animate
+                      attributeName="opacity"
+                      values="0;1;1;0"
+                      keyTimes="0;0.1;0.85;1"
+                      dur="1.2s"
+                      repeatCount="2"
+                      fill="freeze"
+                    />
+                    <animateMotion
+                      dur="1.2s"
+                      repeatCount="2"
+                      fill="freeze"
+                      path="M 730 168 L 630 168 L 668 202"
+                    />
+                  </circle>
+                )}
+              </g>
+
+              {wifiOff && (
+                <text
+                  x="642"
+                  y="138"
+                  textAnchor="middle"
+                  fill="#68f12b"
+                  fontSize="10"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  CORD PULLED
+                </text>
+              )}
+
+              {/* External Cloud Rack */}
+              <g opacity={wifiOff ? '0.24' : '0.72'}>
+                <rect
+                  x="732"
+                  y="112"
+                  width="166"
+                  height="112"
+                  rx="14"
+                  fill="#1a0a0c"
+                  stroke="#f87171"
+                  strokeDasharray="5 4"
+                  strokeWidth="1.5"
+                />
+                <text
+                  x="815"
+                  y="156"
+                  textAnchor="middle"
+                  fill="#fca5a5"
+                  fontSize="12"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  EXTERNAL CLOUD
+                </text>
+                <text
+                  x="815"
+                  y="177"
+                  textAnchor="middle"
+                  fill="#fecaca"
+                  fontSize="10"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  {wifiOff ? 'NO INTERNET SIGNAL' : 'BLOCKED AT SHIELD'}
+                </text>
+                <text
+                  x="815"
+                  y="197"
+                  textAnchor="middle"
+                  fill="#dad0a7"
+                  fontSize="9.5"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  0 BYTES RECEIVED
+                </text>
+              </g>
+            </svg>
+          </div>
+
+          {/* Minimal Hardware Proof Strip */}
+          <div className="chande-perforated-dark px-5 py-3.5 bg-[#0a1f10] flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
+            <span
+              data-testid="flow-airgap-badge"
+              className="inline-flex items-center gap-2 text-[#68f12b] font-bold"
+            >
+              <ShieldCheck size={16} weight="duotone" />
+              <span>OUTBOUND TRAFFIC: 0.00 KB</span>
+            </span>
+
+            <span className="inline-flex items-center gap-2 text-[#dad0a7]">
+              {wifiOff ? (
                 <>
-                  <Pause className="w-3.5 h-3.5 text-[#68f12b]" />
-                  <span>Pause Graph</span>
+                  <WifiSlash size={15} weight="bold" className="text-[#68f12b]" />
+                  <span>Unplugged — local search &amp; browser AI need zero internet</span>
                 </>
               ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 text-[#68f12b] fill-[#68f12b]" />
-                  <span>Animate Graph</span>
-                </>
+                <span>No API keys · No telemetry · Safe for proprietary codebases</span>
               )}
-            </button>
-            <button
-              onClick={() => {
-                setActiveNodeIndex(0);
-                setIsPlaying(true);
-              }}
-              className="p-2 rounded-xl bg-[#0a1f10] text-[#dad0a7] hover:text-[#68f12b] border border-[#dad0a7]/30 transition-colors shadow-md"
-              title="Restart from Step 1"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Industrial Blueprint Canvas */}
-        <div className="rounded-3xl bg-[#0a1f10] border border-[#dad0a7]/30 p-5 sm:p-7 mb-8 overflow-hidden shadow-2xl relative select-none">
-          {/* Subtle blueprint grid overlay */}
-          <div
-            className="absolute inset-0 pointer-events-none opacity-25"
-            style={{
-              backgroundImage: 'radial-gradient(rgba(104, 241, 43, 0.2) 1px, transparent 1px)',
-              backgroundSize: '24px 24px'
-            }}
-          />
-
-          {/* Desktop Canvas */}
-          <div className="hidden md:block overflow-x-auto relative z-10">
-            <div className="min-w-[1040px] h-[260px] relative">
-              {/* SVG Canvas with Paths, Arrows, and Moving Glowing Particles */}
-              <svg className="w-full h-full absolute inset-0 pointer-events-none" viewBox="0 0 1060 260">
-                <defs>
-                  {/* Glowing filter for traveling data packets */}
-                  <filter id="packet-glow" x="-50%" y="-50%" width="200%" height="200%">
-                    <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
-                    <feMerge>
-                      <feMergeNode in="blur" />
-                      <feMergeNode in="SourceGraphic" />
-                    </feMerge>
-                  </filter>
-
-                  {/* Directional Arrowheads */}
-                  <marker
-                    id="arrow-lime"
-                    viewBox="0 0 10 10"
-                    refX="7"
-                    refY="5"
-                    markerWidth="5"
-                    markerHeight="5"
-                    orient="auto-start-reverse"
-                  >
-                    <path d="M 0 1 L 8 5 L 0 9 z" fill="#68f12b" />
-                  </marker>
-                  <marker
-                    id="arrow-muted"
-                    viewBox="0 0 10 10"
-                    refX="7"
-                    refY="5"
-                    markerWidth="5"
-                    markerHeight="5"
-                    orient="auto-start-reverse"
-                  >
-                    <path d="M 0 1 L 8 5 L 0 9 z" fill="#dad0a7" opacity="0.6" />
-                  </marker>
-                </defs>
-
-                {/* 1 -> 2: Query into Wasm Agent */}
-                <path
-                  id="path-1-2"
-                  d="M 130 130 L 177 130"
-                  stroke="#68f12b"
-                  strokeWidth="2"
-                  className="flowing-wire opacity-80"
-                  markerEnd="url(#arrow-lime)"
-                />
-
-                {/* 2 -> 3: Branch up to LanceDB Vectors */}
-                <path
-                  id="path-2-3"
-                  d="M 292 130 C 330 130, 330 65, 362 65"
-                  stroke="#dad0a7"
-                  strokeWidth="2"
-                  strokeOpacity="0.4"
-                  className="flowing-wire"
-                  markerEnd="url(#arrow-muted)"
-                />
-
-                {/* 2 -> 4: Branch down to Tree-sitter AST */}
-                <path
-                  id="path-2-4"
-                  d="M 292 130 C 330 130, 330 195, 362 195"
-                  stroke="#68f12b"
-                  strokeWidth="2"
-                  className="flowing-wire opacity-80"
-                  markerEnd="url(#arrow-lime)"
-                />
-
-                {/* 3 <-> 4: Synchronization bridge between vectors & AST grammar */}
-                <path
-                  id="path-3-4"
-                  d="M 425 99 L 425 161"
-                  stroke="#68f12b"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 4"
-                  className="flowing-wire opacity-60"
-                />
-
-                {/* 3 -> 5: Converge from LanceDB into Symbol Graph */}
-                <path
-                  id="path-3-5"
-                  d="M 487 65 C 520 65, 520 130, 552 130"
-                  stroke="#dad0a7"
-                  strokeWidth="2"
-                  strokeOpacity="0.4"
-                  className="flowing-wire"
-                  markerEnd="url(#arrow-muted)"
-                />
-
-                {/* 4 -> 5: Converge from Tree-sitter into Symbol Graph */}
-                <path
-                  id="path-4-5"
-                  d="M 487 195 C 520 195, 520 130, 552 130"
-                  stroke="#68f12b"
-                  strokeWidth="2"
-                  className="flowing-wire opacity-80"
-                  markerEnd="url(#arrow-lime)"
-                />
-
-                {/* 5 -> 6: Symbol Graph to WebGPU AI */}
-                <path
-                  id="path-5-6"
-                  d="M 677 130 L 742 130"
-                  stroke="#68f12b"
-                  strokeWidth="2"
-                  className="flowing-wire opacity-80"
-                  markerEnd="url(#arrow-lime)"
-                />
-
-                {/* 6 -> 7: WebGPU AI into Split-Pane Workspace */}
-                <path
-                  id="path-6-7"
-                  d="M 857 130 L 912 130"
-                  stroke="#68f12b"
-                  strokeWidth="2"
-                  className="flowing-wire opacity-90"
-                  markerEnd="url(#arrow-lime)"
-                />
-
-                {/* Moving Glowing Data Packets along Every Pathway */}
-                {isPlaying && (
-                  <>
-                    <circle r="4" fill="#68f12b" filter="url(#packet-glow)">
-                      <animateMotion path="M 130 130 L 177 130" dur="1.2s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="4" fill="#dad0a7" filter="url(#packet-glow)">
-                      <animateMotion path="M 292 130 C 330 130, 330 65, 362 65" dur="1.6s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="4" fill="#68f12b" filter="url(#packet-glow)">
-                      <animateMotion path="M 292 130 C 330 130, 330 195, 362 195" dur="1.6s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="3" fill="#68f12b" filter="url(#packet-glow)">
-                      <animateMotion path="M 425 99 L 425 161" dur="2s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="4" fill="#dad0a7" filter="url(#packet-glow)">
-                      <animateMotion path="M 487 65 C 520 65, 520 130, 552 130" dur="1.6s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="4" fill="#68f12b" filter="url(#packet-glow)">
-                      <animateMotion path="M 487 195 C 520 195, 520 130, 552 130" dur="1.6s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="4" fill="#68f12b" filter="url(#packet-glow)">
-                      <animateMotion path="M 677 130 L 742 130" dur="1.2s" repeatCount="indefinite" />
-                    </circle>
-                    <circle r="4" fill="#68f12b" filter="url(#packet-glow)">
-                      <animateMotion path="M 857 130 L 912 130" dur="1.2s" repeatCount="indefinite" />
-                    </circle>
-                  </>
-                )}
-              </svg>
-
-              {/* Connected Interactive Node Cards */}
-              {nodes.map((node, idx) => {
-                const isActive = activeNodeIndex === idx;
-                const isPast = idx < activeNodeIndex;
-
-                return (
-                  <button
-                    key={node.id}
-                    onClick={() => {
-                      setActiveNodeIndex(idx);
-                      setIsPlaying(false);
-                    }}
-                    data-testid={`pipeline-step-btn-${idx}`}
-                    style={{ left: `${node.x - 55}px`, top: `${node.y - 34}px` }}
-                    className={`absolute w-[110px] p-2.5 rounded-2xl text-center transition-all duration-300 border ${
-                      isActive
-                        ? 'bg-[#143520] border-[#68f12b] ring-2 ring-[#68f12b]/40 shadow-[0_0_24px_rgba(104,241,43,0.35)] scale-105 z-20'
-                        : isPast
-                        ? 'bg-[#0a1f10] border-[#dad0a7]/40 text-[#f4f3eb] z-10'
-                        : 'bg-[#06150b] border-[#dad0a7]/20 text-[#dad0a7]/70 hover:border-[#68f12b]/40 z-10'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className={`text-[11px] font-mono font-bold ${isActive ? 'text-[#68f12b]' : 'text-[#dad0a7]'}`}>
-                        {node.stepNum}
-                      </span>
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          isActive
-                            ? 'bg-[#68f12b] animate-pulse shadow-[0_0_8px_#68f12b]'
-                            : isPast
-                            ? 'bg-[#68f12b]/60'
-                            : 'bg-zinc-700'
-                        }`}
-                      />
-                    </div>
-                    <div className="text-xs font-bold text-[#f4f3eb] truncate">
-                      {node.name}
-                    </div>
-                    <div className="text-[10px] font-mono text-[#dad0a7] truncate mt-0.5">
-                      {node.role}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Mobile Responsive Stepper */}
-          <div className="block md:hidden space-y-2 relative z-10">
-            <div className="text-xs font-mono font-bold text-[#68f12b] uppercase tracking-wider pb-2 border-b border-[#dad0a7]/20">
-              Interactive Execution Steps:
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {nodes.map((node, idx) => {
-                const isActive = activeNodeIndex === idx;
-                return (
-                  <button
-                    key={node.id}
-                    onClick={() => {
-                      setActiveNodeIndex(idx);
-                      setIsPlaying(false);
-                    }}
-                    className={`p-2.5 rounded-xl text-left transition-all border ${
-                      isActive
-                        ? 'bg-[#143520] border-[#68f12b] shadow-md ring-1 ring-[#68f12b]/40'
-                        : 'bg-[#06150b] border-[#dad0a7]/20 text-[#dad0a7]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-mono font-bold text-[#68f12b]">
-                        {node.stepNum}
-                      </span>
-                      <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-[#68f12b]' : 'bg-zinc-700'}`} />
-                    </div>
-                    <div className="text-xs font-bold text-[#f4f3eb] truncate">
-                      {node.name}
-                    </div>
-                    <div className="text-[10px] font-mono text-[#dad0a7] truncate">
-                      {node.role}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        {/* Live Packet Telemetry & Inspection Card */}
-        <div className="rounded-3xl bg-[#0a1f10] border border-[#dad0a7]/30 p-7 sm:p-8 text-[#f4f3eb] shadow-xl">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-dashed border-[#dad0a7]/20">
-            <div>
-              <div className="text-xs font-mono font-bold text-[#68f12b] uppercase tracking-wider mb-1">
-                NODE {activeNode.stepNum} // {activeNode.role}
-              </div>
-              <h3 className="text-2xl font-black font-display uppercase tracking-tight text-[#f4f3eb]">
-                {activeNode.name}
-              </h3>
-            </div>
-
-            <div className="px-3.5 py-1.5 rounded-xl bg-[#06150b] border border-[#68f12b]/40 font-mono text-xs text-[#68f12b] shadow-inner">
-              <span className="text-[#dad0a7] mr-1.5 select-none">PACKET:</span>
-              <span>{activeNode.liveData}</span>
-            </div>
-          </div>
-
-          <p className="text-sm sm:text-base text-[#dad0a7] font-sans leading-relaxed mb-6">
-            {activeNode.summary}
-          </p>
-
-          <div className="flex items-center space-x-3 text-xs font-mono pt-3 border-t border-[#dad0a7]/15">
-            <button
-              onClick={() => {
-                setActiveNodeIndex((prev) => (prev > 0 ? prev - 1 : nodes.length - 1));
-                setIsPlaying(false);
-              }}
-              className="px-4 py-2 rounded-xl bg-[#06150b] text-[#dad0a7] hover:text-[#f4f3eb] border border-[#dad0a7]/30 hover:border-[#68f12b]/40 transition-colors font-bold"
-            >
-              ← Previous Node
-            </button>
-            <button
-              onClick={() => {
-                setActiveNodeIndex((prev) => (prev < nodes.length - 1 ? prev + 1 : 0));
-                setIsPlaying(false);
-              }}
-              className="px-4 py-2 rounded-xl bg-[#68f12b] text-[#0a1f10] font-bold hover:bg-[#7aff3d] transition-colors shadow-[0_0_12px_rgba(104,241,43,0.3)]"
-            >
-              Next Node →
-            </button>
+            </span>
           </div>
         </div>
       </div>
