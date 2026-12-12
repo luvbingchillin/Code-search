@@ -572,13 +572,9 @@ describe('Milestone 2 Integration Adversarial Stress Suite (int_m2_challenger_2)
 
         return (
           <StudioShell
-            isFilesOpen={false}
-            onCloseFiles={vi.fn()}
             inspectorMode="source"
             isInspectorExpanded={false}
             onSelectInspectorMode={vi.fn()}
-            onToggleFiles={vi.fn()}
-            filesRail={null}
             researchCanvas={
               <div className="flex flex-col flex-1 min-h-0">
                 <ResearchFeed

@@ -23,17 +23,17 @@ describe('StudioShell Layout & Progressive Workspace Suite', () => {
     expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
   });
 
-  it('opens Evidence Inspector (Source & 3D Strata) and Files rail on topbar toggle clicks', async () => {
+  it('opens unified Code panel with Files, Source, and Code Map tabs on topbar toggle click', async () => {
     const user = userEvent.setup();
     render(<App />);
-
-    await user.click(screen.getByTestId('toggle-files-rail-btn'));
-    expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
-    expect(screen.getByTestId('repo-file-tree')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('toggle-source-inspector-btn'));
     expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
     expect(screen.getByTestId('code-display')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('view-mode-files-btn'));
+    expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
+    expect(screen.getByTestId('repo-file-tree')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('view-mode-strata-btn'));
     expect(screen.getByTestId('view-mode-strata-btn')).toHaveAttribute('aria-pressed', 'true');

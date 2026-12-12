@@ -1,33 +1,67 @@
 """Repository registry management for tracking indexed codebases."""
 
+import hashlib
 import json
 import logging
 import os
+import threading
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
 from app.models.chunk import AstCodeChunk
-from app.schemas.ast_chunk import RepositoryItem, RepositoryManifestResponse
+from app.schemas.ast_chunk import GitHubRepoMetadata, RepositoryItem, RepositoryManifestResponse
+
+_LANG_DISPLAY = {
+    "python": "Python",
+    "typescript": "TypeScript",
+    "javascript": "JavaScript",
+    "go": "Go",
+    "rust": "Rust",
+    "java": "Java",
+    "kotlin": "Kotlin",
+    "cpp": "C++",
+    "c": "C",
+    "csharp": "C#",
+    "ruby": "Ruby",
+    "php": "PHP",
+    "swift": "Swift",
+    "markdown": "Markdown",
+}
 
 
 def generate_structural_manifest(repo_name: str, chunks: List[AstCodeChunk]) -> str:
-    """Auto-generate a concise architectural manifest from extracted AST chunks.
+    """Auto-generate a concise, language-aware architectural manifest from extracted chunks.
 
-    Summarizes file count, primary classes/functions with their 1-line docstrings,
-    and key entrypoints so /overview works on any user-indexed repository.
+    Summarizes dominant languages, file count, primary classes/functions/blocks,
+    and key modules so /overview works cleanly on Python and multi-language repos.
     """
     if not chunks:
-        return f"{repo_name} codebase with 0 indexed Python symbols."
+        return f"{repo_name} codebase with 0 indexed definitions."
 
     unique_files = sorted({c.filePath for c in chunks if c.filePath})
+    lang_counts = Counter(
+        (c.language or "python").lower()
+        for c in chunks
+        if (c.language or "python").lower() not in ("markdown", "json", "yaml", "toml")
+    )
+    if not lang_counts:
+        lang_counts = Counter((c.language or "python").lower() for c in chunks)
+    top_langs = [_LANG_DISPLAY.get(lang, lang.title()) for lang, _ in lang_counts.most_common(3)]
+    lang_label = " / ".join(top_langs) if top_langs else "multi-language"
+
     classes = [c for c in chunks if c.astNodeType == "ClassDef"]
     top_funcs = [
         c for c in chunks
         if c.astNodeType in ("FunctionDef", "AsyncFunctionDef") and "." not in c.identifier
     ]
+    blocks = [
+        c for c in chunks
+        if c.astNodeType == "Block" and not c.identifier.endswith(f":L{c.startLine}-{c.endLine}")
+    ]
 
-    # Rank classes by docstring presence and code size
+    # Rank symbols by docstring/summary presence and code size
     ranked_classes = sorted(
         classes,
         key=lambda c: (0 if c.docstring else 1, -(c.endLine - c.startLine)),
@@ -36,21 +70,43 @@ def generate_structural_manifest(repo_name: str, chunks: List[AstCodeChunk]) -> 
     ranked_funcs = sorted(
         top_funcs,
         key=lambda c: (0 if c.docstring else 1, -(c.endLine - c.startLine)),
+    )[:6]
+
+    ranked_blocks = sorted(
+        blocks,
+        key=lambda c: -(c.endLine - c.startLine),
     )[:4]
 
     lines = [
-        f"{repo_name} is a Python codebase spanning {len(unique_files)} files and {len(chunks)} indexed definitions.",
+        f"{repo_name} is a {lang_label} codebase spanning {len(unique_files)} files and {len(chunks)} indexed definitions.",
         "Core Components:",
     ]
 
+    added = 0
     for cls in ranked_classes:
-        doc_line = (cls.docstring.splitlines()[0].strip() if cls.docstring else f"Class in {cls.fileName}")
+        doc_line = (
+            cls.docstring.splitlines()[0].strip()
+            if cls.docstring
+            else (cls.summary or f"Type/Class in {cls.fileName}")
+        )
         lines.append(f"- {cls.identifier}: {doc_line}")
+        added += 1
 
-    if len(ranked_classes) < 4:
-        for fn in ranked_funcs[: 6 - len(ranked_classes)]:
-            doc_line = (fn.docstring.splitlines()[0].strip() if fn.docstring else f"Function in {fn.fileName}")
+    if added < 6:
+        for fn in ranked_funcs[: 6 - added]:
+            doc_line = (
+                fn.docstring.splitlines()[0].strip()
+                if fn.docstring
+                else (fn.summary or f"Function in {fn.fileName}")
+            )
             lines.append(f"- {fn.identifier}: {doc_line}")
+            added += 1
+
+    if added < 4:
+        for blk in ranked_blocks[: 4 - added]:
+            doc_line = blk.summary or f"Module block in {blk.fileName}"
+            lines.append(f"- {blk.identifier}: {doc_line}")
+            added += 1
 
     if unique_files:
         sample_modules = ", ".join(unique_files[:6])
@@ -115,6 +171,7 @@ class RepoRegistry:
 
     def __init__(self, registry_file: Optional[Path] = None):
         self.registry_file = registry_file or DEFAULT_REGISTRY_PATH
+        self._lock = threading.RLock()
 
     def _ensure_registry_file(self) -> None:
         """Create the registry file with default seed repos if it does not exist."""
@@ -168,75 +225,118 @@ class RepoRegistry:
         name: Optional[str] = None,
         description: Optional[str] = None,
         manifest: Optional[str] = None,
+        repo_id_override: Optional[str] = None,
+        github_meta: Optional[GitHubRepoMetadata] = None,
     ) -> RepositoryItem:
         """Add or update an indexed repository entry in the registry."""
-        self._ensure_registry_file()
-        norm_path = source_dir.replace("\\", "/").strip().rstrip("/")
-        repo_name = name or Path(norm_path).name or "codebase"
-        repo_id = Path(norm_path).name.lower().replace(" ", "-") or "repo"
+        with self._lock:
+            self._ensure_registry_file()
+            norm_path = source_dir.replace("\\", "/").strip().rstrip("/")
+            repo_name = name or Path(norm_path).name or "codebase"
+            base_id = (repo_id_override or Path(norm_path).name.lower().replace(" ", "-")) or "repo"
 
-        now = datetime.now(timezone.utc).isoformat()
-        repos = self.list_repositories()
+            now = datetime.now(timezone.utc).isoformat()
+            repos = self.list_repositories()
 
-        # Check if already exists by path or id
-        found = False
-        updated_repos = []
-        target_item: Optional[RepositoryItem] = None
+            # Check if already exists by exact path first, then by ID (avoiding collision across different dirs)
+            found = False
+            updated_repos = []
+            target_item: Optional[RepositoryItem] = None
 
-        for r in repos:
-            if r.path.replace("\\", "/").rstrip("/").lower() == norm_path.lower() or r.id == repo_id:
-                found = True
-                manifest_val = manifest or r.manifest or SEED_MANIFESTS.get(r.id) or description
+            exact_path_match = any(
+                r.path.replace("\\", "/").rstrip("/").lower() == norm_path.lower() for r in repos
+            )
+            id_owner_different_path = any(
+                r.id == base_id
+                and r.path.replace("\\", "/").rstrip("/").lower() != norm_path.lower()
+                for r in repos
+            )
+            if not exact_path_match and id_owner_different_path and not repo_id_override:
+                suffix = hashlib.sha1(norm_path.lower().encode("utf-8")).hexdigest()[:4]
+                repo_id = f"{base_id}-{suffix}"
+            else:
+                repo_id = base_id
+
+            for r in repos:
+                is_same_path = r.path.replace("\\", "/").rstrip("/").lower() == norm_path.lower()
+                is_same_id = r.id == repo_id
+                if is_same_path or (is_same_id and not exact_path_match):
+                    found = True
+                    manifest_val = manifest or r.manifest or SEED_MANIFESTS.get(r.id) or description
+                    target_item = RepositoryItem(
+                        id=r.id,
+                        name=name or r.name,
+                        path=norm_path,
+                        chunks_count=chunks_count,
+                        files_count=files_count,
+                        status="indexed",
+                        description=description or r.description or f"Indexed codebase ({chunks_count} definitions)",
+                        manifest=manifest_val,
+                        last_indexed=now,
+                        github_meta=github_meta or r.github_meta,
+                    )
+                    updated_repos.append(target_item)
+                else:
+                    updated_repos.append(r)
+
+            if not found:
+                manifest_val = (
+                    manifest
+                    or SEED_MANIFESTS.get(repo_id)
+                    or description
+                    or f"{repo_name} codebase with {files_count} source files and {chunks_count} indexed definitions."
+                )
                 target_item = RepositoryItem(
-                    id=r.id,
-                    name=r.name,
+                    id=repo_id,
+                    name=repo_name,
                     path=norm_path,
                     chunks_count=chunks_count,
                     files_count=files_count,
                     status="indexed",
-                    description=description or r.description or f"Indexed codebase ({chunks_count} definitions)",
+                    description=description or f"Indexed codebase ({chunks_count} definitions)",
                     manifest=manifest_val,
                     last_indexed=now,
+                    github_meta=github_meta,
                 )
                 updated_repos.append(target_item)
-            else:
-                updated_repos.append(r)
 
-        if not found:
-            manifest_val = (
-                manifest
-                or SEED_MANIFESTS.get(repo_id)
-                or description
-                or f"{repo_name} codebase with {files_count} Python files and {chunks_count} indexed definitions."
-            )
-            target_item = RepositoryItem(
+            try:
+                with open(self.registry_file, "w", encoding="utf-8") as f:
+                    json.dump([item.model_dump() for item in updated_repos], f, indent=2)
+            except Exception as e:
+                logger.error(f"Error persisting repository registry: {e}")
+
+            return target_item or RepositoryItem(
                 id=repo_id,
                 name=repo_name,
                 path=norm_path,
                 chunks_count=chunks_count,
                 files_count=files_count,
                 status="indexed",
-                description=description or f"Indexed codebase ({chunks_count} definitions)",
-                manifest=manifest_val,
                 last_indexed=now,
             )
-            updated_repos.append(target_item)
 
-        try:
-            with open(self.registry_file, "w", encoding="utf-8") as f:
-                json.dump([item.model_dump() for item in updated_repos], f, indent=2)
-        except Exception as e:
-            logger.error(f"Error persisting repository registry: {e}")
-
-        return target_item or RepositoryItem(
-            id=repo_id,
-            name=repo_name,
-            path=norm_path,
-            chunks_count=chunks_count,
-            files_count=files_count,
-            status="indexed",
-            last_indexed=now,
-        )
+    def delete_repository(self, repo_id: str) -> Optional[RepositoryItem]:
+        """Remove a repository entry from the registry and return the removed item if found."""
+        with self._lock:
+            self._ensure_registry_file()
+            clean = repo_id.strip().lower()
+            repos = self.list_repositories()
+            removed: Optional[RepositoryItem] = None
+            remaining: List[RepositoryItem] = []
+            for r in repos:
+                if removed is None and (r.id.lower() == clean or r.name.lower() == clean):
+                    removed = r
+                else:
+                    remaining.append(r)
+            if removed is None:
+                return None
+            try:
+                with open(self.registry_file, "w", encoding="utf-8") as f:
+                    json.dump([item.model_dump() for item in remaining], f, indent=2)
+            except Exception as e:
+                logger.error(f"Error persisting repository deletion: {e}")
+            return removed
 
     def get_repository_manifest(self, repo_id: str) -> Optional[RepositoryManifestResponse]:
         """Retrieve architectural manifest and core symbols for instant overview synthesis."""

@@ -3,11 +3,24 @@ import { useEffect, useRef } from 'react';
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
+  'input:not([disabled]):not([type="hidden"]):not([type="file"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
+
+function getVisibleFocusables(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.tabIndex === -1) return false;
+    if (el.classList.contains('hidden')) return false;
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    return true;
+  });
+}
 
 /**
  * Traps keyboard Tab navigation inside an open modal dialog, handles Escape dismissal,
@@ -28,11 +41,16 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
 
     const container = containerRef.current;
     if (container) {
-      const focusables = Array.from(
-        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      ).filter((el) => el.tabIndex !== -1 && !el.closest('[hidden], [aria-hidden="true"]'));
-      if (focusables.length > 0) {
-        focusables[0].focus();
+      const focusables = getVisibleFocusables(container);
+      const preferred =
+        focusables.find((el) => el.hasAttribute('data-autofocus')) ||
+        focusables.find((el) => {
+          const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+          return !aria.startsWith('close');
+        }) ||
+        focusables[0];
+      if (preferred) {
+        preferred.focus();
       } else {
         container.focus();
       }
@@ -46,9 +64,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
       }
 
       if (e.key !== 'Tab' || !containerRef.current) return;
-      const focusables = Array.from(
-        containerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-      ).filter((el) => el.tabIndex !== -1);
+      const focusables = getVisibleFocusables(containerRef.current);
 
       if (focusables.length === 0) {
         e.preventDefault();

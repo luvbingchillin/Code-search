@@ -295,9 +295,9 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
         expect(searchAstChunksSpy).toHaveBeenCalled();
       });
 
-      // Verify search was scoped to requests path
+      // Verify search was scoped to requests repoId (without overriding explicit path: filters)
       const scopedCallArgs = searchAstChunksSpy.mock.calls[0];
-      expect(scopedCallArgs[1]?.filePath).toBe('fixtures/requests');
+      expect(scopedCallArgs[1]?.repoId).toBe('requests');
     });
 
     it('dynamically switches search scoping to backend/sample_codebase on repo switch', async () => {
@@ -327,36 +327,37 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       });
 
       const sampleCallArgs = searchAstChunksSpy.mock.calls[0];
-      expect(sampleCallArgs[1]?.filePath).toBe('backend/sample_codebase');
+      expect(sampleCallArgs[1]?.repoId).toBe('sample_codebase');
     });
   });
 
   // =========================================================================
   // Journey 3 (R3): Dynamic Query Suggestion Chips Based on Active Repository
   // =========================================================================
-  describe('Journey 3 (R3): Dynamic Query Suggestion Chips Based on Active Repository', () => {
-    it('renders default starter briefing initially, and clicking a starter prompt submits query', async () => {
+  describe('Journey 3 (R3): Clean Startup, Minimal Repo Briefing & Disconnect', () => {
+    it('starts clean without auto-connecting a repo and lets Run /overview submit a query once connected', async () => {
       const user = userEvent.setup();
       render(<App />);
 
+      // Initial state: clean disconnected empty canvas (no auto-connected repo)
       expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
+      expect(screen.getByTestId('briefing-connect-repo-btn')).toBeInTheDocument();
+      expect(screen.getByTestId('briefing-load-slm-btn')).toBeInTheDocument();
 
-      // Initial state: default starter queries
-      const defaultChips = screen.getAllByTestId('briefing-starter-btn');
-      expect(defaultChips.length).toBeGreaterThan(0);
-      expect(defaultChips[0].textContent).toContain('Connect psf/requests');
+      // Connect 'requests' repository
+      await user.click(screen.getByTestId('briefing-connect-repo-btn'));
+      await user.click(await screen.findByTestId('open-repo-btn-requests'));
 
-      // Click a default starter prompt and verify query submission
-      const starterText = defaultChips[0].textContent!;
-      await user.click(defaultChips[0]);
+      // Minimal connected empty chat shows compact repo pill + Run /overview
+      const overviewBtn = await screen.findByTestId('briefing-overview-btn');
+      await user.click(overviewBtn);
 
-      // Verify user prompt appears in the research stream
       await waitFor(() => {
-        expect(screen.getByText(starterText)).toBeInTheDocument();
+        expect(screen.getByText('/overview')).toBeInTheDocument();
       });
     });
 
-    it('dynamically adapts starter prompts when switching between repositories', async () => {
+    it('updates the compact repo pill when switching repos and disconnects back to empty canvas', async () => {
       const user = userEvent.setup();
       render(<App />);
 
@@ -364,20 +365,22 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-requests'));
 
-      // Starter prompts should now be Requests-specific
       await waitFor(() => {
-        const reqChips = screen.getAllByTestId('briefing-starter-btn');
-        expect(reqChips[0].textContent).toContain('Where is Session.send defined?');
+        expect(screen.getByTestId('studio-repo-briefing')).toHaveTextContent('psf/requests');
       });
 
       // Switch to 'sample_codebase' repository
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-sample_codebase'));
 
-      // Starter prompts should now be sample_codebase specific
       await waitFor(() => {
-        const sampleChips = screen.getAllByTestId('briefing-starter-btn');
-        expect(sampleChips[0].textContent).toContain('Show DataProcessingService class and methods');
+        expect(screen.getByTestId('studio-repo-briefing')).toHaveTextContent('sample_codebase');
+      });
+
+      // Disconnect active repository cleanly
+      await user.click(screen.getByTestId('briefing-disconnect-repo-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
       });
     });
   });

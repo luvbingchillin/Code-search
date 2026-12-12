@@ -482,7 +482,6 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
-          isFilesOpen={false}
           inspectorMode="closed"
         />
       );
@@ -496,7 +495,6 @@ describe('Header Backend Health & LanceDB Status Indicator Suite (Requirement R5
           webLLM={mockWebLLM}
           nemoIR={mockNemoIR}
           agentStatus={mockAgentStatus}
-          isFilesOpen={true}
           inspectorMode="source"
         />
       );

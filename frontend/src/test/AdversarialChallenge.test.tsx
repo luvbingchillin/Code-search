@@ -36,7 +36,7 @@ describe('Adversarial Challenge 2: Python Highlighting, Line Numbers & DOM Acces
       expect(shell).toContainElement(screen.getByTestId('evidence-inspector-pane'));
       expect(screen.getByTestId('code-display')).toBeInTheDocument();
 
-      const gutter = container.querySelector('div[title="Drag to resize Evidence Inspector"]');
+      const gutter = container.querySelector('div[title="Drag to resize Code panel"]');
       expect(gutter).toBeInTheDocument();
     });
   });

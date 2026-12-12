@@ -75,8 +75,9 @@ describe('Studio Agentic Progress & State Transitions Suite', () => {
       />
     );
     expect(screen.getByTestId('studio-progress-status')).toHaveTextContent('Synthesizing');
-    expect(screen.getByTestId('studio-progress-status')).not.toHaveTextContent('Analyzing Session.send...');
-    expect(screen.queryByTestId('studio-streaming-preview')).not.toBeInTheDocument();
+    expect(screen.getByTestId('live-streaming-preview')).toHaveTextContent(
+      'Analyzing Session.send...'
+    );
 
     // 4. Complete clears inline progress banner
     rerender(

@@ -20,7 +20,7 @@ describe('Performance & Hardware Optimization Regressions', () => {
       .mockImplementation(async (repoId: string) => getMockStrataGraph(repoId));
 
     const Harness: React.FC = () => {
-      const [mode, setMode] = React.useState<'source' | 'strata'>('source');
+      const [mode, setMode] = React.useState<'files' | 'source' | 'strata'>('source');
       return (
         <EvidenceInspector
           mode={mode}

@@ -148,9 +148,11 @@ describe('Codebase Repository Hub (ConnectRepoModal)', () => {
       await user.click(screen.getByTestId('trigger-index-btn'));
 
       await waitFor(() => {
-        expect(uploadSpy).toHaveBeenCalledWith('my_app', [
-          { path: 'my_app/main.py', content: 'def main():\n    return 1\n' },
-        ]);
+        expect(uploadSpy).toHaveBeenCalledWith(
+          'my_app',
+          [{ path: 'my_app/main.py', content: 'def main():\n    return 1\n' }],
+          expect.objectContaining({ signal: expect.any(AbortSignal) })
+        );
       });
     } finally {
       getReposSpy.mockRestore();

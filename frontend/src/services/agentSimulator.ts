@@ -77,7 +77,7 @@ export class AgentSimulator {
 
   public formatDeterministicSummary(query: string, matchedChunks: AstCodeChunk[]): string {
     if (matchedChunks.length === 0) {
-      return `### 🔍 No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo Python functions, classes, or methods in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Explorer** sidebar to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
+      return `### No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo indexed functions, classes, or code blocks in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Files** drawer to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
     }
 
     const topChunk = matchedChunks[0];

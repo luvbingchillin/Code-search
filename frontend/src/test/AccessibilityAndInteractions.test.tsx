@@ -202,15 +202,11 @@ describe('Accessibility, Layout & Interaction Hardening Suite', () => {
   it('StudioShell separator supports touch-none and pointer-event resizing', () => {
     render(
       <StudioShell
-        isFilesOpen={false}
-        onCloseFiles={vi.fn()}
         inspectorMode="source"
         isInspectorExpanded={false}
         onSelectInspectorMode={vi.fn()}
-        onToggleFiles={vi.fn()}
-        filesRail={null}
         researchCanvas={<div>Research</div>}
-        evidenceInspector={<div>Inspector</div>}
+        evidenceInspector={<div>Code</div>}
       />
     );
 

@@ -1,4 +1,4 @@
-# CodeSeek AI — Live MVP Demo Script (4–5 Minutes)
+# CodeSeek AI — Live Demo Script (4–5 Minutes)
 
 > **Environment:** Open **`http://localhost:5173`** in Chrome (113+) or Edge (113+) with WebGPU enabled.
 > **One-Command Launcher (when starting fresh):** Run `.\dev.ps1` in PowerShell from the repo root.
@@ -6,61 +6,59 @@
 ---
 
 ## Pre-Flight Checklist (Before Presenting)
-1. Confirm the top header shows the emerald pill **`API:8000 (LanceDB: ...)`** (green pulsing dot).
-2. Confirm **`psf/requests`** is connected in the **Repositories** header button (`284` indexed definitions).
-3. *(Optional speed tip for live demos)*: Pre-cache **`Qwen2.5-Coder 0.5B`** (`~390 MB`) or **`1.5B`** (`~980 MB`) once beforehand so clicking **Load** in front of your audience finishes from OPFS cache in seconds instead of waiting on HuggingFace Wi-Fi.
+1. Confirm the top bar shows the green **`API · <count>`** pill (healthy local FastAPI backend).
+2. Confirm **`psf/requests`** is connected in the **`Connect Repo`** topbar button.
+3. *(Optional speed tip for live demos)*: Pre-cache **`Qwen2.5-Coder 0.5B`** (`~390 MB`) or **`1.5B`** (`~980 MB`) once beforehand so clicking **Load Cached** finishes in seconds without waiting on HuggingFace Wi-Fi.
 
 ---
 
 ## Act 1 — Instant Edge Orientation Without Waiting for GPU (~45 sec)
 
 **Say:**
-> *"CodeSeek AI gives developers instant architectural orientation on a Python repository without sending any code to the cloud—and even before loading a local neural model, it stays immediately interactive."*
+> *"CodeSeek AI gives developers instant architectural orientation and code search across multi-language repositories without sending any code to the cloud—and even before loading a local neural model, search stays immediately interactive."*
 
 **Do:**
-1. Point out **`WebLLM: Offline`** in the header—explain that local inference is opt-in, so there is zero cold-start block.
-2. In the chat box, type and submit:
-   ```text
-   /overview
-   ```
+1. Point out **`Qwen 1.5B · Idle`** in the top bar—local GPU inference is opt-in, so there is zero cold-start block.
+2. Click **`Run /overview ->`** on the repository briefing (or submit `/overview`).
 **What to highlight on screen:**
-- Instant architectural summary generated from index-time **Architecture Manifests** (`< 5 ms` retrieval) and AST class nodes.
-- Real code tabs (`Session`, `PreparedRequest`, `HTTPAdapter`, `Response`) populate automatically in the right-hand pane.
+- Instant architectural summary resolved from index-time **Architecture Manifests** (`< 5 ms` retrieval) and AST class nodes.
+- Click **`Options`** in the composer to show **`Hybrid | Exact | Regex`**, **`Active Repo | All Repos`**, clickable filter operators (`lang:`, `path:`, `-path:`, `repo:*`, `/regex/`), and **Repo Groups**.
 
 ---
 
 ## Act 2 — Curated Multi-SLM WebGPU Picker & Hardware Fit (~60 sec)
 
 **Say:**
-> *"When the user wants natural-language synthesis, everything runs inside the browser on WebGPU via `@nemoir/web-runtime`'s `createWebllmSession` in a dedicated Web Worker—with pre-flight GPU & storage checks so users don't accidentally OOM."*
+> *"When you want natural-language synthesis, everything runs inside the browser on WebGPU via `@nemoir/web-runtime`'s `createWebllmSession` in a dedicated Web Worker—with pre-flight GPU and storage checks."*
 
 **Do:**
-1. Click the model selector button in the header (**`Qwen 1.5B`**).
-2. Inside the **Edge SLM Model Manager** modal:
-   - Point out the **Hardware & Cache Telemetry** bar (`WebGPU` status, browser storage free, cached model count).
-   - Point out the **Curated Coding SLMs** (`Qwen2.5-Coder 0.5B` Turbo, `1.5B` Balanced, `3B` Code Pro, `7B` Workstation, `Llama 3.2 3B`, `Phi-3.5 Mini`) and their `@nemoir/web-runtime` **fit badges** (`Recommended`, `Likely OK`, etc.).
-   - Toggle **"Show all WebLLM models"** briefly to show the full prebuilt WebLLM catalog, then toggle back.
-3. Click **Load Cached** / **Download & Load** on **`Qwen2.5-Coder 0.5B`** (fastest for live demo) or **`1.5B`**, then close the modal once the header turns **`WebLLM: Ready`**.
+1. Click the model button in the top bar (**`Qwen 1.5B · Idle`**).
+2. Inside **Local AI Models**:
+   - Point out the **Hardware & Storage Telemetry** strip (WebGPU adapter, browser storage free, cached count).
+   - Point out the **Recommended Models** (`Qwen2.5-Coder 0.5B / 1.5B / 3B / 7B`, `Llama 3.2 3B`, `Phi-3.5 Mini`) and their fit badges.
+   - Toggle **"Show all WebLLM models"** briefly, then toggle back.
+3. Click **Load Cached** / **Download & Load** on **`Qwen2.5-Coder 0.5B`** or **`1.5B`**, then close the modal once the top bar turns **`Ready`**.
 
 ---
 
-## Act 3 — Intact AST Retrieval, `Calls & Refs` & 3D Strata Map (~90 sec)
+## Act 3 — Live Streaming, Intact AST Inspection & Code Map (~90 sec)
 
 **Say:**
-> *"Unlike naive chunkers that slice functions mid-line and cause hallucinations, Tree-sitter extracts complete syntax trees and preserves call graphs and class inheritance."*
+> *"Unlike naive chunkers that slice functions mid-line, Tree-sitter extracts complete syntax trees and preserves call graphs and class inheritance—and TypeScript, Go, and Rust files also extract top-level classes, functions, imports, and call edges."*
 
 **Do:**
 1. Submit a targeted technical query:
    ```text
    How does HTTPAdapter.send handle connection retries?
    ```
-2. As the answer streams in:
-   - Point out the right-hand **PrismJS AST Viewer** showing the complete intact method with decorators, docstring, and exact source line numbers.
-   - Click an **inline symbol pill** or **Cited** chip under the chat response to jump focus directly to that definition.
-3. Expand **`Calls & Refs`** in the viewer toolbar:
-   - Show how calls are separated into repo-local definitions (clickable to navigate 1-hop) vs. Python built-ins, alongside `Called By` and `Inherits` / `Subclasses`.
-4. Switch the viewer toggle from **Code** to **3D Strata Map**:
-   - Point out module-clustered blocks colored by architectural tier (`Foundation` -> `Adapters` -> `Core` -> `Entrypoints`), directional **call + inheritance arcs**, and the **Electric Sky citation highlight** spotlighting the exact nodes referenced by the AI response.
+2. As tokens stream live into the response card:
+   - Point out the topbar **`Generating…`** indicator and the **`Stop`** button.
+   - Click a **clickable inline symbol** or matched code line in **`SearchHitCards`** to open the **Evidence Inspector** (`Source` view) scrolled directly to the matching line.
+3. Expand **`Calls`** in the Inspector toolbar:
+   - Show callers, repo-local outgoing calls (clickable to navigate 1-hop with **`Back`** trail), inheritance, and imports.
+   - Toggle **`Full File`** and **`Find`** (supports multi-token queries like `def send`).
+4. Switch the Inspector toggle from **`Source`** to **`Code Map`**:
+   - Left-drag to orbit smoothly without accidental node selection, then click a block to inspect callers/callees and jump back to Source view.
 
 ---
 
@@ -70,31 +68,14 @@
 > *"Small local models break easily under open-ended ReAct tool loops. Instead, we compile an explicit `.nemo` workflow into WebAssembly IR so retrieval, policy checks, and retries are deterministic and auditable."*
 
 **Do:**
-1. On the completed assistant run inside the chat pane, expand the **NemoIR Workflow Trace** drawer.
-2. Point out the explicit coalesced stage timeline:
-   - `SearchingAST` $\to$ `EnrichCallees` (1-hop callee lookup) $\to$ `Synthesizing`
-   - Declarative **`deny http.fetch` policy check** (only `localhost` / `127.0.0.1` allowed; external domains rejected).
-   - Output validation & retry guardrails.
-3. Click **`Export .nemotrace`** to download the verifiable `.nemotrace` ZIP audit archive (containing `manifest.json` bound to `irSha256`, `public/events.ndjson`, and `integrity.json`).
+1. Click **`Audit Trace`** under the completed assistant turn to open that turn's **NemoIR Verifiable Execution Trace** modal.
+2. Point out the explicit stage timeline (`SearchingAST -> EnrichCallees -> Synthesizing`), SHA-256 IR provenance (`irSha256`), and localhost-only `deny http.fetch` policy.
+3. Click **`Export .nemotrace`** to download the verifiable `.nemotrace` ZIP audit archive.
 
 ---
 
-## Act 5 — Hallucination Guardrail & Custom Repo Indexing (~30 sec)
+## Act 5 — Hallucination Guardrail & Safe Repository Lifecycle (~30 sec)
 
 **Do:**
-1. Submit a non-existent symbol query to prove zero-hallucination fallback (`EmptyFallback` stage):
-   ```text
-   nonexistent_quantum_router_xyz
-   ```
-   Show the explicit *"No Matching Code Definitions Found"* card instead of fabricated code.
-2. Open **Repositories** $\to$ **Add New Repository** $\to$ show **Browse Folder...** (or switch briefly to **`sample_codebase`**) to demonstrate local multi-repo ingestion.
-
----
-
-## Quick Q&A Talking Points (For Supervisors / Examiners)
-- **"Why not just run Claude Code / Antigravity on the repo?"**
-  Claude Code excels as a *coding agent* that edits files and runs tests using cloud frontier models. CodeSeek is a **zero-egress visual codebase cartographer**: synchronized AST viewer + `Calls & Refs` + 3D Strata Map, offline WebGPU inference at zero API cost, and verifiable `.nemotrace` privacy guarantees.
-- **"Why is automatic multi-hop capped at 1-hop / 2 callees?"**
-  Compiled `codeRetrieval.nemo` keeps WebGPU prompt prefill fast (`500–2,100` adaptive tokens) and avoids quadratic ambiguity when Python `calls` aren't type-inferred—while letting humans explore unlimited hops interactively via `Calls & Refs` and 3D Strata.
-- **"Why separate FastAPI backend + WebGPU browser?"**
-  Browsers cannot natively index arbitrary local filesystems at high speed with Tree-sitter C-bindings and LanceDB columnar storage. Keeping a local Python daemon cleanly isolates ingestion, and bundling into Electron/Tauri is the natural next productionization step.
+1. Submit a non-existent symbol query (`nonexistent_quantum_router_xyz`) to prove the zero-hallucination `EmptyFallback` guardrail skips the SLM.
+2. Open **`Connect Repo`** to show **Existing Repositories** (Re-index + safe 2-step Delete), **Repo Groups**, and **Add New Repository** (Local Path / Folder Upload / Public GitHub Clone with live timer & Cancel).

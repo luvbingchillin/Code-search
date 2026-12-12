@@ -64,5 +64,11 @@ class Settings(BaseSettings):
         description="Default codebase directory to index on startup if specified",
     )
 
+    # Optional GitHub REST API token for higher rate limits (5,000 req/hr vs 60 req/hr)
+    github_token: Optional[str] = Field(
+        default=None,
+        description="Optional GitHub Personal Access Token for public repository discovery & metadata",
+    )
+
 
 settings = Settings()

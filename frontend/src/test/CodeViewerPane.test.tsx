@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Prism from 'prismjs';
 import { EvidenceInspector } from '../components/studio/EvidenceInspector';
+import { CodeDisplay } from '../components/viewer/CodeDisplay';
 import { mockAstChunks } from './fixtures/mockData';
 
 describe('EvidenceInspector & Syntax Highlighting Suite', () => {
@@ -263,5 +264,29 @@ describe('EvidenceInspector & Syntax Highlighting Suite', () => {
     } finally {
       Prism.languages.python = originalPython;
     }
+  });
+
+  it('locks 24px line-height across breakpoints and omits phantom trailing EOF line in Full File mode', () => {
+    const { container } = render(
+      <CodeDisplay
+        chunk={mockAstChunks[0]}
+        isFullFileMode={true}
+        fullFileContent={'line1\r\nline2\r\nline3\r\nline4\r\n'}
+      />
+    );
+
+    // 4 real lines ending in CRLF must render exactly 4 line numbers (no phantom line 5)
+    const lineNumbers = screen.getAllByTestId('line-number');
+    expect(lineNumbers).toHaveLength(4);
+    expect(lineNumbers[0]).toHaveTextContent('1');
+    expect(lineNumbers[3]).toHaveTextContent('4');
+
+    // <pre> and <code> must lock exact 24px line-height at both mobile and sm+ breakpoints to match h-6 gutter rows
+    const pre = container.querySelector('pre');
+    const code = container.querySelector('code');
+    expect(pre?.className).toContain('leading-[24px]');
+    expect(pre?.className).toContain('sm:leading-[24px]');
+    expect(code?.className).toContain('leading-[24px]');
+    expect(code?.className).toContain('sm:leading-[24px]');
   });
 });

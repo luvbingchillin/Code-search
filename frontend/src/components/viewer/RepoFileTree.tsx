@@ -11,12 +11,13 @@ import {
   MagnifyingGlass,
   X,
 } from '@phosphor-icons/react';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, ApiHttpError, isBackendOfflineError } from '../../services/apiClient';
 import { FileSymbolNode, FileTreeNode, RepositoryTreeResponse } from '../../types';
 
 interface RepoFileTreeProps {
   repoId: string | null;
   activeChunkId: string | null;
+  reconnectNonce?: number;
   onSelectSymbol: (symbol: FileSymbolNode, filePath: string) => void;
   onClose?: () => void;
 }
@@ -50,34 +51,43 @@ function groupSymbolsByClass(symbols: FileSymbolNode[]): GroupedFileOutline {
 export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
   repoId,
   activeChunkId,
+  reconnectNonce = 0,
   onSelectSymbol,
   onClose,
 }) => {
   const [treeData, setTreeData] = useState<RepositoryTreeResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [fetchError, setFetchError] = useState<boolean>(false);
+  const [fetchErrorKind, setFetchErrorKind] = useState<'offline' | 'http' | null>(null);
+  const [fetchErrorDetail, setFetchErrorDetail] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState<number>(0);
   const [filterQuery, setFilterQuery] = useState<string>('');
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
 
+  // Clear file tree filter when switching repositories
+  useEffect(() => {
+    setFilterQuery('');
+  }, [repoId]);
+
   useEffect(() => {
     if (!repoId) {
       setTreeData(null);
-      setFetchError(false);
+      setFetchErrorKind(null);
+      setFetchErrorDetail(null);
       return;
     }
 
     let isMounted = true;
     setIsLoading(true);
-    setFetchError(false);
+    setFetchErrorKind(null);
+    setFetchErrorDetail(null);
 
     apiClient
-      .getRepoTree(repoId)
+      .getRepoTree(repoId, { throwOnError: true })
       .then((data) => {
         if (!isMounted) return;
-        if (!data) {
+        if (!data || !Array.isArray(data.tree)) {
           setTreeData(null);
-          setFetchError(true);
+          setFetchErrorKind('offline');
           return;
         }
         setTreeData(data);
@@ -91,7 +101,17 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
       })
       .catch((err) => {
         console.error('Failed to load repo tree:', err);
-        if (isMounted) setFetchError(true);
+        if (!isMounted) return;
+        setTreeData(null);
+        if (err instanceof ApiHttpError) {
+          setFetchErrorKind('http');
+          setFetchErrorDetail(`HTTP ${err.status}: ${err.detail}`);
+        } else if (isBackendOfflineError(err)) {
+          setFetchErrorKind('offline');
+        } else {
+          setFetchErrorKind('http');
+          setFetchErrorDetail(err?.message || 'Unable to load repository file tree.');
+        }
       })
       .finally(() => {
         if (isMounted) setIsLoading(false);
@@ -100,7 +120,7 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [repoId, retryToken]);
+  }, [repoId, retryToken, reconnectNonce]);
 
   const toggleFile = (filePath: string) => {
     setExpandedFiles((prev) => ({
@@ -225,10 +245,23 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
             <FolderOpen size={24} weight="duotone" className="mx-auto mb-2 opacity-70 text-accent" />
             <p className="text-[11px]">Connect a repository to browse source files &amp; code symbols.</p>
           </div>
-        ) : fetchError || !treeData ? (
+        ) : fetchErrorKind || !treeData ? (
           <div className="p-4 text-center text-ink-muted font-sans space-y-2">
-            <p className="text-[11px] text-warn">Local backend (localhost:8000) is offline.</p>
-            <p className="text-[11px] text-ink-muted">Start the API server to browse full file trees.</p>
+            {fetchErrorKind === 'http' ? (
+              <>
+                <p className="text-[11px] text-danger">Unable to load repository file tree.</p>
+                {fetchErrorDetail && (
+                  <p className="text-[11px] text-ink-muted break-words">{fetchErrorDetail}</p>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-[11px] text-warn">
+                  Local backend ({apiClient.getBaseUrl().replace(/^https?:\/\//, '')}) is offline.
+                </p>
+                <p className="text-[11px] text-ink-muted">Start the API server to browse full file trees.</p>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setRetryToken((t) => t + 1)}

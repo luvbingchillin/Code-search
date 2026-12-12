@@ -13,25 +13,67 @@ import {
   TerminalWindow,
 } from '@phosphor-icons/react';
 import Prism from 'prismjs';
+import 'prismjs/components/prism-clike';
+import 'prismjs/components/prism-markup';
 import 'prismjs/components/prism-python';
 import 'prismjs/components/prism-javascript';
 import 'prismjs/components/prism-typescript';
+import 'prismjs/components/prism-jsx';
+import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-json';
+import 'prismjs/components/prism-markdown';
+import 'prismjs/components/prism-yaml';
+import 'prismjs/components/prism-bash';
+import 'prismjs/components/prism-sql';
+import 'prismjs/components/prism-rust';
+import 'prismjs/components/prism-go';
 import {
   AgentStatus,
   AstCodeChunk,
   ChatMessage,
   RepoGroup,
   RepositoryItem,
+  SearchMatcherMode,
+  TurnTraceSnapshot,
   WebLLMLoadingStatus,
 } from '../../types';
 import { RepoBriefing } from './RepoBriefing';
 import { SearchHitCards } from './SearchHitCards';
 import { LocalEngineIcon } from '../icons/StudioIcons';
+import { stripReasoningThinkTags } from '../../utils/slmCatalog';
+
+const FEED_LANG_ALIASES: Record<string, string> = {
+  py: 'python',
+  python: 'python',
+  ts: 'typescript',
+  typescript: 'typescript',
+  tsx: 'tsx',
+  js: 'javascript',
+  javascript: 'javascript',
+  jsx: 'jsx',
+  json: 'json',
+  md: 'markdown',
+  markdown: 'markdown',
+  yml: 'yaml',
+  yaml: 'yaml',
+  toml: 'yaml',
+  sh: 'bash',
+  bash: 'bash',
+  shell: 'bash',
+  sql: 'sql',
+  rs: 'rust',
+  rust: 'rust',
+  go: 'go',
+  golang: 'go',
+  java: 'clike',
+  c: 'clike',
+  cpp: 'clike',
+};
 
 export interface ResearchFeedProps {
   messages: ChatMessage[];
   chunks: AstCodeChunk[];
+  chunkCacheById?: Record<string, AstCodeChunk>;
   status: AgentStatus;
   streamingTokens?: string;
   activeRepo?: RepositoryItem | null;
@@ -41,13 +83,14 @@ export interface ResearchFeedProps {
   traceAvailable?: boolean;
   onSelectChunk: (chunkId: string) => void;
   onSelectChunkLine?: (chunkId: string, lineNumber?: number) => void;
-  onSelectPrompt: (query: string) => void;
+  onSelectPrompt: (query: string, options?: { searchMode?: SearchMatcherMode }) => void;
   onCancel?: () => void;
   onOpenConnectRepo: () => void;
+  onDisconnectRepo?: () => void;
   onOpenFiles: () => void;
   onOpenAtlas: () => void;
   onLoadWebLLM?: () => void;
-  onOpenTraceAudit?: () => void;
+  onOpenTraceAudit?: (snapshot?: TurnTraceSnapshot) => void;
 }
 
 const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
@@ -70,7 +113,8 @@ const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
 
   const highlightedHtml = useMemo(() => {
     try {
-      const langKey = (language || 'python').toLowerCase();
+      const rawKey = (language || 'python').toLowerCase().trim();
+      const langKey = FEED_LANG_ALIASES[rawKey] || rawKey;
       const grammar = Prism.languages[langKey] || Prism.languages.python;
       if (grammar) {
         return Prism.highlight(code, grammar, langKey);
@@ -124,19 +168,63 @@ const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
   );
 });
 
+function renderInlineCodeToken(
+  codeText: string,
+  key: React.Key,
+  symbolMap?: Map<string, string>,
+  onSelectChunk?: (chunkId: string) => void,
+  isBold = false
+) {
+  const cleanSymbol = codeText.replace(/\(\)$/, '').trim();
+  const matchedChunkId = symbolMap && onSelectChunk ? symbolMap.get(cleanSymbol) : undefined;
+  if (matchedChunkId) {
+    return (
+      <button
+        key={key}
+        type="button"
+        data-testid={`inline-symbol-${matchedChunkId}`}
+        onClick={() => onSelectChunk?.(matchedChunkId)}
+        className={`bg-accent-tint hover:bg-accent-tint-hover text-accent hover:text-accent-strong border border-accent-border px-1.5 py-0.2 rounded font-mono text-[12px] cursor-pointer transition-colors underline decoration-accent/50 underline-offset-2 ${
+          isBold ? 'font-semibold' : ''
+        }`}
+        title={`Inspect ${cleanSymbol} in Evidence Inspector`}
+      >
+        {codeText}
+      </button>
+    );
+  }
+  return (
+    <code
+      key={key}
+      className={`bg-panel text-accent border border-subtle px-1.5 py-0.2 rounded font-mono text-[12px] ${
+        isBold ? 'font-semibold' : ''
+      }`}
+    >
+      {codeText}
+    </code>
+  );
+}
+
 function renderFormattedInlineText(
   text: string,
   symbolMap?: Map<string, string>,
-  onSelectChunk?: (chunkId: string) => void
-) {
-  const regex = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g;
+  onSelectChunk?: (chunkId: string) => void,
+  depth = 0
+): React.ReactNode[] {
+  const regex = /(\*\*`[^`]+`\*\*|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g;
   const parts = text.split(regex);
 
   return parts.map((part, index) => {
+    if (part.startsWith('**`') && part.endsWith('`**') && part.length > 6) {
+      return renderInlineCodeToken(part.slice(3, -3), index, symbolMap, onSelectChunk, true);
+    }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      const inner = part.slice(2, -2);
       return (
         <strong key={index} className="font-semibold text-ink">
-          {part.slice(2, -2)}
+          {depth < 2 && inner.includes('`')
+            ? renderFormattedInlineText(inner, symbolMap, onSelectChunk, depth + 1)
+            : inner}
         </strong>
       );
     }
@@ -148,31 +236,7 @@ function renderFormattedInlineText(
       );
     }
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      const codeText = part.slice(1, -1);
-      const cleanSymbol = codeText.replace(/\(\)$/, '').trim();
-      const matchedChunkId = symbolMap && onSelectChunk ? symbolMap.get(cleanSymbol) : undefined;
-      if (matchedChunkId) {
-        return (
-          <button
-            key={index}
-            type="button"
-            data-testid={`inline-symbol-${matchedChunkId}`}
-            onClick={() => onSelectChunk?.(matchedChunkId)}
-            className="bg-accent-tint hover:bg-accent-tint-hover text-accent hover:text-accent-strong border border-accent-border px-1.5 py-0.2 rounded font-mono text-[12px] cursor-pointer transition-colors underline decoration-accent/50 underline-offset-2"
-            title={`Inspect ${cleanSymbol} in Evidence Inspector`}
-          >
-            {codeText}
-          </button>
-        );
-      }
-      return (
-        <code
-          key={index}
-          className="bg-panel text-accent border border-subtle px-1.5 py-0.2 rounded font-mono text-[12px]"
-        >
-          {codeText}
-        </code>
-      );
+      return renderInlineCodeToken(part.slice(1, -1), index, symbolMap, onSelectChunk, false);
     }
     return <React.Fragment key={index}>{part}</React.Fragment>;
   });
@@ -300,8 +364,9 @@ function formatPromptDisplay(rawContent: string): {
 export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   messages,
   chunks,
+  chunkCacheById,
   status,
-  streamingTokens: _streamingTokens,
+  streamingTokens,
   activeRepo,
   activeGroup,
   webLLMStatus = 'unloaded',
@@ -312,12 +377,15 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   onSelectPrompt,
   onCancel,
   onOpenConnectRepo,
+  onDisconnectRepo,
   onOpenFiles,
   onOpenAtlas,
   onLoadWebLLM,
   onOpenTraceAudit,
 }) => {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
   const isBusy =
     status.state === 'Thinking' ||
     status.state === 'Searching AST' ||
@@ -325,25 +393,49 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
 
   const symbolMap = useMemo(() => {
     const map = new Map<string, string>();
+    if (chunkCacheById) {
+      for (const c of Object.values(chunkCacheById)) {
+        if (c?.identifier && c?.id) {
+          map.set(c.identifier, c.id);
+        }
+      }
+    }
     for (const c of chunks) {
       map.set(c.identifier, c.id);
     }
     return map;
-  }, [chunks]);
+  }, [chunks, chunkCacheById]);
 
   const chunkMap = useMemo(() => {
     const map = new Map<string, AstCodeChunk>();
+    if (chunkCacheById) {
+      for (const c of Object.values(chunkCacheById)) {
+        if (c?.id) map.set(c.id, c);
+      }
+    }
     for (const c of chunks) {
       map.set(c.id, c);
     }
     return map;
-  }, [chunks]);
+  }, [chunks, chunkCacheById]);
+
+  const handleScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+  };
 
   useEffect(() => {
+    if (!isNearBottomRef.current) return;
     if (typeof bottomRef.current?.scrollIntoView === 'function') {
       bottomRef.current.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages.length, isBusy, status.state]);
+  }, [messages.length, isBusy, status.state, streamingTokens]);
+
+  const liveStreamPreview = useMemo(() => {
+    if (!streamingTokens) return '';
+    return stripReasoningThinkTags(streamingTokens).trim();
+  }, [streamingTokens]);
 
   const showBriefing = !messages.some(
     (m) => m.role === 'user' || (m.id !== 'welcome-msg' && m.synthesisMode !== 'system')
@@ -375,6 +467,8 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
 
   return (
     <div
+      ref={scrollContainerRef}
+      onScroll={handleScroll}
       data-testid="message-list"
       role="log"
       aria-live="polite"
@@ -389,6 +483,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
           selectedModelLabel={selectedModelLabel}
           onSelectPrompt={onSelectPrompt}
           onOpenConnectRepo={onOpenConnectRepo}
+          onDisconnectRepo={onDisconnectRepo}
           onOpenFiles={onOpenFiles}
           onOpenAtlas={onOpenAtlas}
           onLoadWebLLM={() => onLoadWebLLM?.()}
@@ -399,6 +494,22 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
       {(visibleMessages.length > 0 || isBusy) && (
         <div className="w-full max-w-3xl mx-auto py-6 space-y-8">
           {visibleMessages.map((msg) => {
+            if (msg.role === 'system') {
+              return (
+                <div
+                  key={msg.id}
+                  data-testid="repo-switch-divider"
+                  className="flex items-center gap-3 py-1 text-[11px] font-mono text-ink-muted select-none"
+                >
+                  <div className="flex-1 border-t border-subtle" />
+                  <span className="px-2.5 py-0.5 rounded-full bg-panel border border-subtle text-ink-secondary">
+                    {renderFormattedInlineText(msg.content)}
+                  </span>
+                  <div className="flex-1 border-t border-subtle" />
+                </div>
+              );
+            }
+
             if (msg.role === 'user') {
               const { modeBadge, displayText } = formatPromptDisplay(msg.content);
               return (
@@ -485,9 +596,33 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                     </span>
                   )}
                   {!showModeBadge && (
-                    <span className="text-[11px] font-medium text-ink-muted">System</span>
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      {msg.cancelled ? 'Stopped' : 'System'}
+                    </span>
                   )}
+                  {msg.appliedOperators &&
+                    Object.entries(msg.appliedOperators)
+                      .filter(([, val]) => val !== null && val !== undefined && (!Array.isArray(val) || val.length > 0))
+                      .map(([key, val]) => (
+                        <span
+                          key={key}
+                          data-testid={`applied-op-${key}`}
+                          className="px-1.5 py-0.5 rounded bg-canvas border border-subtle font-mono text-[10px] text-ink-secondary"
+                        >
+                          {key}: {Array.isArray(val) ? val.join(',') : String(val)}
+                        </span>
+                      ))}
                 </div>
+
+                {msg.regexError && (
+                  <div
+                    data-testid="regex-error-banner"
+                    role="alert"
+                    className="px-3 py-2 rounded-xl bg-danger-tint border border-danger-border text-xs text-danger font-mono"
+                  >
+                    Invalid regex: {msg.regexError}
+                  </div>
+                )}
 
                 {/* Ranked Search Hit Cards */}
                 {msg.searchHits &&
@@ -673,11 +808,16 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                           <span>{msg.metrics.astNodesSearched} matches</span>
                         </span>
                       )}
-                    {traceAvailable && onOpenTraceAudit && msg.id !== 'welcome-msg' && (
+                    {((msg.traceSnapshot && onOpenTraceAudit) ||
+                      (traceAvailable &&
+                        onOpenTraceAudit &&
+                        msg.id !== 'welcome-msg' &&
+                        msg.synthesisMode !== 'chat' &&
+                        msg.synthesisMode !== 'system')) && (
                       <button
                         type="button"
                         data-testid="open-trace-audit-btn"
-                        onClick={onOpenTraceAudit}
+                        onClick={() => onOpenTraceAudit(msg.traceSnapshot)}
                         className="inline-flex items-center gap-1 text-ink-muted hover:text-accent transition-colors cursor-pointer focus:outline-none focus-visible:underline"
                       >
                         <TerminalWindow size={12} weight="regular" />
@@ -722,10 +862,23 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 )}
               </div>
 
-              <div className="space-y-2" aria-hidden="true">
-                <div className="h-2.5 w-3/4 rounded bg-elevated animate-pulse" />
-                <div className="h-2.5 w-1/2 rounded bg-elevated/70 animate-pulse" />
-              </div>
+              {liveStreamPreview ? (
+                <div
+                  data-testid="live-streaming-preview"
+                  className="pt-2 border-t border-subtle text-sm text-ink-secondary leading-relaxed"
+                >
+                  <MarkdownAnswerContent
+                    content={liveStreamPreview}
+                    symbolMap={symbolMap}
+                    onSelectChunk={onSelectChunk}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-2" aria-hidden="true">
+                  <div className="h-2.5 w-3/4 rounded bg-elevated animate-pulse" />
+                  <div className="h-2.5 w-1/2 rounded bg-elevated/70 animate-pulse" />
+                </div>
+              )}
             </div>
           )}
         </div>

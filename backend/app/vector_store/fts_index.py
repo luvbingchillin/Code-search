@@ -174,14 +174,14 @@ class SQLiteFTSIndex:
             return int(row[0]) if row else 0
 
     def ensure_synced_from_store(self, vector_store) -> None:
-        """Lazily backfill FTS5 if the backing vector store already has indexed chunks."""
-        if vector_store is None or self.count() > 0:
+        """Lazily backfill FTS5 if the backing vector store has indexed chunks missing from FTS5."""
+        if vector_store is None:
             return
         try:
             vs_count = int(vector_store.count())
         except Exception:
             vs_count = 0
-        if vs_count <= 0:
+        if vs_count <= 0 or self.count() >= vs_count:
             return
         try:
             chunks = vector_store.list_by_repo("", limit=max(50000, vs_count + 10))
@@ -333,11 +333,11 @@ class SQLiteFTSIndex:
         if file_path:
             norm = file_path.replace("\\", "/").strip().lower().rstrip("/")
             basename = norm.split("/")[-1]
-            # Only apply path SQL filter when it's not identical to a repo folder scope handled above
+            slug_base = basename.replace(" ", "-")
             clauses.append(
-                f"(LOWER({table_alias}.filePath) LIKE ? OR LOWER({table_alias}.fileName) = ? OR LOWER({table_alias}.repoFullName) = ?)"
+                f"(LOWER({table_alias}.filePath) LIKE ? OR LOWER({table_alias}.fileName) = ? OR LOWER({table_alias}.repoFullName) IN (?, ?))"
             )
-            params.extend([f"%{norm}%", basename, basename])
+            params.extend([f"%{norm}%", basename, basename, slug_base])
 
         if exclude_paths:
             for ex in exclude_paths:

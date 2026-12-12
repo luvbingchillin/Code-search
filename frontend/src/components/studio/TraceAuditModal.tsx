@@ -1,7 +1,11 @@
 import React from 'react';
 import { DownloadSimple, ShieldCheck, TerminalWindow, X } from '@phosphor-icons/react';
 import { WorkflowTraceDrawer, type CoalescedTimelineItem } from '@nemoir/web-ui';
-import type { HostProvenance } from '@nemoir/web-runtime';
+import {
+  canDownloadTraceArchive,
+  downloadTraceArchive,
+  type HostProvenance,
+} from '@nemoir/web-runtime';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 
 export interface TraceAuditModalProps {
@@ -57,11 +61,17 @@ export const TraceAuditModal: React.FC<TraceAuditModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {traceBytes && onExportTrace && (
+            {traceBytes && (
               <button
                 type="button"
                 data-testid="export-nemotrace-btn"
-                onClick={onExportTrace}
+                onClick={() => {
+                  if (traceBytes && canDownloadTraceArchive()) {
+                    downloadTraceArchive(traceBytes, 'codeseek-run');
+                  } else {
+                    onExportTrace?.();
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas hover:bg-elevated border border-strong text-xs font-mono text-accent hover:text-accent-strong transition-colors cursor-pointer emil-press"
                 title="Download verifiable NemoTrace archive (.nemotrace)"
               >

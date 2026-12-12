@@ -11,11 +11,11 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
 | **F1** | First-Time Onboarding, Health Recovery & Repo Selection | `Header.test.tsx`, `RepoManagerHub.test.tsx`, `AccessibilityAndInteractions.test.tsx` | `/api/v1/health` (`healthy`, `348` chunks), `/api/v1/repos` | Pass |
 | **F2** | Instant Code Search (`Hybrid`, `Exact`, `Regex` + Filter Operators) | `OssSearchEngineUI.test.tsx`, `test_oss_search_engine.py` | Hybrid (`130.5 ms`), Exact (`4.9 ms`), Regex (`6.9 ms`), `-path:adapters lang:py` | Pass |
 | **F3** | Evidence Inspection, Jump-to-Line, Full File & Call Navigation | `CodeViewerPane.test.tsx`, `Phase4Ergonomics.test.tsx`, `CodeSearchChallenger.test.tsx`, `OssSearchEngineUI.test.tsx` | `/api/v1/repos/requests/file` (`184` lines), `matchLines` line spans | Pass |
-| **F4** | Architectural Overview (`/overview`), File Tree & 3D Strata | `StrataIntegration.test.tsx`, `StrataUIIntegration.test.tsx`, `RepoFileTree.test.tsx`, `PaneMinimization.test.tsx` | `/manifest` (`576` chars), `/tree` (`15` files / `284` defs), `/strata-graph` (`284` nodes / `443` edges) | Pass |
+| **F4** | Architectural Overview (`/overview`), File Tree & Code Map | `StrataIntegration.test.tsx`, `StrataUIIntegration.test.tsx`, `RepoFileTree.test.tsx`, `PaneMinimization.test.tsx` | `/manifest` (`576` chars), `/tree` (`15` files / `284` defs), `/strata-graph` (`284` nodes / `443` edges) | Pass |
 | **F5** | Multi-Language Local Indexing & Public GitHub Cloning | `OssSearchEngineUI.test.tsx`, `test_oss_search_engine.py`, `SequentialImprovementsE2E.test.tsx` | `POST /api/v1/index/github` SSRF/scheme guard (`400` on `file:///etc/passwd`) | Pass |
 | **F6** | Multi-Repository Groups (Focused Cross-Repo Search) | `OssSearchEngineUI.test.tsx`, `test_oss_search_engine.py` | Comma-separated `repo_id="requests,sample_codebase"` on `/search` & `/entity` | Pass |
 | **F7** | Local WebGPU AI Synthesis (`Codebase`), General Chat (`/chat`) & Trace Audit | `WebLLMIntegration.test.tsx`, `ModelManagerModal.test.tsx`, `CommandRouter.test.tsx`, `AgentRunner.test.tsx`, `NemoRuntimeIntegration.test.tsx` | Verified via compiled `@nemoir/compiler-wasm` + WebLLM worker mocks | Pass |
-| **F8** | Gating, Cancellation (`Stop`), Accessibility & Safe Destructive Actions | `SlashCommandsAndIntent.test.tsx`, `AdversarialStress.test.tsx`, `UXFlowsRefinement.test.tsx`, `PrecisionInstrumentRemediation.test.tsx` | Verified across 500 frontend Vitest + 344 backend Pytest tests | Pass |
+| **F8** | Gating, Cancellation (`Stop`), Accessibility & Safe Destructive Actions | `SlashCommandsAndIntent.test.tsx`, `AdversarialStress.test.tsx`, `UXFlowsRefinement.test.tsx`, `PrecisionInstrumentRemediation.test.tsx`, `StabilizationFixes.test.tsx` | Verified across 507 frontend Vitest + 348 backend Pytest tests | Pass |
 
 ---
 
@@ -25,26 +25,26 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
 **Goal:** Open the app, verify backend connectivity, and connect to an indexed repository.
 
 1. User opens the Studio (`http://localhost:5173`).
-   - Workspace opens cleanly in focused Reading & Q&A mode (`Files` rail and `EvidenceInspector` start closed).
+   - Workspace opens cleanly in focused Reading & Q&A mode (the unified **`Code`** panel starts closed, with no demo repo auto-connected).
    - If the local FastAPI backend (`localhost:8000`) is stopped, an actionable `Local Backend Required` banner displays the startup command with a `Copy` button and `Retry Connection`.
    - Once healthy, the topbar shows `API · <chunks>` with a green indicator dot.
 2. User clicks **`Connect Repo`** (or **`Connect or Index Repository`** on the empty screen) to open the **Repositories** modal.
 3. User filters the existing list and clicks **`Open & Query`** on an indexed repository (e.g., `psf/requests`).
 4. **Expected Result:**
    - Modal closes; topbar displays the active repository name (`psf/requests`).
-   - Home briefing displays repository summary, indexed definition count, clickable **Core components** chips, **Explore 3D Strata**, and repo-specific **Suggested Queries**.
+   - Clean empty chat canvas displays the compact active repository pill (with one-click **Disconnect** `×` and optional GitHub link/stars), 1-click **`Load <Model>`**, **`Explore Code Map`**, and **`Run /overview`**.
 
 ---
 
 ### Flow 2 — Instant Code Search Without Loading an AI Model
 **Goal:** Search a repository immediately with zero GPU download using `Hybrid`, `Exact`, or `Regex` modes and inline search filters.
 
-1. Keep the local AI model unloaded (`Qwen 1.5B · Idle`).
-2. Click **`Options`** in the **Codebase** composer bar to pick a matcher mode or insert clickable filter chips:
+1. Keep the local AI model unloaded (`Qwen 1.5B · Load` in the topbar, or click it once anytime for 1-click WebGPU loading).
+2. Click **`Options`** in the **Codebase** composer bar to pick a matcher mode (`Hybrid`, `Exact`, `Regex`), switch **Search Scope** (`Active Repo` / `Active Group` vs `All Repos`), or insert clickable filter chips:
    - **Hybrid:** Combines keyword (FTS5 BM25), code structure, and semantic embeddings via RRF (e.g., `Session.send`).
    - **Exact:** Literal substring match with line-number previews (e.g., `HTTPAdapter` or `"Connection aborted by peer"`).
-   - **Regex:** Regular expression match (e.g., `/def\s+prepare_\w+/`).
-3. Optionally click filter chips (`repo:`, `path:`, `-path:`, `lang:`, `type:`, `"exact"`, `/regex/`) to insert operators directly into your query.
+   - **Regex:** Regular expression match (e.g., `/def\s+prepare_\w+/` or combined `lang:py /def\s+send/`). Invalid regex patterns return an inline warning banner instead of silent empty results.
+3. Optionally click filter chips (`repo:`, `repo:*`, `path:`, `-path:`, `lang:`, `type:`, `"exact"`, `/regex/`) to insert operators directly into your query; applied operators display as chips on the response card.
 4. Submit with `Enter` or **`Search`**.
 5. **Expected Result:**
    - Ranked **`SearchHitCards`** appear immediately showing result/file telemetry, file paths + line ranges, symbol identifiers, and up to 3 matched code lines with highlighted `<mark>` spans.
@@ -62,20 +62,20 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
    - Right-side **Evidence Inspector** opens automatically in **Source** view.
    - Code is syntax-highlighted using the chunk's language grammar (Python, TypeScript/TSX, JavaScript/JSX, Go, Rust, JSON, Markdown, YAML, Bash, SQL).
    - The clicked line number is highlighted in amber in the gutter and scrolled into view.
-3. Click **`Full File`** to expand the complete source file from disk (highlighting the active symbol range in sky blue); click **`Snippet`** to return to the definition slice.
-4. Click the in-code **Find** icon, type a token, and step across matches with `Enter` / `Shift+Enter` or the Up/Down chevrons.
+3. Click **`Full File`** to expand the complete source file from disk (highlighting the active symbol range in sky blue and copying the full file when clicking Copy); click **`Snippet`** to return to the definition slice.
+4. Click the in-code **Find** icon, type a single or multi-token phrase (e.g. `def send`, `->`), and step across matches with `Enter` / `Shift+Enter` or the Up/Down chevrons.
 5. Click **`Calls`** to open the AST relationship drawer (Callers, Outgoing Calls, Inheritance, Imports), click a callee to navigate directly to its definition, and click **`Back`** to unwind navigation history.
 
 ---
 
-### Flow 4 — Architectural Overview, Files Rail & 3D Strata
+### Flow 4 — Architectural Overview, Unified `Code` Panel (`Files | Source | Code Map`) & Fullscreen IDE Mode
 **Goal:** Understand repository structure visually and navigate via keyboard shortcuts.
 
 1. Click **`Run /overview ->`** (or type `/overview`).
    - Pre-computed Architecture Manifest resolves instantly without running a slow multi-file scan.
 2. Press `Ctrl+\` (or click **`Files`** in the topbar) to open the collapsible File & Symbol tree, filter symbols, and click a function/class to open it in Source view.
-3. Click **`Explore 3D Strata`** (or open **`Inspector`** via `Ctrl+E` and switch to **`3D Strata`**) to render the 4-tier 3D dependency model (`Foundation` → `Adapters` → `Core Logic` → `Entrypoints`), themed natively in both Light and Dark modes.
-4. Click any 3D block to open the node inspector popup showing callers/callees, then click **`Open in Source View`** to jump directly to its implementation.
+3. Click **`Explore Code Map`** (or open **`Inspector`** via `Ctrl+E` and switch to **`Code Map`**) to render the 4-tier 3D dependency model (`Foundation` → `Adapters` → `Core Logic` → `Entrypoints`), themed natively in both Light and Dark modes (with a Group Member Switcher when a Repo Group is active).
+4. Left-drag to orbit smoothly (`> 6px` drag threshold prevents accidental selection) and click any 3D block to open the node inspector popup showing callers/callees, then click **`Open in Source View`** to jump directly to its implementation.
 5. Press `Ctrl+E` to toggle the Inspector, `Ctrl+K` or `/` to focus the search box, and `Esc` to exit expanded inspector or dismiss modals (with automatic focus restoration).
 
 ---
@@ -104,7 +104,7 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
    - Queries send comma-separated `repo_id` (`repo1,repo2`) to `/api/v1/search` and `/api/v1/entity/{id}`, returning hits strictly from group members while excluding unrelated indexed repos.
    - Each hit card displays its source repository badge (`repoFullName`).
    - Clicking **`Full File`** on a hit from any member repo resolves that hit's own `repoFullName` rather than forcing a single default repo.
-   - Opening **`Files`** displays a **Group member switcher** bar to browse any member repo's file tree or 3D Strata without leaving the Group.
+   - Opening **`Files`** displays a **Group member switcher** bar to browse any member repo's file tree or Code Map without leaving the Group.
 4. Opening a single repository from **Existing Repositories** exits the Group cleanly; deleting the active Group clears group scope cleanly.
 
 ---
@@ -115,8 +115,8 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
 1. Click the unified model button in the topbar (`Qwen 1.5B · Idle`, accessible on both mobile and desktop) to open **Local AI Models**, inspect hardware fit and cache status, select a model, and click **`Download & Load`**.
 2. While the model loads, submit a Codebase search — search stays non-blocking and returns instant code hits immediately.
 3. Once **`Ready`**, submit a Codebase question (e.g., *"How does SessionRedirectMixin handle 3xx redirects?"*).
-   - While synthesizing, partial raw streaming tokens remain hidden behind the progress animation until generation completes cleanly.
-   - Completed reply displays the grounded Markdown answer, clickable inline symbol citations, supporting **`SearchHitCards`** below the answer, latency telemetry, and an **`Audit Trace`** button opening the compiled workflow timeline + `.nemotrace` export.
+   - While synthesizing, tokens stream live into the progress card (throttled at `~60ms` with `<think>` sanitization) and the topbar shows **`Generating…`**.
+   - Completed reply displays the grounded Markdown answer, clickable inline symbol citations (including bold+backticked symbols and historical session cache), supporting **`SearchHitCards`** below the answer, latency telemetry, and a per-turn **`Audit Trace`** button opening that turn's compiled workflow timeline + `.nemotrace` export.
    - If 0 matching code definitions exist, the AI model is skipped (`Codebase AST · No Match`) to prevent hallucinations.
 4. Switch the composer pill to **`General`** (or prefix `/chat <prompt>`) for multi-turn direct local AI conversation without repository lookup.
 
@@ -127,8 +127,8 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
 
 1. **No Repository Connected:** Submitting a Codebase query with no repo or group selected returns a clear gating message guiding the user to connect a repo.
 2. **Invalid Slash Command:** Submitting an unknown `/foo` command returns an immediate deterministic error listing valid commands without hitting search or the AI model (whereas regex literals like `/def\s+\w+/` pass through to Regex search cleanly).
-3. **In-Flight Cancellation:** Clicking **`Stop`** during retrieval or synthesis aborts the request/generation and returns the composer cleanly to `Idle`.
-4. **Safe Destructive Confirmation:** Clicking **`New Session`** in the topbar, **`Delete`** on a Repo Group, or **`Delete`** on a cached SLM prompts an inline confirmation step before clearing state.
+3. **In-Flight Cancellation:** Clicking **`Stop`** during retrieval or synthesis aborts the request/generation, preserves any partial streamed text with a `*Stopped by user.*` notice, and returns the composer cleanly to `Idle`.
+4. **Safe Destructive Confirmation:** Clicking **`New Session`** in the topbar, **`Delete`** on an existing repository (`DELETE /api/v1/repos/{id}`, which never deletes user-owned external local directories), **`Delete`** on a Repo Group, or **`Delete`** on a cached SLM prompts an inline two-step confirmation before clearing state.
 
 ---
 
@@ -137,7 +137,7 @@ This document defines the end-to-end user journeys supported by **CodeSeek AI** 
 To eliminate redundant UI elements, generic iconography, and Light Mode contrast regressions discovered during design critique & technical audit:
 1. **Iconography (`@phosphor-icons/react` + `StudioIcons.tsx`):** Removed `lucide-react` across all 13 UI components; adopted Phosphor Icons (`regular` resting + `duotone` active) plus 4 custom 16×16 geometric SVGs (`BrandMarkIcon`, `StrataIcon`, `LocalEngineIcon`, `CallGraphIcon`).
 2. **True Semantic Light/Dark Tokens (`index.css` + `StrataCanvas.tsx`):** Deleted the 200-line `!important` Light Mode patch in favor of native Tailwind v4 `@theme inline` tokens with WCAG AA+ contrast (`>= 4.95:1`) across studio chrome, modals, hover states, and Light/Dark Three.js 3D Strata WebGL pads/edges/legends.
-3. **Single-Source Chrome (`StudioTopbar.tsx` + `EvidenceInspector.tsx`):** Deduplicated `Source | 3D Strata` into the Inspector header alone, unified the topbar SLM trigger so it stays accessible on `< 640px` and safely opens `ModelManagerModal`, and aligned briefing/feed/composer widths to `max-w-3xl`.
+3. **Single-Source Chrome (`StudioTopbar.tsx` + `EvidenceInspector.tsx`):** Deduplicated `Source | Code Map` into the Inspector header alone, upgraded the topbar SLM trigger to a split 1-click Load + Model Manager caret pill, and kept the empty chat canvas clean with one-click repo Disconnect.
 4. **Progressive Disclosure & Accessibility (`ResearchComposer.tsx`, `SearchHitCards.tsx`, `useFocusTrap.ts`):** Moved search matchers, clickable filter chips, and Repo Groups into the composer `Options` popover; flattened `SearchHitCards` into sibling `<button>` controls (zero nested buttons); added keyboard focus trapping & return-focus across all modals; removed JS `emil-spotlight` `getBoundingClientRect()` hover thrashing.
 
 

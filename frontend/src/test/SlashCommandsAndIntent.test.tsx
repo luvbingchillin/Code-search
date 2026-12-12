@@ -138,7 +138,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       const lastMsg = result.current.messages[result.current.messages.length - 1];
       expect(lastMsg.role).toBe('assistant');
       expect(lastMsg.content).toContain('No Active Repository Connected');
-      expect(lastMsg.content).toContain('Please select or connect a Python repository');
+      expect(lastMsg.content).toContain('Please select or connect a repository');
       expect(result.current.agentStatus.state).toBe('Idle');
     });
 
@@ -336,13 +336,14 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
         <StudioTopbar webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
       );
 
-      const btn = screen.getByTestId('model-picker-btn');
-      expect(btn).toHaveTextContent('SLM:');
-      expect(btn).toHaveTextContent('Idle');
-      expect(btn).toHaveAttribute(
+      const quickLoadBtn = screen.getByTestId('quick-load-slm-btn');
+      expect(quickLoadBtn).toHaveTextContent('SLM:');
+      expect(quickLoadBtn).toHaveTextContent('Load');
+      expect(quickLoadBtn).toHaveAttribute(
         'title',
-        expect.stringContaining('Local SLM idle')
+        expect.stringContaining('1-click load')
       );
+      expect(screen.getByTestId('model-picker-btn')).toBeInTheDocument();
     });
 
     it('shows "SLM: Ready" when ready', async () => {
@@ -382,9 +383,9 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
         <StudioTopbar webLLM={mockWebLLM} nemoIR={mockNemoIR} agentStatus={mockStatus} />
       );
 
-      const btn = screen.getByTestId('model-picker-btn');
-      expect(btn).toHaveTextContent('SLM:');
-      expect(btn).toHaveTextContent('Ready');
+      const quickLoadBtn = screen.getByTestId('quick-load-slm-btn');
+      expect(quickLoadBtn).toHaveTextContent('SLM:');
+      expect(quickLoadBtn).toHaveTextContent('Ready');
     });
   });
 });

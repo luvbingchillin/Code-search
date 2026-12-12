@@ -12,6 +12,64 @@ import type {
 } from '@nemoir/web-runtime';
 import type { CoalescedTimelineItem } from '@nemoir/web-ui';
 
+export interface GitHubRepoMetadata {
+  owner: string;
+  repo: string;
+  full_name: string;
+  html_url: string;
+  description?: string | null;
+  stars: number;
+  forks?: number;
+  language?: string | null;
+  license?: string | null;
+  topics?: string[];
+  default_branch: string;
+  size_kb?: number;
+  indexed_commit_sha?: string | null;
+  pushed_at?: string | null;
+}
+
+export interface GitHubSearchResponse {
+  query: string;
+  total_count: number;
+  items: GitHubRepoMetadata[];
+  rate_limit_remaining?: number | null;
+}
+
+export interface GitHubIssueItem {
+  number: number;
+  title: string;
+  state: 'open' | 'closed' | string;
+  html_url: string;
+  is_pull_request?: boolean;
+  labels?: string[];
+  comments?: number;
+  updated_at?: string | null;
+}
+
+export interface GitHubIssuesResponse {
+  repo_full_name: string;
+  query: string;
+  total_count: number;
+  items: GitHubIssueItem[];
+  rate_limit_remaining?: number | null;
+}
+
+export interface GitHubSyncStatusResponse {
+  repo_id: string;
+  full_name: string;
+  branch: string;
+  indexed_sha?: string | null;
+  latest_sha?: string | null;
+  is_outdated: boolean;
+  html_url: string;
+}
+
+export interface SimilarChunksResponse {
+  source_chunk_id: string;
+  chunks: AstCodeChunk[];
+}
+
 export interface RepositoryItem {
   id: string;
   name: string;
@@ -25,6 +83,7 @@ export interface RepositoryItem {
   manifest?: string;
   lastIndexed?: string;
   last_indexed?: string;
+  github_meta?: GitHubRepoMetadata | null;
 }
 
 export interface RepoGroup {
@@ -94,7 +153,28 @@ export type ChatSynthesisMode = 'slm' | 'ast-search' | 'chat' | 'no-match' | 'sy
 
 export type InputQueryMode = 'search' | 'chat';
 
-export type InspectorMode = 'closed' | 'source' | 'strata';
+export type InspectorMode = 'closed' | 'files' | 'source' | 'strata';
+
+export interface DeleteRepositoryResponse {
+  repo_id: string;
+  deleted_chunks: number;
+  deleted_managed_files: boolean;
+  message: string;
+}
+
+export interface SearchAstResult {
+  chunks: AstCodeChunk[];
+  totalResults: number;
+  latencyMs: number;
+  appliedOperators?: Record<string, unknown> | null;
+  regexError?: string | null;
+}
+
+export interface TurnTraceSnapshot {
+  timeline: readonly CoalescedTimelineItem[];
+  traceBytes: Uint8Array | null;
+  provenance: HostProvenance | null;
+}
 
 export interface ChatMessage {
   id: string;
@@ -110,6 +190,11 @@ export interface ChatMessage {
   searchMatcher?: SearchMatcherMode;
   searchScope?: SearchScopeMode;
   searchGroupName?: string;
+  totalResults?: number;
+  appliedOperators?: Record<string, unknown> | null;
+  regexError?: string | null;
+  cancelled?: boolean;
+  traceSnapshot?: TurnTraceSnapshot;
   metrics?: {
     latencyMs: number;
     tokensGenerated?: number;
@@ -203,6 +288,12 @@ export interface CodeRetrievalWorkflowRunParams {
   modelAdapter?: ModelAdapter;
   searchUrlOverride?: string;
   onChunksResolved?: (chunks: AstCodeChunk[]) => void;
+  onSearchMetadata?: (meta: {
+    totalResults: number;
+    latencyMs: number;
+    appliedOperators?: Record<string, unknown> | null;
+    regexError?: string | null;
+  }) => void;
   onCalleeLoaded?: (callee: AstCodeChunk, focalIdentifier: string) => void;
   signal?: AbortSignal;
 }
@@ -212,7 +303,11 @@ export interface UseNemoIRReturn {
   isReady: boolean;
   initNemo: (wasmUrl?: string, workflowUrl?: string) => Promise<void>;
   searchAstChunks: (query: string, options?: NemoSearchOptions) => Promise<AstCodeChunk[]>;
-  lookupEntity?: (name: string) => Promise<AstCodeChunk[]>;
+  searchAstChunksDetailed?: (
+    query: string,
+    options?: NemoSearchOptions
+  ) => Promise<SearchAstResult>;
+  lookupEntity?: (name: string, options?: { repoId?: string }) => Promise<AstCodeChunk[]>;
   executeWorkflow: (input: Record<string, unknown>) => Promise<unknown>;
   provenance?: HostProvenance | null;
   compiledIr?: unknown;
@@ -313,6 +408,8 @@ export interface UseReActAgentReturn {
   setSelectedChunkId: (id: string) => void;
   setActiveChunks?: (chunks: AstCodeChunk[]) => void;
   reset: () => void;
+  resetRepoContext?: () => void;
   clearMessages?: () => void;
   addMessage?: (msg: ChatMessage) => void;
+  chunkCacheById?: Record<string, AstCodeChunk>;
 }

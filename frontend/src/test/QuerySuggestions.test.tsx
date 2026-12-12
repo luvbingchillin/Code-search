@@ -32,25 +32,12 @@ describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
   });
 
   it('builds requests-specific starter prompts when activeRepoId is "requests"', () => {
-    render(
-      <RepoBriefing
-        activeRepo={requestsRepo}
-        webLLMStatus="unloaded"
-        selectedModelLabel="Qwen 1.5B"
-        onSelectPrompt={vi.fn()}
-        onOpenConnectRepo={vi.fn()}
-        onOpenFiles={vi.fn()}
-        onOpenAtlas={vi.fn()}
-        onLoadWebLLM={vi.fn()}
-      />
-    );
-
-    const chips = screen.getAllByTestId('briefing-starter-btn');
-    expect(chips).toHaveLength(REPO_SUGGESTIONS.requests.length);
-    expect(screen.getByText('Where is Session.send defined?')).toBeInTheDocument();
-    expect(screen.getByText('How does SessionRedirectMixin handle 3xx redirects?')).toBeInTheDocument();
-    expect(screen.getByText('Where is CaseInsensitiveDict defined?')).toBeInTheDocument();
-    expect(screen.getByText('Show HTTPAdapter send and build_response')).toBeInTheDocument();
+    const prompts = buildRepoStarterQueries('requests');
+    expect(prompts).toEqual(REPO_SUGGESTIONS.requests);
+    expect(prompts).toContain('Where is Session.send defined?');
+    expect(prompts).toContain('How does SessionRedirectMixin handle 3xx redirects?');
+    expect(prompts).toContain('Where is CaseInsensitiveDict defined?');
+    expect(prompts).toContain('Show HTTPAdapter send and build_response');
   });
 
   it('handles case-insensitivity for activeRepoId (e.g. "REQUESTS" and "Sample_Codebase")', () => {
@@ -58,7 +45,8 @@ describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
     expect(buildRepoStarterQueries('Sample_Codebase')).toEqual(REPO_SUGGESTIONS.sample_codebase);
   });
 
-  it('renders sample_codebase starter prompts when activeRepo is connected', () => {
+  it('renders clean connected briefing with compact repo pill, 1-click Load SLM, and Code Map actions', () => {
+    const onDisconnect = vi.fn();
     render(
       <RepoBriefing
         activeRepo={sampleRepo}
@@ -66,19 +54,25 @@ describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
         selectedModelLabel="Qwen 1.5B"
         onSelectPrompt={vi.fn()}
         onOpenConnectRepo={vi.fn()}
+        onDisconnectRepo={onDisconnect}
         onOpenFiles={vi.fn()}
         onOpenAtlas={vi.fn()}
         onLoadWebLLM={vi.fn()}
       />
     );
 
-    const chips = screen.getAllByTestId('briefing-starter-btn');
-    expect(chips).toHaveLength(REPO_SUGGESTIONS.sample_codebase.length);
-    expect(screen.getByText('Show DataProcessingService class and methods')).toBeInTheDocument();
-    expect(screen.getByText('Find calculate_statistics and async generator')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-repo-briefing')).toBeInTheDocument();
+    expect(screen.getByText('sample_codebase')).toBeInTheDocument();
+    expect(screen.getByTestId('briefing-load-slm-btn')).toHaveTextContent('Load Qwen 1.5B');
+    expect(screen.getByTestId('briefing-open-atlas-btn')).toHaveTextContent('Explore Code Map');
+    expect(screen.getByTestId('briefing-overview-btn')).toHaveTextContent('Run /overview');
+    expect(screen.queryByTestId('briefing-starter-btn')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('briefing-disconnect-repo-btn'));
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('fires onSelectPrompt callback with exact starter query on click', () => {
+  it('fires onSelectPrompt with /overview when clicking Run /overview', () => {
     const handleSelect = vi.fn();
     render(
       <RepoBriefing
@@ -93,14 +87,16 @@ describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
       />
     );
 
-    fireEvent.click(screen.getByText('How does SessionRedirectMixin handle 3xx redirects?'));
+    // Minimal canvas does not dump verbose manifest summaries or Core Components
+    expect(screen.queryByText(/Core components:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Elegant HTTP library/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('briefing-overview-btn'));
     expect(handleSelect).toHaveBeenCalledTimes(1);
-    expect(handleSelect).toHaveBeenCalledWith(
-      'How does SessionRedirectMixin handle 3xx redirects?'
-    );
+    expect(handleSelect).toHaveBeenCalledWith('/overview', { searchMode: 'hybrid' });
   });
 
-  it('disables starter buttons and action triggers when disabled is true', () => {
+  it('disables action triggers when disabled is true', () => {
     render(
       <RepoBriefing
         activeRepo={requestsRepo}
@@ -115,9 +111,7 @@ describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
       />
     );
 
-    screen.getAllByTestId('briefing-starter-btn').forEach((btn) => {
-      expect(btn).toBeDisabled();
-    });
+    expect(screen.getByTestId('briefing-overview-btn')).toBeDisabled();
   });
 
   it('uses selectedModelLabel dynamically in ResearchComposer webllm-loading-banner and submit label', () => {

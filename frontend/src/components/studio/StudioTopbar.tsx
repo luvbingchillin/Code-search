@@ -35,14 +35,14 @@ export interface StudioTopbarProps {
   healthRefreshTrigger?: number;
   apiClient?: { getHealth: (options?: { signal?: AbortSignal }) => Promise<HealthResponse> };
   onBackendHealthChange?: (healthy: boolean) => void;
-  isFilesOpen?: boolean;
-  onToggleFiles?: () => void;
   inspectorMode?: InspectorMode;
+  onToggleCodePanel?: () => void;
   onSelectInspectorMode?: (mode: Exclude<InspectorMode, 'closed'>) => void;
   hasConversation?: boolean;
   onClearSession?: () => void;
   onOpenConnectRepo?: () => void;
   onOpenModelManager?: () => void;
+  onQuickLoadWebLLM?: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
 }
@@ -56,14 +56,14 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   healthRefreshTrigger = 0,
   apiClient: apiClientProp,
   onBackendHealthChange,
-  isFilesOpen = false,
-  onToggleFiles,
   inspectorMode = 'closed',
+  onToggleCodePanel,
   onSelectInspectorMode,
   hasConversation = false,
   onClearSession,
   onOpenConnectRepo,
   onOpenModelManager,
+  onQuickLoadWebLLM,
   theme = 'dark',
   onToggleTheme,
 }) => {
@@ -135,6 +135,8 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
     switch (webLLM.status) {
       case 'ready':
         return 'text-ok border-ok-border bg-ok-tint';
+      case 'generating':
+        return 'text-accent border-accent-border bg-accent-tint';
       case 'loading':
         return 'text-warn border-warn-border bg-warn-tint';
       case 'error':
@@ -148,6 +150,9 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   const getWebLLMIcon = () => {
     if (isWebGPUUnsupported) {
       return <LocalEngineIcon size={14} className="text-ink-muted shrink-0" />;
+    }
+    if (webLLM.status === 'generating') {
+      return <CircleNotch size={14} weight="bold" className="text-accent animate-spin shrink-0" />;
     }
     if (webLLM.status === 'loading') {
       return <CircleNotch size={14} weight="bold" className="text-warn animate-spin shrink-0" />;
@@ -167,6 +172,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   const getWebLLMLabel = () => {
     if (isWebGPUUnsupported) return 'No WebGPU';
     if (webLLM.status === 'ready') return 'Ready';
+    if (webLLM.status === 'generating') return 'Generating…';
     if (webLLM.status === 'unloaded') return 'Idle';
     if (webLLM.status === 'loading') {
       const clampedPct = Math.min(100, Math.max(0, Math.round(webLLM.progress)));
@@ -181,6 +187,9 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
     const sizeStr = curated ? ` (~${formatBytesCompact(curated.estimatedDownloadBytes)})` : '';
     if (isWebGPUUnsupported) {
       return 'WebGPU is unavailable in this browser (deterministic AST retrieval remains active). Open Local AI Models.';
+    }
+    if (webLLM.status === 'generating') {
+      return `Local SLM generating response (${activeLabel} on WebGPU).`;
     }
     if (webLLM.status === 'unloaded') {
       return `Local SLM idle (${activeLabel}${sizeStr}${webLLM.modelFit ? ` · ${webLLM.modelFit.message}` : ''}). Click to open Local AI Models.`;
@@ -197,11 +206,15 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   })();
 
   const handleToggleInspector = () => {
+    if (onToggleCodePanel) {
+      onToggleCodePanel();
+      return;
+    }
     if (!onSelectInspectorMode) return;
     if (isInspectorOpen) {
       onSelectInspectorMode(inspectorMode);
     } else {
-      onSelectInspectorMode('source');
+      onSelectInspectorMode('files');
     }
   };
 
@@ -298,53 +311,33 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
         )}
       </div>
 
-      {/* Center Zone: Single-Source Panel Toggles (Files Rail + Inspector Drawer) */}
-      <div
-        data-testid="studio-workspace-switcher"
-        role="group"
-        aria-label="Studio workspace panels"
-        className="hidden md:flex items-center gap-1 p-0.5 rounded-lg bg-canvas border border-subtle shrink-0"
-      >
-        {onToggleFiles && (
-          <button
-            type="button"
-            data-testid="toggle-files-rail-btn"
-            aria-pressed={isFilesOpen}
-            onClick={onToggleFiles}
-            className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press ${
-              isFilesOpen
-                ? 'bg-accent-tint text-accent border border-accent-border'
-                : 'text-ink-muted hover:text-ink border border-transparent'
-            }`}
-            title="Toggle repository files & symbols (Ctrl+\)"
-          >
-            <SidebarSimple size={14} weight={isFilesOpen ? 'duotone' : 'regular'} className="shrink-0" />
-            <span>Files</span>
-          </button>
-        )}
-
-        {onSelectInspectorMode && (
+      {/* Center Zone: Unified Code Panel Toggle */}
+      {(onToggleCodePanel || onSelectInspectorMode) && (
+        <div
+          data-testid="studio-workspace-switcher"
+          className="hidden md:flex items-center shrink-0"
+        >
           <button
             type="button"
             data-testid="toggle-source-inspector-btn"
             aria-pressed={isInspectorOpen}
             onClick={handleToggleInspector}
-            className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press ${
+            className={`h-7 px-3 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press ${
               isInspectorOpen
-                ? 'bg-accent-tint text-accent border border-accent-border'
-                : 'text-ink-muted hover:text-ink border border-transparent'
+                ? 'bg-accent-tint text-accent border-accent-border'
+                : 'bg-panel text-ink-muted hover:text-ink border-subtle hover:border-strong'
             }`}
-            title="Toggle Evidence Inspector — Source & 3D Strata (Ctrl+E)"
+            title="Toggle Code panel — Files, Source & Code Map (Ctrl+E)"
           >
             <SidebarSimple
               size={14}
               weight={isInspectorOpen ? 'duotone' : 'regular'}
               className="shrink-0 -scale-x-100"
             />
-            <span>Inspector</span>
+            <span>Code</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Right Zone: Backend Status + Safe Unified SLM Button + Theme Switcher */}
       <div className="flex items-center gap-2 shrink-0">
@@ -374,28 +367,65 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
           </span>
         </button>
 
-        {/* Safe Unified Local SLM Trigger (Always accessible on mobile & desktop, opens Model Manager) */}
-        <button
-          type="button"
-          data-testid="model-picker-btn"
-          onClick={onOpenModelManager}
-          aria-label={`Local AI Model: ${getSlmShortLabel(webLLM.currentModel)} (${getWebLLMLabel()})`}
-          className={`flex items-center gap-1.5 px-2 sm:px-2.5 h-7 rounded-md border text-[11px] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press whitespace-nowrap ${getWebLLMStatusStyle()}`}
-          title={slmTooltip}
+        {/* Split Local SLM Control: Left = 1-Click Load (when idle) / Status, Right = Model Manager */}
+        <div
+          className={`inline-flex items-center h-7 rounded-md border overflow-hidden transition-colors ${getWebLLMStatusStyle()}`}
         >
-          {getWebLLMIcon()}
-          <span className="hidden sm:inline font-mono font-semibold text-ink">
-            {getSlmShortLabel(webLLM.currentModel)}
-          </span>
-          <span
-            data-testid="webllm-status-badge"
-            className="font-mono text-[10.5px] font-medium"
+          <button
+            type="button"
+            data-testid="quick-load-slm-btn"
+            onClick={() => {
+              if (webLLM.status === 'unloaded' && webLLM.isWebGPUSupported) {
+                if (onQuickLoadWebLLM) {
+                  onQuickLoadWebLLM();
+                } else {
+                  void webLLM.loadModel();
+                }
+              } else {
+                onOpenModelManager?.();
+              }
+            }}
+            aria-label={
+              webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
+                ? `Load ${getSlmShortLabel(webLLM.currentModel)} onto WebGPU`
+                : `Local AI Model: ${getSlmShortLabel(webLLM.currentModel)} (${getWebLLMLabel()})`
+            }
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 h-full text-[11px] transition-colors cursor-pointer hover:bg-elevated/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent emil-press whitespace-nowrap"
+            title={
+              webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
+                ? `1-click load ${getSlmShortLabel(webLLM.currentModel)} onto browser WebGPU`
+                : slmTooltip
+            }
           >
-            <span className="sr-only">SLM: </span>
-            {getWebLLMLabel()}
-          </span>
-          <CaretDown size={11} weight="bold" className="text-ink-muted shrink-0 hidden sm:inline" />
-        </button>
+            {getWebLLMIcon()}
+            <span className="hidden sm:inline font-mono font-semibold text-ink">
+              {getSlmShortLabel(webLLM.currentModel)}
+            </span>
+            <span
+              data-testid="webllm-status-badge"
+              className="font-mono text-[10.5px] font-medium"
+            >
+              <span className="sr-only">SLM: </span>
+              {webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
+                ? 'Load'
+                : getWebLLMLabel()}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="model-picker-btn"
+            onClick={onOpenModelManager}
+            aria-label={`Manage Local AI Models: ${getSlmShortLabel(webLLM.currentModel)} (${getWebLLMLabel()})`}
+            title={`Choose or manage Local AI Models (${getSlmShortLabel(webLLM.currentModel)} · ${getWebLLMLabel()})`}
+            className="flex items-center justify-center px-1.5 h-full border-l border-subtle hover:bg-elevated/70 text-ink-muted hover:text-ink transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+          >
+            <span className="sr-only">
+              {getSlmShortLabel(webLLM.currentModel)} {getWebLLMLabel()}
+            </span>
+            <CaretDown size={11} weight="bold" className="shrink-0" />
+          </button>
+        </div>
 
         {onToggleTheme && (
           <button

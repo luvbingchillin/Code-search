@@ -17,6 +17,7 @@ import {
   AstCodeChunk,
   CodeRetrievalWorkflowRunParams,
   NemoSearchOptions,
+  SearchAstResult,
   UseWebLLMReturn,
 } from '../types';
 import { apiClient } from './apiClient';
@@ -76,7 +77,7 @@ export async function prepareCodeRetrievalWorkflow(): Promise<CompiledWorkflowBu
 }
 
 export function buildEmptyFallbackMarkdown(query: string): string {
-  return `### 🔍 No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo Python functions, classes, or methods in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Explorer** sidebar to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
+  return `### No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo indexed functions, classes, or code blocks in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Files** drawer to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
 }
 
 function buildReadableSynthesisInput(request: ModelRequest): {
@@ -339,10 +340,15 @@ export function createCodeSeekWorkflowTools(options: {
   params: CodeRetrievalWorkflowRunParams;
   state: WorkflowRunMutableState;
   searchAstChunks: (query: string, opts?: NemoSearchOptions) => Promise<AstCodeChunk[]>;
-  lookupEntity: (name: string) => Promise<AstCodeChunk[]>;
+  searchAstChunksDetailed?: (
+    query: string,
+    opts?: NemoSearchOptions
+  ) => Promise<SearchAstResult>;
+  lookupEntity: (name: string, options?: { repoId?: string }) => Promise<AstCodeChunk[]>;
   fallbackStorage: Map<string, unknown>;
 }): Tool[] {
-  const { params, state, searchAstChunks, lookupEntity, fallbackStorage } = options;
+  const { params, state, searchAstChunks, searchAstChunksDetailed, lookupEntity, fallbackStorage } =
+    options;
 
   const httpTool: Tool = {
     name: 'codeseek_backend_http',
@@ -360,10 +366,17 @@ export function createCodeSeekWorkflowTools(options: {
 
       if (url.endsWith('/api/v1/search')) {
         const effectiveSearchQuery = params.searchQuery || params.query;
-        const matched = params.searchOptions
-          ? await searchAstChunks(effectiveSearchQuery, params.searchOptions)
-          : await searchAstChunks(effectiveSearchQuery);
-        state.resolvedChunks = matched ?? [];
+        const matched =
+          (params.searchOptions
+            ? await searchAstChunks(effectiveSearchQuery, params.searchOptions)
+            : await searchAstChunks(effectiveSearchQuery)) ?? [];
+        const lastMeta = apiClient.getLastSearchMetadata();
+        const totalResults = lastMeta?.totalResults ?? matched.length;
+        if (lastMeta) {
+          params.onSearchMetadata?.(lastMeta);
+        }
+
+        state.resolvedChunks = matched;
         state.citedChunks = state.resolvedChunks;
         params.onChunksResolved?.(state.resolvedChunks);
 
@@ -374,7 +387,7 @@ export function createCodeSeekWorkflowTools(options: {
           headers: { 'content-type': 'application/json' },
           body: {
             kind: 'json',
-            json: { total_results: state.resolvedChunks.length },
+            json: { total_results: totalResults },
           },
           hasResults: state.resolvedChunks.length > 0,
           retrievedCount: state.resolvedChunks.length,
@@ -391,7 +404,9 @@ export function createCodeSeekWorkflowTools(options: {
         let addedCount = 0;
 
         if (!params.isOverview && state.resolvedChunks.length > 0) {
-          const focalCalls = state.resolvedChunks[0].calls || [];
+          const focalChunk = state.resolvedChunks[0];
+          const focalCalls = focalChunk.calls || [];
+          const focalRepoId = focalChunk.repoFullName || params.repoId;
           const existingIds = new Set(enriched.map((c) => c.id));
           const existingIdents = new Set(enriched.map((c) => c.identifier));
 
@@ -403,14 +418,17 @@ export function createCodeSeekWorkflowTools(options: {
               continue;
             }
             try {
-              const hits = await lookupEntity(cleanCall);
+              const hits = await lookupEntity(
+                cleanCall,
+                focalRepoId ? { repoId: focalRepoId } : undefined
+              );
               const firstNew = hits?.find((h) => !existingIds.has(h.id));
               if (firstNew) {
                 enriched.push(firstNew);
                 existingIds.add(firstNew.id);
                 existingIdents.add(firstNew.identifier);
                 addedCount += 1;
-                params.onCalleeLoaded?.(firstNew, state.resolvedChunks[0].identifier);
+                params.onCalleeLoaded?.(firstNew, focalChunk.identifier);
               }
             } catch {
               // Ignore unresolvable external symbols
@@ -538,7 +556,11 @@ export function createCodeSeekWorkflowTools(options: {
 
 export interface CreateAgentRunnerDeps {
   searchAstChunks: (query: string, opts?: NemoSearchOptions) => Promise<AstCodeChunk[]>;
-  lookupEntity: (name: string) => Promise<AstCodeChunk[]>;
+  searchAstChunksDetailed?: (
+    query: string,
+    opts?: NemoSearchOptions
+  ) => Promise<SearchAstResult>;
+  lookupEntity: (name: string, options?: { repoId?: string }) => Promise<AstCodeChunk[]>;
   fallbackStorage: Map<string, unknown>;
   simulator: AgentSimulator;
   onBundleReady?: (bundle: CompiledWorkflowBundle) => void;
@@ -566,6 +588,7 @@ export async function* executeCodeRetrievalWorkflowStream(
     params,
     state,
     searchAstChunks: deps.searchAstChunks,
+    searchAstChunksDetailed: deps.searchAstChunksDetailed,
     lookupEntity: deps.lookupEntity,
     fallbackStorage: deps.fallbackStorage,
   });

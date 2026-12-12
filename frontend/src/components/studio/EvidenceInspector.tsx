@@ -11,13 +11,16 @@ import {
   Copy,
   FileCode,
   FileText,
+  FolderSimple,
   MagnifyingGlass,
+  SidebarSimple,
   X,
 } from '@phosphor-icons/react';
-import { AstCodeChunk, RepoGroup } from '../../types';
+import { AstCodeChunk, FileSymbolNode, RepoGroup, RepositoryItem } from '../../types';
 import { CodeDisplay } from '../viewer/CodeDisplay';
 import { ASTMetadataInspector } from '../viewer/ASTMetadataInspector';
-import { apiClient } from '../../services/apiClient';
+import { RepoFileTree } from '../viewer/RepoFileTree';
+import { apiClient, ApiHttpError, isBackendOfflineError } from '../../services/apiClient';
 import { resolveChunkRepoId } from '../../utils/repoGroups';
 import {
   computeStrataLayout,
@@ -78,8 +81,8 @@ function formatReadableKind(chunk: AstCodeChunk): { shortLabel: string; longLabe
 }
 
 export interface EvidenceInspectorProps {
-  mode: 'source' | 'strata';
-  onChangeMode: (mode: 'source' | 'strata') => void;
+  mode: 'files' | 'source' | 'strata';
+  onChangeMode: (mode: 'files' | 'source' | 'strata') => void;
   onClose: () => void;
   isExpanded: boolean;
   onToggleExpand: () => void;
@@ -87,14 +90,22 @@ export interface EvidenceInspectorProps {
   selectedChunkId: string | null;
   onSelectChunk: (chunkId: string) => void;
   onSelectCall?: (callIdentifier: string) => Promise<boolean | void> | boolean | void;
+  onSelectTreeSymbol?: (symbol: FileSymbolNode, filePath: string) => void;
   onOpenConnectRepo?: () => void;
   onOpenFiles?: () => void;
+  onOpenRepoGroups?: () => void;
+  isExpandedFilesPinned?: boolean;
+  onToggleExpandedFiles?: () => void;
   activeRepoId?: string | null;
+  activeRepo?: RepositoryItem | null;
   activeGroup?: RepoGroup | null;
+  onSelectGroupMember?: (repoId: string) => void;
   onAddChunk?: (chunk: AstCodeChunk) => void;
   citedChunks?: string[];
   focusRequest?: { chunkId: string; nonce: number } | null;
   targetLineRequest?: { chunkId: string; line: number; nonce: number } | null;
+  repoSwitchNonce?: number;
+  reconnectNonce?: number;
 }
 
 export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
@@ -107,15 +118,33 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   selectedChunkId,
   onSelectChunk,
   onSelectCall,
+  onSelectTreeSymbol,
   onOpenConnectRepo,
   onOpenFiles,
+  onOpenRepoGroups,
+  isExpandedFilesPinned,
+  onToggleExpandedFiles,
   activeRepoId,
+  activeRepo,
   activeGroup,
+  onSelectGroupMember,
   onAddChunk,
   citedChunks,
   focusRequest,
   targetLineRequest,
+  repoSwitchNonce = 0,
+  reconnectNonce = 0,
 }) => {
+  const [localExpandedFilesPinned, setLocalExpandedFilesPinned] = useState(true);
+  const effectiveExpandedFilesPinned =
+    isExpandedFilesPinned !== undefined ? isExpandedFilesPinned : localExpandedFilesPinned;
+  const handleToggleExpandedFiles = () => {
+    if (onToggleExpandedFiles) {
+      onToggleExpandedFiles();
+    } else {
+      setLocalExpandedFilesPinned((prev) => !prev);
+    }
+  };
   const [isInspectorRefsOpen, setIsInspectorRefsOpen] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -125,6 +154,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   const [navHistory, setNavHistory] = useState<string[]>([]);
   const [isFullFileMode, setIsFullFileMode] = useState(false);
   const [fullFileContent, setFullFileContent] = useState<string | null>(null);
+  const [fullFileError, setFullFileError] = useState<string | null>(null);
   const [isLoadingFullFile, setIsLoadingFullFile] = useState(false);
 
   const [strataGraphData, setStrataGraphData] = useState<StrataGraphData>(() =>
@@ -137,6 +167,22 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     chunkId: string | null;
     nonce: number;
   }>({ chunkId: null, nonce: 0 });
+
+  useEffect(() => {
+    if (repoSwitchNonce > 0) {
+      setNavHistory([]);
+      setInspectedNodeId(null);
+      setIsFullFileMode(false);
+      setFullFileContent(null);
+      setFullFileError(null);
+    }
+  }, [repoSwitchNonce]);
+
+  useEffect(() => {
+    if (reconnectNonce > 0) {
+      setStrataRetryTick((t) => t + 1);
+    }
+  }, [reconnectNonce]);
 
   useEffect(() => {
     if (!activeRepoId) {
@@ -204,15 +250,31 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     }
     let isMounted = true;
     setIsLoadingFullFile(true);
+    setFullFileError(null);
     const targetRepoId = resolveChunkRepoId(selectedChunk, activeRepoId, activeGroup);
     apiClient
-      .getRepoFileContent(targetRepoId, selectedChunk.filePath)
+      .getRepoFileContent(targetRepoId, selectedChunk.filePath, { throwOnError: true })
       .then((resp) => {
         if (!isMounted) return;
-        setFullFileContent(resp?.content ?? null);
+        if (resp?.content !== undefined && resp?.content !== null) {
+          setFullFileContent(resp.content);
+        } else {
+          setFullFileContent(null);
+          setIsFullFileMode(false);
+          setFullFileError(`Could not load full source for ${selectedChunk.filePath}.`);
+        }
       })
-      .catch(() => {
-        if (isMounted) setFullFileContent(null);
+      .catch((err) => {
+        if (!isMounted) return;
+        setFullFileContent(null);
+        setIsFullFileMode(false);
+        const detail =
+          err instanceof ApiHttpError
+            ? `Could not load full file (HTTP ${err.status}): ${err.detail}`
+            : isBackendOfflineError(err)
+            ? 'Local backend is offline — unable to load full file.'
+            : `Could not load full source for ${selectedChunk.filePath}.`;
+        setFullFileError(detail);
       })
       .finally(() => {
         if (isMounted) setIsLoadingFullFile(false);
@@ -222,10 +284,16 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     };
   }, [isFullFileMode, activeRepoId, activeGroup, selectedChunk?.filePath, selectedChunk?.repoFullName]);
 
+  useEffect(() => {
+    setFullFileError(null);
+  }, [selectedChunk?.id]);
+
   const handleCopyCode = async () => {
     if (!selectedChunk) return;
+    const textToCopy =
+      isFullFileMode && fullFileContent !== null ? fullFileContent : selectedChunk.code;
     try {
-      await navigator.clipboard.writeText(selectedChunk.code);
+      await navigator.clipboard.writeText(textToCopy);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -320,11 +388,12 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     if (!inspectedNodeId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setInspectedNodeId(null);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [inspectedNodeId]);
 
   const inspectedNode = useMemo(() => {
@@ -565,31 +634,129 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   };
 
   const handleNavBack = () => {
-    setNavHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const targetId = prev[prev.length - 1];
-      onSelectChunk(targetId);
-      return prev.slice(0, -1);
-    });
+    if (navHistory.length === 0) return;
+    const targetId = navHistory[navHistory.length - 1];
+    setNavHistory((prev) => prev.slice(0, -1));
+    onSelectChunk(targetId);
   };
+
+  const handleDefaultTreeSymbolSelect = (symbol: FileSymbolNode, filePath: string) => {
+    if (onSelectTreeSymbol) {
+      onSelectTreeSymbol(symbol, filePath);
+      return;
+    }
+    onSelectChunk(symbol.id);
+    onChangeMode('source');
+  };
+
+  const renderFilesBrowser = (allowSidebarClose: boolean) => (
+    <div className="h-full flex flex-col min-h-0">
+      {activeGroup && activeGroup.repoIds.length > 1 && onSelectGroupMember && (
+        <div
+          data-testid="group-member-switcher"
+          className="px-2.5 py-2 bg-chrome border-b border-subtle space-y-1.5 shrink-0"
+        >
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted">
+            <span className="truncate">Group: {activeGroup.name}</span>
+            {onOpenRepoGroups && (
+              <button
+                type="button"
+                onClick={onOpenRepoGroups}
+                className="text-accent hover:text-accent-strong cursor-pointer shrink-0"
+              >
+                Edit
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {activeGroup.repoIds.map((memberId) => {
+              const isMemberSelected = activeRepoId === memberId;
+              return (
+                <button
+                  key={memberId}
+                  type="button"
+                  data-testid={`group-member-btn-${memberId}`}
+                  onClick={() => onSelectGroupMember(memberId)}
+                  className={`px-2 py-0.5 rounded text-[10.5px] font-mono transition-colors cursor-pointer ${
+                    isMemberSelected
+                      ? 'bg-accent-tint text-accent border border-accent-border'
+                      : 'bg-panel text-ink-muted hover:text-ink border border-subtle'
+                  }`}
+                >
+                  {memberId}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <div className="flex-1 min-h-0">
+        <RepoFileTree
+          repoId={activeRepoId ?? null}
+          activeChunkId={selectedChunkId}
+          reconnectNonce={reconnectNonce}
+          onSelectSymbol={handleDefaultTreeSymbolSelect}
+          onClose={allowSidebarClose ? handleToggleExpandedFiles : undefined}
+        />
+      </div>
+    </div>
+  );
 
   return (
     <div
       data-testid="evidence-inspector"
       className="@container h-full flex flex-col overflow-hidden bg-chrome"
     >
-      {/* Authoritative 2-Mode Inspector Header */}
+      {/* Unified 3-Tab Code Panel Header */}
       <div
         data-testid="inspector-header"
         className="min-h-11 px-3 py-1.5 border-b border-subtle flex flex-wrap items-center justify-between gap-2 shrink-0 select-none bg-chrome"
       >
-        {/* Left: Mode Switch + Back Trail */}
+        {/* Left: Mode Switch + Expanded Files Sidebar Toggle + Back Trail */}
         <div className="flex items-center gap-2 min-w-0">
+          {isExpanded && mode === 'source' && (
+            <button
+              type="button"
+              data-testid="toggle-expanded-files-btn"
+              aria-pressed={effectiveExpandedFilesPinned}
+              onClick={handleToggleExpandedFiles}
+              className={`hidden md:flex h-7 w-7 rounded-md items-center justify-center border transition-colors cursor-pointer shrink-0 ${
+                effectiveExpandedFilesPinned
+                  ? 'bg-accent-tint text-accent border-accent-border'
+                  : 'bg-panel text-ink-muted hover:text-ink border-subtle hover:border-strong'
+              }`}
+              title={
+                effectiveExpandedFilesPinned
+                  ? 'Hide Files sidebar (Ctrl+\\)'
+                  : 'Show Files sidebar beside code (Ctrl+\\)'
+              }
+              aria-label="Toggle Files sidebar"
+            >
+              <SidebarSimple
+                size={14}
+                weight={effectiveExpandedFilesPinned ? 'duotone' : 'regular'}
+              />
+            </button>
+          )}
           <div
             role="group"
-            aria-label="Inspector mode"
+            aria-label="Code panel mode"
             className="inline-flex items-center p-0.5 rounded-lg bg-canvas border border-subtle shrink-0"
           >
+            <button
+              type="button"
+              data-testid="view-mode-files-btn"
+              aria-pressed={mode === 'files'}
+              onClick={() => onChangeMode('files')}
+              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                mode === 'files'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              <FolderSimple size={13} weight={mode === 'files' ? 'duotone' : 'regular'} className="shrink-0" />
+              <span>Files</span>
+            </button>
             <button
               type="button"
               data-testid="view-mode-code-btn"
@@ -616,7 +783,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               }`}
             >
               <StrataIcon size={13} active={mode === 'strata'} className="shrink-0" />
-              <span>3D Strata</span>
+              <span>Code Map</span>
             </button>
           </div>
 
@@ -653,6 +820,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                         if (e.shiftKey) handlePrevMatch();
                         else handleNextMatch();
                       } else if (e.key === 'Escape') {
+                        e.stopPropagation();
                         setSearchTerm('');
                         setIsSearchActive(false);
                       }
@@ -761,6 +929,32 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 )}
               </button>
 
+              {activeRepo?.github_meta && selectedChunk && (() => {
+                const ghRef =
+                  activeRepo.github_meta.indexed_commit_sha ||
+                  activeRepo.github_meta.default_branch ||
+                  'main';
+                const cleanFile = selectedChunk.filePath.replace(/^\/+/, '');
+                const encodedPath = cleanFile
+                  .split('/')
+                  .map((seg) => encodeURIComponent(seg))
+                  .join('/');
+                const ghDeepUrl = `${activeRepo.github_meta.html_url.replace(/\/+$/, '')}/blob/${encodeURIComponent(ghRef)}/${encodedPath}#L${selectedChunk.startLine}-L${selectedChunk.endLine}`;
+                return (
+                  <a
+                    href={ghDeepUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="open-on-github-link"
+                    className="h-7 w-7 rounded-md bg-panel hover:bg-elevated text-ink-secondary hover:text-accent border border-subtle hover:border-accent-border text-xs flex items-center justify-center transition-colors"
+                    title={`Open ${selectedChunk.filePath} L${selectedChunk.startLine}-${selectedChunk.endLine} on GitHub`}
+                    aria-label="Open source lines on GitHub"
+                  >
+                    <ArrowSquareOut size={14} weight="bold" />
+                  </a>
+                );
+              })()}
+
               <button
                 type="button"
                 data-testid="copy-code-btn"
@@ -799,8 +993,8 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               data-testid="close-inspector-btn"
               onClick={onClose}
               className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-elevated border border-transparent hover:border-subtle cursor-pointer transition-colors"
-              title="Close Inspector (Ctrl+E)"
-              aria-label="Close Inspector"
+              title="Close Code panel (Ctrl+E)"
+              aria-label="Close Code panel"
             >
               <X size={15} weight="bold" />
             </button>
@@ -859,9 +1053,13 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
 
       {/* Body */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative bg-canvas">
-        {mode === 'strata' ? (
+        {mode === 'files' ? (
+          <div data-testid="files-rail-container" className="flex-1 min-h-0 flex flex-col">
+            {renderFilesBrowser(false)}
+          </div>
+        ) : mode === 'strata' ? (
           <div className="flex flex-col w-full h-full overflow-hidden bg-canvas">
-            <div className="px-3 py-1 bg-chrome border-b border-subtle flex items-center justify-between gap-2 shrink-0 select-none">
+            <div className="px-3 py-1 bg-chrome border-b border-subtle flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
               <div
                 data-testid="strata-call-reference-label"
                 className="text-accent font-mono text-[11px] flex items-center gap-1.5 min-w-0 overflow-hidden"
@@ -871,6 +1069,28 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   Static Lexical Call References (Tree-sitter AST)
                 </span>
               </div>
+              {activeGroup && activeGroup.repoIds.length > 1 && onSelectGroupMember && (
+                <div
+                  data-testid="strata-group-member-switcher"
+                  className="flex items-center gap-1 flex-wrap"
+                >
+                  {activeGroup.repoIds.map((memberId) => (
+                    <button
+                      key={memberId}
+                      type="button"
+                      data-testid={`strata-member-btn-${memberId}`}
+                      onClick={() => onSelectGroupMember(memberId)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors cursor-pointer ${
+                        activeRepoId === memberId
+                          ? 'bg-accent-tint text-accent border border-accent-border font-semibold'
+                          : 'bg-panel text-ink-muted hover:text-ink border border-subtle'
+                      }`}
+                    >
+                      {memberId}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-canvas">
@@ -880,10 +1100,10 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   className="w-full h-full flex flex-col items-center justify-center bg-canvas text-center p-6 font-mono space-y-3"
                 >
                   <p className="text-sm font-semibold text-warn">
-                    Local Backend Offline (3D Strata Unavailable)
+                    Local Backend Offline (Code Map Unavailable)
                   </p>
                   <p className="text-xs text-ink-muted max-w-md font-sans">
-                    Start FastAPI on <code className="font-mono text-accent">localhost:8000</code> to compute live 3D AST dependency graphs:
+                    Start FastAPI on <code className="font-mono text-accent">localhost:8000</code> to compute live Code Map dependency graphs:
                   </p>
                   <pre className="px-3 py-1.5 rounded bg-panel border border-subtle text-[11px] text-accent select-all">
                     uvicorn app.main:app --app-dir backend --port 8000
@@ -901,7 +1121,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   fallback={
                     <div className="w-full h-full flex items-center justify-center bg-canvas text-ink-muted font-mono text-xs gap-2">
                       <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
-                      <span>Loading 3D Strata...</span>
+                      <span>Loading Code Map...</span>
                     </div>
                   }
                 >
@@ -920,7 +1140,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 <div
                   data-testid="strata-node-inspector"
                   role="region"
-                  aria-label="Strata Node Details"
+                  aria-label="Code Map Node Details"
                   className="absolute top-14 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-4.5rem)] overflow-y-auto rounded-xl bg-panel/95 border border-accent-border studio-shadow-popover p-3.5 text-xs font-mono text-ink backdrop-blur-md select-text"
                 >
                   <div className="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-subtle">
@@ -1034,41 +1254,86 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
             </div>
           </div>
         ) : (
-          <>
-            <CodeDisplay
-              chunk={selectedChunk}
-              onOpenConnectRepo={onOpenConnectRepo}
-              searchTerm={searchTerm}
-              onMatchCountChange={setMatchCount}
-              currentMatchIndex={currentMatchIndex}
-              hasActiveRepo={Boolean(activeRepoId)}
-              onToggleExplorer={onOpenFiles}
-              isFullFileMode={isFullFileMode}
-              fullFileContent={fullFileContent}
-              isLoadingFullFile={isLoadingFullFile}
-              highlightLine={
-                targetLineRequest &&
-                selectedChunk &&
-                targetLineRequest.chunkId === selectedChunk.id
-                  ? targetLineRequest.line
-                  : null
-              }
-            />
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {isExpanded && effectiveExpandedFilesPinned && (
+              <aside
+                data-testid="files-rail-container"
+                aria-label="Repository files sidebar"
+                className="hidden md:flex w-64 shrink-0 h-full border-r border-subtle flex-col min-h-0 bg-chrome"
+              >
+                {renderFilesBrowser(true)}
+              </aside>
+            )}
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+              {fullFileError && (
+                <div
+                  data-testid="full-file-error-banner"
+                  role="alert"
+                  className="px-3 py-1.5 bg-warn-tint border-b border-warn-border text-[11px] text-warn flex items-center justify-between gap-2 shrink-0"
+                >
+                  <span className="truncate">{fullFileError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFullFileError(null)}
+                    aria-label="Dismiss full file error"
+                    className="text-warn hover:opacity-80 cursor-pointer shrink-0"
+                  >
+                    <X size={12} weight="bold" />
+                  </button>
+                </div>
+              )}
+              <CodeDisplay
+                chunk={selectedChunk}
+                onOpenConnectRepo={onOpenConnectRepo}
+                searchTerm={searchTerm}
+                onMatchCountChange={setMatchCount}
+                currentMatchIndex={currentMatchIndex}
+                hasActiveRepo={Boolean(activeRepoId)}
+                onToggleExplorer={onOpenFiles ?? (() => onChangeMode('files'))}
+                isFullFileMode={isFullFileMode}
+                fullFileContent={fullFileContent}
+                isLoadingFullFile={isLoadingFullFile}
+                highlightLine={
+                  targetLineRequest &&
+                  selectedChunk &&
+                  targetLineRequest.chunkId === selectedChunk.id
+                    ? targetLineRequest.line
+                    : null
+                }
+                highlightLineNonce={targetLineRequest?.nonce}
+              />
 
-            <ASTMetadataInspector
-              chunk={selectedChunk}
-              isOpen={isInspectorRefsOpen}
-              onClose={() => setIsInspectorRefsOpen(false)}
-              onSelectCall={handleSelectCall}
-              callers={selectedChunkCallers}
-              onSelectCaller={handleSelectCaller}
-              classMethods={selectedClassMethods}
-              subclasses={selectedChunkSubclasses}
-              localCallIdentifiers={localCallIdentifiers}
-              canGoBack={navHistory.length > 0}
-              onGoBack={handleNavBack}
-            />
-          </>
+              <ASTMetadataInspector
+                chunk={selectedChunk}
+                isOpen={isInspectorRefsOpen}
+                onClose={() => setIsInspectorRefsOpen(false)}
+                onSelectCall={handleSelectCall}
+                callers={selectedChunkCallers}
+                onSelectCaller={handleSelectCaller}
+                classMethods={selectedClassMethods}
+                subclasses={selectedChunkSubclasses}
+                localCallIdentifiers={localCallIdentifiers}
+                canGoBack={navHistory.length > 0}
+                onGoBack={handleNavBack}
+                githubMeta={activeRepo?.github_meta}
+                repoScopeId={activeGroup ? activeGroup.repoIds.join(',') : activeRepoId}
+                onSelectSimilarChunk={(sim) => {
+                  if (selectedChunk?.id && selectedChunk.id !== sim.id) {
+                    setNavHistory((prev) =>
+                      prev[prev.length - 1] === selectedChunk.id
+                        ? prev
+                        : [...prev.slice(-19), selectedChunk.id]
+                    );
+                  }
+                  if (onAddChunk) {
+                    onAddChunk(sim);
+                  } else {
+                    onSelectChunk(sim.id);
+                  }
+                }}
+              />
+            </div>
+          </div>
         )}
       </div>
     </div>

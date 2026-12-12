@@ -139,7 +139,7 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
 
       expect(screen.getByText('No AST definition selected')).toBeInTheDocument();
       expect(
-        screen.getByText(/Select a source file or symbol from the Files rail/i)
+        screen.getByText(/Select a source file or symbol from the Files tab/i)
       ).toBeInTheDocument();
 
       const btn = screen.getByTestId('empty-state-open-explorer-btn');
@@ -260,7 +260,7 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
 
       const briefing = screen.getByTestId('studio-empty-briefing');
       expect(briefing).toBeInTheDocument();
-      expect(briefing).toHaveTextContent('CodeSeek AI');
+      expect(briefing).toHaveTextContent('CodeSeek');
       expect(screen.getByTestId('briefing-connect-repo-btn')).toBeInTheDocument();
     });
   });

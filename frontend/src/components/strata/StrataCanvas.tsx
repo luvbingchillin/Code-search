@@ -1141,10 +1141,23 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     [getCachedCanvasRect, raycaster, mouseCoords]
   );
 
-  const handlePointerDown = useCallback(
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    canvasRectRef.current = null;
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+  }, []);
+
+  const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (e.button !== 0) return;
-      canvasRectRef.current = null;
+      if (e.button !== 0 || !pointerDownPosRef.current) return;
+      const down = pointerDownPosRef.current;
+      pointerDownPosRef.current = null;
+      // Ignore orbit drag gestures (> 6px pointer travel) so dragging never accidentally selects a building
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) {
+        return;
+      }
       const picked = pickNodeAtPointer(e.clientX, e.clientY);
       if (picked && onSelectNode) {
         onSelectNode(picked.node.id);
@@ -1288,7 +1301,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         <div className="flex items-center gap-2 mb-2">
           <div className="w-2.5 h-2.5 rounded-full bg-accent animate-pulse" />
           <span className="font-mono text-xs uppercase tracking-wider text-accent font-semibold">
-            3D Strata Canvas (Headless Mode)
+            Code Map Canvas (Headless Mode)
           </span>
         </div>
 
@@ -1400,6 +1413,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         className="w-full h-full block outline-none"

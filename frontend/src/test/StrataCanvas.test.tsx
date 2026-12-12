@@ -30,7 +30,7 @@ describe('StrataCanvas Component Suite', () => {
   it('displays architectural tiers and node counts', () => {
     render(<StrataCanvas graphData={graphData} />);
 
-    expect(screen.getByText(/3D Strata Canvas/i)).toBeInTheDocument();
+    expect(screen.getByText(/Code Map Canvas/i)).toBeInTheDocument();
     expect(screen.getByText(/4 nodes · 3 caller-callee edges · 4 layered tiers/i)).toBeInTheDocument();
 
     expect(screen.getByText('Tier 0')).toBeInTheDocument();

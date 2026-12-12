@@ -600,8 +600,9 @@ describe('WebLLM Edge Inference & NemoIR Session Lifecycle Suite', () => {
 
       const progress = screen.getByTestId('studio-progress-status');
       expect(progress).toHaveTextContent('Synthesizing');
-      expect(progress).not.toHaveTextContent('calculate_relevance_score');
-      expect(screen.queryByTestId('studio-streaming-preview')).not.toBeInTheDocument();
+      expect(screen.getByTestId('live-streaming-preview')).toHaveTextContent(
+        'calculate_relevance_score'
+      );
     });
 
     it('streams tokens into ResearchFeed via useReActAgent and WebLLM', async () => {

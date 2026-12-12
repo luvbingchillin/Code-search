@@ -8,7 +8,6 @@ import { StudioShell } from './components/studio/StudioShell';
 import { ResearchFeed } from './components/studio/ResearchFeed';
 import { ResearchComposer, ResearchComposerSubmitOptions } from './components/studio/ResearchComposer';
 import { EvidenceInspector, invalidateStrataGraphCache } from './components/studio/EvidenceInspector';
-import { RepoFileTree } from './components/viewer/RepoFileTree';
 import { ConnectRepoModal } from './components/repo/ConnectRepoModal';
 import { ModelManagerModal } from './components/model/ModelManagerModal';
 
@@ -21,6 +20,8 @@ import {
   RepoGroup,
   RepositoryItem,
   SearchMatcherMode,
+  SearchScopeMode,
+  TurnTraceSnapshot,
 } from './types';
 import { apiClient } from './services/apiClient';
 import { getSlmShortLabel } from './utils/slmCatalog';
@@ -44,7 +45,7 @@ export interface AppProps {
 }
 
 export const App: React.FC<AppProps> = ({
-  autoConnectLastRepo = !isTestEnv,
+  autoConnectLastRepo = false,
   autoInitWebLLM = false,
 }) => {
   const [activeRepo, setActiveRepo] = React.useState<RepositoryItem | null>(null);
@@ -99,12 +100,17 @@ export const App: React.FC<AppProps> = ({
   const nemoIRRef = React.useRef(nemoIR);
   nemoIRRef.current = nemoIR;
 
-  const [isFilesOpen, setIsFilesOpen] = React.useState<boolean>(false);
   const [inspectorMode, setInspectorMode] = React.useState<InspectorMode>('closed');
+  const lastActiveCodeTabRef = React.useRef<Exclude<InspectorMode, 'closed'> | null>(null);
   const [isInspectorExpanded, setIsInspectorExpanded] = React.useState<boolean>(false);
+  const [isExpandedFilesPinned, setIsExpandedFilesPinned] = React.useState<boolean>(true);
   const [isTraceOpen, setIsTraceOpen] = React.useState<boolean>(false);
+  const [activeTraceSnapshot, setActiveTraceSnapshot] = React.useState<TurnTraceSnapshot | null>(null);
   const [composerMode, setComposerMode] = React.useState<'search' | 'chat'>('search');
   const [composerSearchMode, setComposerSearchMode] = React.useState<SearchMatcherMode>('hybrid');
+  const [composerScopeMode, setComposerScopeMode] = React.useState<SearchScopeMode>('active');
+  const [repoSwitchNonce, setRepoSwitchNonce] = React.useState<number>(0);
+  const [reconnectNonce, setReconnectNonce] = React.useState<number>(0);
   const [connectModalInitialTab, setConnectModalInitialTab] = React.useState<
     'existing' | 'groups' | 'add'
   >('existing');
@@ -133,43 +139,64 @@ export const App: React.FC<AppProps> = ({
     setIsModelManagerOpen(false);
   }, []);
 
-  const handleCloseFiles = React.useCallback(() => {
-    setIsFilesOpen(false);
-  }, []);
-
   const handleOpenFiles = React.useCallback(() => {
-    setIsFilesOpen(true);
+    lastActiveCodeTabRef.current = 'files';
+    setInspectorMode('files');
   }, []);
 
   const handleOpenAtlas = React.useCallback(() => {
+    lastActiveCodeTabRef.current = 'strata';
     setInspectorMode('strata');
     setIsInspectorExpanded(false);
   }, []);
 
-  const handleOpenTraceAudit = React.useCallback(() => {
+  const handleOpenTraceAudit = React.useCallback((snapshot?: TurnTraceSnapshot) => {
+    setActiveTraceSnapshot(snapshot ?? null);
     setIsTraceOpen(true);
   }, []);
 
   const handleCloseTraceAudit = React.useCallback(() => {
     setIsTraceOpen(false);
+    setActiveTraceSnapshot(null);
   }, []);
 
   const handleClearSession = React.useCallback(() => {
     agentRef.current.clearMessages?.();
     setIsTraceOpen(false);
+    setActiveTraceSnapshot(null);
   }, []);
 
   const handleSubmitQuery = React.useCallback(
     (query: string, options?: ResearchComposerSubmitOptions) => {
       void agentRef.current.submitQuery(query, {
         searchMode: options?.searchMode ?? composerSearchMode,
+        scopeMode: options?.scopeMode ?? composerScopeMode,
       });
     },
-    [composerSearchMode]
+    [composerSearchMode, composerScopeMode]
   );
 
   const handleLoadWebLLM = React.useCallback(() => {
     void webLLMRef.current.loadModel();
+  }, []);
+
+  const handleDisconnectRepo = React.useCallback(() => {
+    setActiveRepo(null);
+    setActiveGroup(null);
+    setTargetLineRequest(null);
+    setStrataFocusRequest(null);
+    setRepoSwitchNonce((n) => n + 1);
+    lastActiveCodeTabRef.current = null;
+    agentRef.current.setActiveChunks?.([]);
+    agentRef.current.resetRepoContext?.();
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(LAST_REPO_STORAGE_KEY);
+        window.localStorage.removeItem(LAST_GROUP_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
   }, []);
 
   const handleSelectRepo = React.useCallback(
@@ -185,67 +212,124 @@ export const App: React.FC<AppProps> = ({
         }
       }
       setActiveRepo(repo);
-      try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem(LAST_REPO_STORAGE_KEY, repo.id);
+      setTargetLineRequest(null);
+      setStrataFocusRequest(null);
+      setRepoSwitchNonce((n) => n + 1);
+      agentRef.current.resetRepoContext?.();
+      if (!options?.silent) {
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(LAST_REPO_STORAGE_KEY, repo.id);
+          }
+        } catch {
+          // Ignore storage restrictions
         }
-      } catch {
-        // Ignore storage restrictions
       }
       setHealthRefreshTrigger((prev) => prev + 1);
       try {
-        const chunks = await apiClient.getRepoChunks(repo.id, 3);
-        let loadedChunks = chunks;
-        if (chunks && chunks.length > 0) {
-          if (agent.setActiveChunks) {
-            agent.setActiveChunks(chunks);
-          }
-        } else {
-          try {
-            const fallback = await nemoIR.searchAstChunks('def ', { filePath: repo.path });
-            if (fallback && fallback.length > 0 && agent.setActiveChunks) {
-              agent.setActiveChunks(fallback);
-              loadedChunks = fallback;
-            }
-          } catch (fallbackErr) {
-            console.warn('Initial AST chunk search fallback encountered error:', fallbackErr);
-          }
-        }
+        const chunks = await apiClient.getRepoChunks(repo.id, 5);
+        const loadedChunks = Array.isArray(chunks) ? chunks : [];
+        // Unconditionally replace activeChunks so stale chunks from a previous repo never linger
+        agentRef.current.setActiveChunks?.(loadedChunks);
 
-        if (!options?.silent && agent.addMessage) {
-          const count = loadedChunks?.length ?? 0;
-          agent.addMessage({
-            id: `sys-${Date.now()}`,
-            role: 'assistant',
-            content: `### Connected Repository: **${repo.name}**\n\nActive codebase connected (${count} initial definitions loaded in viewer). You can now ask questions about this codebase or browse functions and classes using the Explorer.`,
+        const hasPriorConversation = agentRef.current.messages.some((m) => m.role === 'user');
+        if (!options?.silent && hasPriorConversation && agentRef.current.addMessage) {
+          agentRef.current.addMessage({
+            id: `repo-switch-${Date.now()}`,
+            role: 'system',
+            content: `Switched to **${repo.name}** (${loadedChunks.length} definitions loaded)`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             synthesisMode: 'system',
           });
         }
       } catch (err) {
         console.error('Failed to load repo chunks:', err);
+        agentRef.current.setActiveChunks?.([]);
       }
     },
-    [agent, nemoIR]
+    []
   );
 
   // Allow connecting a repository by ID (used by suggestion chips & auto-restore on mount)
   const handleConnectRepoById = React.useCallback(
-    async (repoId: string, options?: { silent?: boolean; keepGroup?: boolean }) => {
+    async (
+      repoId: string,
+      options?: { silent?: boolean; keepGroup?: boolean; allowFallback?: boolean }
+    ) => {
       const repos = await apiClient.getRepositories();
-      const target =
-        repos.find(
-          (r) =>
-            r.id.toLowerCase() === repoId.toLowerCase() ||
-            r.name.toLowerCase() === repoId.toLowerCase()
-        ) || repos[0];
+      const exactMatch = repos.find(
+        (r) =>
+          r.id.toLowerCase() === repoId.toLowerCase() ||
+          r.name.toLowerCase() === repoId.toLowerCase()
+      );
+      const target = exactMatch || (options?.allowFallback ? repos[0] : undefined);
       if (target) {
         await handleSelectRepo(target, options);
+      } else if (!options?.silent && agentRef.current.addMessage) {
+        agentRef.current.addMessage({
+          id: `sys-missing-${Date.now()}`,
+          role: 'assistant',
+          content: `### Repository Not Found: \`${repoId}\`\n\nNo indexed repository matched \`${repoId}\`. Open **Connect Repo** in the top bar to select or index a repository.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          synthesisMode: 'system',
+        });
       }
     },
     [handleSelectRepo]
   );
   connectRepoByIdRef.current = handleConnectRepoById;
+
+  const handleDeleteRepo = React.useCallback(async (repoId: string) => {
+    await apiClient.deleteRepository(repoId);
+    invalidateStrataGraphCache(repoId);
+    setHealthRefreshTrigger((prev) => prev + 1);
+
+    setRepoGroups((prev) => {
+      const pruned = prev
+        .map((g) => ({ ...g, repoIds: g.repoIds.filter((id) => id !== repoId) }))
+        .filter((g) => g.repoIds.length >= 2);
+      saveRepoGroups(pruned);
+      return pruned;
+    });
+
+    setActiveGroup((current) => {
+      if (!current || !current.repoIds.includes(repoId)) return current;
+      const remaining = current.repoIds.filter((id) => id !== repoId);
+      if (remaining.length < 2) {
+        try {
+          window.localStorage?.removeItem(LAST_GROUP_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        return null;
+      }
+      return { ...current, repoIds: remaining };
+    });
+
+    setActiveRepo((current) => {
+      if (current?.id !== repoId) return current;
+      try {
+        window.localStorage?.removeItem(LAST_REPO_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      agentRef.current.setActiveChunks?.([]);
+      agentRef.current.resetRepoContext?.();
+      setRepoSwitchNonce((n) => n + 1);
+      return null;
+    });
+  }, []);
+
+  const handleExitGroup = React.useCallback(() => {
+    setActiveGroup(null);
+    try {
+      window.localStorage?.removeItem(LAST_GROUP_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    agentRef.current.resetRepoContext?.();
+    setRepoSwitchNonce((n) => n + 1);
+  }, []);
 
   const handleCreateGroup = React.useCallback((name: string, repoIds: string[]): RepoGroup => {
     const created = createRepoGroupRecord(name, repoIds);
@@ -289,23 +373,24 @@ export const App: React.FC<AppProps> = ({
         // Ignore storage restrictions
       }
       if (group.repoIds.length > 0) {
-        await handleConnectRepoById(group.repoIds[0], { silent: true, keepGroup: true }).catch(
-          () => {}
-        );
+        await handleConnectRepoById(group.repoIds[0], {
+          silent: true,
+          keepGroup: true,
+          allowFallback: false,
+        }).catch(() => {});
       }
-      if (!options?.silent && agent.addMessage) {
-        agent.addMessage({
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: `### Active Repository Group: **${group.name}**\n\nSearching across **${group.repoIds.length} repositories** (${group.repoIds
-            .map((id) => `\`${id}\``)
-            .join(', ')}). Use the member switcher in the Files rail to browse individual repository trees or 3D Strata.`,
+      const hasPriorConversation = agentRef.current.messages.some((m) => m.role === 'user');
+      if (!options?.silent && hasPriorConversation && agentRef.current.addMessage) {
+        agentRef.current.addMessage({
+          id: `repo-switch-group-${Date.now()}`,
+          role: 'system',
+          content: `Switched to group **${group.name}** (${group.repoIds.length} repositories)`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           synthesisMode: 'system',
         });
       }
     },
-    [agent, handleConnectRepoById]
+    [handleConnectRepoById]
   );
 
   // Auto-connect to the last active group or repository stored in localStorage
@@ -331,9 +416,14 @@ export const App: React.FC<AppProps> = ({
         return;
       }
     }
-    handleConnectRepoById(savedRepoId || 'requests', { silent: true }).catch(() => {
-      // Backend may be offline on initial load; user can connect manually once started
-    });
+    if (savedRepoId) {
+      handleConnectRepoById(savedRepoId, {
+        silent: true,
+        allowFallback: false,
+      }).catch(() => {
+        // Backend may be offline on initial load; user can connect manually once started
+      });
+    }
   }, [autoConnectLastRepo, handleConnectRepoById, handleSelectGroup, repoGroups]);
 
   const triggerStrataFocus = React.useCallback((chunkId: string) => {
@@ -346,6 +436,7 @@ export const App: React.FC<AppProps> = ({
   const handleSelectChunk = React.useCallback(
     async (chunkId: string, lineNumber?: number) => {
       if (lineNumber !== undefined) {
+        lastActiveCodeTabRef.current = 'source';
         setInspectorMode('source');
         setTargetLineRequest((prev) => ({
           chunkId,
@@ -353,7 +444,11 @@ export const App: React.FC<AppProps> = ({
           nonce: (prev?.nonce ?? 0) + 1,
         }));
       } else {
-        setInspectorMode((prev) => (prev === 'closed' ? 'source' : prev));
+        setInspectorMode((prev) => {
+          const next = prev === 'closed' || prev === 'files' ? 'source' : prev;
+          lastActiveCodeTabRef.current = next;
+          return next;
+        });
       }
 
       // 1. Direct match in activeChunks
@@ -361,6 +456,15 @@ export const App: React.FC<AppProps> = ({
       if (directMatch) {
         agent.setSelectedChunkId(chunkId);
         triggerStrataFocus(chunkId);
+        return;
+      }
+
+      // 1b. Historical session chunk cache (earlier turns in the same session)
+      const cachedHistorical = agent.chunkCacheById?.[chunkId];
+      if (cachedHistorical) {
+        agent.setActiveChunks?.([...agent.activeChunks, cachedHistorical]);
+        agent.setSelectedChunkId(cachedHistorical.id);
+        triggerStrataFocus(cachedHistorical.id);
         return;
       }
 
@@ -408,8 +512,20 @@ export const App: React.FC<AppProps> = ({
     [agent, triggerStrataFocus]
   );
 
-  const handleToggleFiles = React.useCallback(() => {
-    setIsFilesOpen((prev) => !prev);
+  const handleToggleCodePanel = React.useCallback(() => {
+    setInspectorMode((prev) => {
+      if (prev !== 'closed') {
+        setIsInspectorExpanded(false);
+        return 'closed';
+      }
+      const hasSelectedSymbol = Boolean(
+        agentRef.current.selectedChunkId || agentRef.current.activeChunks.length > 0
+      );
+      const nextMode: Exclude<InspectorMode, 'closed'> =
+        lastActiveCodeTabRef.current ?? (hasSelectedSymbol ? 'source' : 'files');
+      lastActiveCodeTabRef.current = nextMode;
+      return nextMode;
+    });
   }, []);
 
   const handleSelectInspectorMode = React.useCallback((mode: Exclude<InspectorMode, 'closed'>) => {
@@ -418,6 +534,7 @@ export const App: React.FC<AppProps> = ({
         setIsInspectorExpanded(false);
         return 'closed';
       }
+      lastActiveCodeTabRef.current = mode;
       return mode;
     });
   }, []);
@@ -431,9 +548,14 @@ export const App: React.FC<AppProps> = ({
     setIsInspectorExpanded((prev) => !prev);
   }, []);
 
+  const handleToggleExpandedFiles = React.useCallback(() => {
+    setIsExpandedFilesPinned((prev) => !prev);
+  }, []);
+
   const handleSelectTreeSymbol = React.useCallback(
     async (symbol: FileSymbolNode) => {
-      setInspectorMode((prev) => (prev === 'closed' ? 'source' : prev));
+      lastActiveCodeTabRef.current = 'source';
+      setInspectorMode('source');
       const existing = agent.activeChunks.find(
         (c) => c.id === symbol.id || c.identifier === symbol.identifier
       );
@@ -564,30 +686,26 @@ export const App: React.FC<AppProps> = ({
   );
 
   const handleChangeInspectorMode = React.useCallback((mode: Exclude<InspectorMode, 'closed'>) => {
+    lastActiveCodeTabRef.current = mode;
     setInspectorMode(mode);
   }, []);
 
   const handleRepoIndexed = React.useCallback(
-    async (stats: { repoId?: string; repoPath: string }) => {
+    (stats: { repoId?: string; repoPath: string }) => {
       invalidateStrataGraphCache(stats.repoId);
       setHealthRefreshTrigger((prev) => prev + 1);
-      try {
-        const initialFound = await nemoIR.searchAstChunks('def ', { filePath: stats.repoPath });
-        if (initialFound && initialFound.length > 0 && agent.setActiveChunks) {
-          agent.setActiveChunks(initialFound);
-        }
-      } catch {
-        // ignore
-      }
     },
-    [agent, nemoIR]
+    []
   );
 
   // Scope 3D Strata highlights to the most recent assistant message with citations
-  // so earlier queries don't permanently highlight unrelated nodes across the architecture.
+  // after the last repo switch so switching repos never highlights stale nodes.
   const citedChunkIds = React.useMemo(() => {
     for (let i = agent.messages.length - 1; i >= 0; i--) {
       const msg = agent.messages[i];
+      if (msg.role === 'system' && msg.id.startsWith('repo-switch-')) {
+        break;
+      }
       if (msg.role === 'assistant' && msg.citedChunks && msg.citedChunks.length > 0) {
         return [...msg.citedChunks];
       }
@@ -603,9 +721,13 @@ export const App: React.FC<AppProps> = ({
   const traceAvailable =
     (agent.timeline?.length ?? 0) > 0 || Boolean(agent.traceBytes) || Boolean(nemoIR.provenance);
 
-  // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses prompt, Cmd/Ctrl+\ toggles Files, Cmd/Ctrl+E toggles Inspector
+  // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses prompt, Cmd/Ctrl+\ opens Files (or toggles expanded Files sidebar), Cmd/Ctrl+E toggles Code panel
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Do not hijack keyboard focus or toggle drawers while any modal dialog is open
+      if (isConnectRepoOpen || isModelManagerOpen || isTraceOpen) {
+        return;
+      }
       const isCtrlOrMeta = e.metaKey || e.ctrlKey;
 
       if (isCtrlOrMeta && e.key.toLowerCase() === 'k') {
@@ -617,14 +739,21 @@ export const App: React.FC<AppProps> = ({
         }, 50);
       } else if (isCtrlOrMeta && e.key === '\\') {
         e.preventDefault();
-        setIsFilesOpen((prev) => !prev);
+        if (inspectorMode === 'source' && isInspectorExpanded) {
+          setIsExpandedFilesPinned((prev) => !prev);
+        } else {
+          setInspectorMode((prev) => {
+            if (prev === 'files') {
+              setIsInspectorExpanded(false);
+              return 'closed';
+            }
+            lastActiveCodeTabRef.current = 'files';
+            return 'files';
+          });
+        }
       } else if (isCtrlOrMeta && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        setInspectorMode((prev) => {
-          if (prev === 'closed') return 'source';
-          setIsInspectorExpanded(false);
-          return 'closed';
-        });
+        handleToggleCodePanel();
       } else if (
         e.key === '/' &&
         document.activeElement?.tagName !== 'TEXTAREA' &&
@@ -636,13 +765,20 @@ export const App: React.FC<AppProps> = ({
           const textarea = document.querySelector<HTMLTextAreaElement>('[data-testid="chat-input-textarea"]');
           textarea?.focus();
         }, 50);
-      } else if (e.key === 'Escape' && isInspectorExpanded && !isTraceOpen && !isConnectRepoOpen && !isModelManagerOpen) {
+      } else if (e.key === 'Escape' && isInspectorExpanded) {
         setIsInspectorExpanded(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isInspectorExpanded, isTraceOpen, isConnectRepoOpen, isModelManagerOpen]);
+  }, [
+    isInspectorExpanded,
+    inspectorMode,
+    handleToggleCodePanel,
+    isTraceOpen,
+    isConnectRepoOpen,
+    isModelManagerOpen,
+  ]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-canvas text-ink overflow-hidden select-text font-sans">
@@ -654,14 +790,14 @@ export const App: React.FC<AppProps> = ({
         activeGroup={activeGroup}
         healthRefreshTrigger={healthRefreshTrigger}
         onBackendHealthChange={handleBackendHealthChange}
-        isFilesOpen={isFilesOpen}
-        onToggleFiles={handleToggleFiles}
         inspectorMode={inspectorMode}
+        onToggleCodePanel={handleToggleCodePanel}
         onSelectInspectorMode={handleSelectInspectorMode}
         hasConversation={agent.messages.length > 0}
         onClearSession={handleClearSession}
         onOpenConnectRepo={handleOpenConnectRepo}
         onOpenModelManager={handleOpenModelManager}
+        onQuickLoadWebLLM={handleLoadWebLLM}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -698,7 +834,24 @@ export const App: React.FC<AppProps> = ({
           <button
             type="button"
             data-testid="retry-backend-btn"
-            onClick={() => setHealthRefreshTrigger((t) => t + 1)}
+            onClick={() => {
+              setHealthRefreshTrigger((t) => t + 1);
+              setReconnectNonce((n) => n + 1);
+              if (!activeRepo && !activeGroup && autoConnectLastRepo) {
+                let savedRepoId: string | null = null;
+                try {
+                  savedRepoId = window.localStorage?.getItem(LAST_REPO_STORAGE_KEY) ?? null;
+                } catch {
+                  // ignore
+                }
+                if (savedRepoId) {
+                  void handleConnectRepoById(savedRepoId, {
+                    silent: true,
+                    allowFallback: false,
+                  }).catch(() => {});
+                }
+              }
+            }}
             className="px-2.5 py-1 rounded-md bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-medium text-[11px] cursor-pointer transition-colors shrink-0 emil-press"
           >
             Retry Connection
@@ -707,68 +860,16 @@ export const App: React.FC<AppProps> = ({
       )}
 
       <StudioShell
-        isFilesOpen={isFilesOpen}
-        onCloseFiles={handleCloseFiles}
         inspectorMode={inspectorMode}
         isInspectorExpanded={isInspectorExpanded}
+        onOpenCodePanel={handleToggleCodePanel}
         onSelectInspectorMode={handleSelectInspectorMode}
-        onToggleFiles={handleToggleFiles}
-        filesRail={
-          <div className="h-full flex flex-col min-h-0">
-            {activeGroup && activeGroup.repoIds.length > 1 && (
-              <div
-                data-testid="group-member-switcher"
-                className="px-2.5 py-2 bg-chrome border-b border-subtle space-y-1.5 shrink-0"
-              >
-                <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted">
-                  <span className="truncate">Group: {activeGroup.name}</span>
-                  <button
-                    type="button"
-                    onClick={handleOpenRepoGroups}
-                    className="text-accent hover:text-accent-strong cursor-pointer shrink-0"
-                  >
-                    Edit
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {activeGroup.repoIds.map((memberId) => {
-                    const isMemberSelected = activeRepo?.id === memberId;
-                    return (
-                      <button
-                        key={memberId}
-                        type="button"
-                        data-testid={`group-member-btn-${memberId}`}
-                        onClick={() =>
-                          void handleConnectRepoById(memberId, { silent: true, keepGroup: true })
-                        }
-                        className={`px-2 py-0.5 rounded text-[10.5px] font-mono transition-colors cursor-pointer ${
-                          isMemberSelected
-                            ? 'bg-accent-tint text-accent border border-accent-border'
-                            : 'bg-panel text-ink-muted hover:text-ink border border-subtle'
-                        }`}
-                      >
-                        {memberId}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            <div className="flex-1 min-h-0">
-              <RepoFileTree
-                repoId={activeRepo?.id ?? null}
-                activeChunkId={agent.selectedChunkId}
-                onSelectSymbol={handleSelectTreeSymbolProp}
-                onClose={handleCloseFiles}
-              />
-            </div>
-          </div>
-        }
         researchCanvas={
           <div className="flex-1 min-h-0 flex flex-col bg-canvas">
             <ResearchFeed
               messages={agent.messages}
               chunks={agent.activeChunks}
+              chunkCacheById={agent.chunkCacheById}
               status={agent.agentStatus}
               streamingTokens={agent.streamingTokens}
               activeRepo={activeRepo}
@@ -781,6 +882,7 @@ export const App: React.FC<AppProps> = ({
               onSelectPrompt={handleSubmitQuery}
               onCancel={agent.cancelQuery}
               onOpenConnectRepo={handleOpenConnectRepo}
+              onDisconnectRepo={handleDisconnectRepo}
               onOpenFiles={handleOpenFiles}
               onOpenAtlas={handleOpenAtlas}
               onLoadWebLLM={handleLoadWebLLM}
@@ -801,6 +903,8 @@ export const App: React.FC<AppProps> = ({
               onModeChange={setComposerMode}
               searchMode={composerSearchMode}
               onSearchModeChange={setComposerSearchMode}
+              scopeMode={composerScopeMode}
+              onScopeModeChange={setComposerScopeMode}
             />
           </div>
         }
@@ -816,14 +920,24 @@ export const App: React.FC<AppProps> = ({
               selectedChunkId={agent.selectedChunkId}
               onSelectChunk={handleSelectChunkDirect}
               onSelectCall={handleSelectCall}
+              onSelectTreeSymbol={handleSelectTreeSymbolProp}
               onOpenConnectRepo={handleOpenConnectRepo}
               onOpenFiles={handleOpenFiles}
+              onOpenRepoGroups={handleOpenRepoGroups}
+              isExpandedFilesPinned={isExpandedFilesPinned}
+              onToggleExpandedFiles={handleToggleExpandedFiles}
               activeRepoId={activeRepo?.id}
+              activeRepo={activeRepo}
               activeGroup={activeGroup}
+              onSelectGroupMember={(memberId) =>
+                void handleConnectRepoById(memberId, { silent: true, keepGroup: true })
+              }
               onAddChunk={handleAddChunk}
               citedChunks={citedChunkIds}
               focusRequest={strataFocusRequest}
               targetLineRequest={targetLineRequest}
+              repoSwitchNonce={repoSwitchNonce}
+              reconnectNonce={reconnectNonce}
             />
           ) : null
         }
@@ -837,12 +951,14 @@ export const App: React.FC<AppProps> = ({
           initialTab={connectModalInitialTab}
           activeRepoId={activeRepo?.id}
           onSelectRepo={handleSelectRepo}
+          onDeleteRepo={handleDeleteRepo}
           onIndexed={handleRepoIndexed}
           groups={repoGroups}
           activeGroupId={activeGroup?.id ?? null}
           onCreateGroup={handleCreateGroup}
           onDeleteGroup={handleDeleteGroup}
           onSelectGroup={handleSelectGroup}
+          onExitGroup={handleExitGroup}
         />
       )}
 
@@ -861,9 +977,9 @@ export const App: React.FC<AppProps> = ({
           <LazyTraceAuditModal
             isOpen={isTraceOpen}
             onClose={handleCloseTraceAudit}
-            timeline={agent.timeline}
-            traceBytes={agent.traceBytes}
-            provenance={nemoIR.provenance}
+            timeline={activeTraceSnapshot?.timeline ?? agent.timeline}
+            traceBytes={activeTraceSnapshot?.traceBytes ?? agent.traceBytes}
+            provenance={activeTraceSnapshot?.provenance ?? nemoIR.provenance}
             onExportTrace={agent.exportTrace}
           />
         </React.Suspense>

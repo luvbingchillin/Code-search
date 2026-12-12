@@ -44,6 +44,8 @@ export interface ResearchComposerProps {
   onModeChange?: (mode: InputQueryMode) => void;
   searchMode?: SearchMatcherMode;
   onSearchModeChange?: (mode: SearchMatcherMode) => void;
+  scopeMode?: SearchScopeMode;
+  onScopeModeChange?: (scope: SearchScopeMode) => void;
 }
 
 interface SlashCommandItem {
@@ -97,12 +99,13 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
 
 const SEARCH_FILTER_CHIPS = [
   { label: 'repo:', snippet: 'repo:', desc: 'Filter to a specific repository' },
+  { label: 'repo:*', snippet: 'repo:* ', desc: 'Search across all indexed repositories' },
   { label: 'path:', snippet: 'path:', desc: 'Include matching file path' },
   { label: '-path:', snippet: '-path:', desc: 'Exclude matching file path' },
   { label: 'lang:', snippet: 'lang:', desc: 'Filter by language (py, ts, go)' },
   { label: 'type:', snippet: 'type:', desc: 'Filter by AST kind (class, fn)' },
   { label: '"exact"', snippet: '""', desc: 'Exact phrase match' },
-  { label: '/regex/', snippet: '//', desc: 'Regular expression match' },
+  { label: '/regex/', snippet: '//', desc: 'Regex match (combines with lang:/path:)' },
 ] as const;
 
 export const ResearchComposer: React.FC<ResearchComposerProps> = ({
@@ -120,10 +123,13 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
   onModeChange,
   searchMode: controlledSearchMode,
   onSearchModeChange,
+  scopeMode: controlledScopeMode,
+  onScopeModeChange,
 }) => {
   const [input, setInput] = useState('');
   const [internalMode, setInternalMode] = useState<InputQueryMode>('search');
   const [internalSearchMode, setInternalSearchMode] = useState<SearchMatcherMode>('hybrid');
+  const [internalScopeMode, setInternalScopeMode] = useState<SearchScopeMode>('active');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isSearchOptionsOpen, setIsSearchOptionsOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -147,6 +153,14 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       setInternalSearchMode(next);
     }
     onSearchModeChange?.(next);
+  };
+
+  const effectiveScopeMode = controlledScopeMode ?? internalScopeMode;
+  const setScopeMode = (next: SearchScopeMode) => {
+    if (controlledScopeMode === undefined) {
+      setInternalScopeMode(next);
+    }
+    onScopeModeChange?.(next);
   };
 
   const isBusy =
@@ -223,9 +237,11 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       ? rawTarget
       : formatCommandSubmission(rawTarget, effectiveMode);
     if (!formatted) return;
-    if (effectiveMode === 'search' && effectiveSearchMode !== 'hybrid') {
+    const isOverviewCmd = /^\/overview\b/i.test(formatted);
+    if (effectiveMode === 'search' && !isOverviewCmd && (effectiveSearchMode !== 'hybrid' || effectiveScopeMode === 'all')) {
       onSubmit(formatted, {
-        searchMode: effectiveSearchMode,
+        ...(effectiveSearchMode !== 'hybrid' ? { searchMode: effectiveSearchMode } : {}),
+        ...(effectiveScopeMode === 'all' ? { scopeMode: 'all' } : {}),
       });
     } else {
       onSubmit(formatted);
@@ -291,13 +307,16 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
   const placeholderText =
     effectiveMode === 'chat'
       ? 'Ask General Chat (local AI model, no repo lookup)...'
+      : effectiveScopeMode === 'all'
+      ? 'Search across all indexed repositories (type / for commands)...'
       : activeGroup
       ? `Search ${activeGroup.name} group (type / for commands)...`
       : hasActiveRepo || activeRepoName
       ? `Search ${activeRepoName || 'repository'} (type / for commands)...`
       : 'Connect a repository to search code, or switch to General mode...';
 
-  const hasNonDefaultSearchOptions = effectiveSearchMode !== 'hybrid' || Boolean(activeGroup);
+  const hasNonDefaultSearchOptions =
+    effectiveSearchMode !== 'hybrid' || effectiveScopeMode === 'all' || Boolean(activeGroup);
 
   return (
     <div className="w-full px-3 sm:px-6 pb-3 sm:pb-4 pt-2 shrink-0 bg-canvas border-t border-subtle/60">
@@ -417,6 +436,53 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                     {matcher}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Scope Row: Active Repo / Group vs All Repos */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-ink-secondary">Search Scope</span>
+                <span className="text-[10.5px] font-mono text-ink-muted">
+                  {effectiveScopeMode === 'all'
+                    ? 'Every indexed repository'
+                    : activeGroup
+                    ? `Group: ${activeGroup.name}`
+                    : activeRepoName || 'Active repository'}
+                </span>
+              </div>
+              <div
+                data-testid="search-scope-selector"
+                role="group"
+                aria-label="Search repository scope"
+                className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-canvas border border-subtle select-none"
+              >
+                <button
+                  type="button"
+                  data-testid="scope-pill-active"
+                  aria-pressed={effectiveScopeMode !== 'all'}
+                  onClick={() => setScopeMode('active')}
+                  className={`h-7 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
+                    effectiveScopeMode !== 'all'
+                      ? 'bg-accent-tint text-accent border border-accent-border font-semibold'
+                      : 'text-ink-muted hover:text-ink border border-transparent'
+                  }`}
+                >
+                  {activeGroup ? 'Active Group' : 'Active Repo'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="scope-pill-all"
+                  aria-pressed={effectiveScopeMode === 'all'}
+                  onClick={() => setScopeMode('all')}
+                  className={`h-7 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
+                    effectiveScopeMode === 'all'
+                      ? 'bg-accent-tint text-accent border border-accent-border font-semibold'
+                      : 'text-ink-muted hover:text-ink border border-transparent'
+                  }`}
+                >
+                  All Repos
+                </button>
               </div>
             </div>
 
@@ -549,6 +615,14 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                     {effectiveSearchMode !== 'hybrid' && (
                       <span className="px-1 rounded bg-warn-tint text-warn border border-warn-border font-mono text-[10px] capitalize">
                         {effectiveSearchMode}
+                      </span>
+                    )}
+                    {effectiveScopeMode === 'all' && (
+                      <span
+                        data-testid="options-all-repos-badge"
+                        className="px-1 rounded bg-accent-tint text-accent border border-accent-border font-mono text-[10px]"
+                      >
+                        All Repos
                       </span>
                     )}
                   </button>

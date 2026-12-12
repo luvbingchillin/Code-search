@@ -36,7 +36,11 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     await user.click(toggleBtn);
 
     await waitFor(() => {
-      expect(fullFileSpy).toHaveBeenCalledWith('requests', mockAstChunks[0].filePath);
+      expect(fullFileSpy).toHaveBeenCalledWith(
+        'requests',
+        mockAstChunks[0].filePath,
+        expect.objectContaining({ throwOnError: true })
+      );
     });
 
     await waitFor(() => {
@@ -111,7 +115,7 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     expect(handleSubmit).toHaveBeenCalledWith('/overview');
   });
 
-  it('generates dynamic starter prompts from manifest for custom repositories in RepoBriefing', () => {
+  it('keeps connected RepoBriefing minimal while exposing quick actions for custom repositories', () => {
     const manifest =
       'billing_engine is a Python codebase.\nCore Components:\n- InvoiceLedger: Tracks invoices.\n- PaymentGateway: Charges cards.';
     render(
@@ -133,12 +137,16 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
       />
     );
 
-    expect(screen.getByText('Give me an overview of billing_engine')).toBeInTheDocument();
-    expect(screen.getByText('Explain InvoiceLedger')).toBeInTheDocument();
-    expect(screen.getByText('Explain PaymentGateway')).toBeInTheDocument();
+    expect(screen.getByText('billing_engine')).toBeInTheDocument();
+    expect(screen.getByTestId('briefing-load-slm-btn')).toHaveTextContent('Load Qwen 1.5B');
+    expect(screen.getByTestId('briefing-open-atlas-btn')).toHaveTextContent('Explore Code Map');
+    expect(screen.getByTestId('briefing-overview-btn')).toHaveTextContent('Run /overview');
+    // No verbose manifest blurb or Core Components card dump in empty chat
+    expect(screen.queryByText(/billing_engine is a Python codebase/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('InvoiceLedger')).not.toBeInTheDocument();
   });
 
-  it('renders inline loading/thinking indicator without leaking raw streaming tokens during synthesis', () => {
+  it('renders live streaming token preview inside ResearchFeed during synthesis', () => {
     render(
       <ResearchFeed
         messages={[]}
@@ -162,8 +170,9 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     expect(progress).toBeInTheDocument();
     expect(progress).toHaveTextContent('Synthesizing');
     expect(progress).toHaveTextContent('Synthesizing response...');
-    expect(progress).not.toHaveTextContent('PreparedRequest via HTTPAdapter');
-    expect(screen.queryByTestId('studio-streaming-preview')).not.toBeInTheDocument();
+    expect(screen.getByTestId('live-streaming-preview')).toHaveTextContent(
+      'PreparedRequest via HTTPAdapter'
+    );
   });
 
   it('renders backticked active symbols in ResearchFeed as clickable inline-symbol buttons', async () => {

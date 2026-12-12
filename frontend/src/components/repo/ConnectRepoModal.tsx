@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  ArrowSquareOut,
   ArrowsClockwise,
   Check,
   CheckCircle,
@@ -13,13 +14,19 @@ import {
   Play,
   Plus,
   Stack,
+  Star,
   Trash,
   UploadSimple,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import { apiClient } from '../../services/apiClient';
-import { RepoGroup, RepositoryItem } from '../../types';
+import {
+  GitHubRepoMetadata,
+  GitHubSyncStatusResponse,
+  RepoGroup,
+  RepositoryItem,
+} from '../../types';
 import {
   createRepoGroupRecord,
   loadRepoGroups,
@@ -34,17 +41,44 @@ const SUPPORTED_UPLOAD_EXTENSIONS = new Set([
   '.tsx',
   '.js',
   '.jsx',
+  '.mjs',
+  '.cjs',
   '.go',
   '.rs',
   '.java',
+  '.kt',
+  '.cpp',
+  '.cc',
+  '.cxx',
+  '.h',
+  '.hpp',
+  '.c',
+  '.cs',
+  '.rb',
+  '.php',
   '.md',
+  '.mdx',
+  '.txt',
+  '.rst',
   '.yml',
   '.yaml',
   '.toml',
   '.json',
+  '.ini',
+  '.cfg',
   '.sql',
   '.sh',
+  '.bash',
+  '.zsh',
+  '.ps1',
+  '.css',
+  '.scss',
+  '.html',
+  '.xml',
 ]);
+
+const MAX_UPLOAD_FILES_CLIENT = 500;
+const MAX_UPLOAD_FILE_BYTES_WARN = 512 * 1024;
 
 const SPECIAL_UPLOAD_FILENAMES = new Set([
   'dockerfile',
@@ -67,6 +101,7 @@ interface ConnectRepoModalProps {
   onClose: () => void;
   activeRepoId?: string | null;
   onSelectRepo?: (repo: RepositoryItem) => void;
+  onDeleteRepo?: (repoId: string) => Promise<void> | void;
   onIndexed?: (stats: { files: number; chunks: number; time: number; repoPath: string; repoId?: string }) => void;
   initialTab?: 'existing' | 'groups' | 'add';
   groups?: RepoGroup[];
@@ -74,6 +109,7 @@ interface ConnectRepoModalProps {
   onCreateGroup?: (name: string, repoIds: string[]) => RepoGroup;
   onDeleteGroup?: (groupId: string) => void;
   onSelectGroup?: (group: RepoGroup) => void;
+  onExitGroup?: () => void;
 }
 
 export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
@@ -81,6 +117,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   onClose,
   activeRepoId,
   onSelectRepo,
+  onDeleteRepo,
   onIndexed,
   initialTab = 'existing',
   groups: controlledGroups,
@@ -88,12 +125,16 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   onCreateGroup,
   onDeleteGroup,
   onSelectGroup,
+  onExitGroup,
 }) => {
   const [activeTab, setActiveTab] = useState<'existing' | 'groups' | 'add'>(initialTab);
   const [internalGroups, setInternalGroups] = useState<RepoGroup[]>(() => loadRepoGroups());
   const [groupNameInput, setGroupNameInput] = useState<string>('');
   const [selectedGroupRepoIds, setSelectedGroupRepoIds] = useState<string[]>([]);
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
+  const [confirmDeleteRepoId, setConfirmDeleteRepoId] = useState<string | null>(null);
+  const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepositoryItem[]>([]);
   const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
 
@@ -103,6 +144,8 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     if (isOpen) {
       setActiveTab(initialTab);
       setConfirmDeleteGroupId(null);
+      setConfirmDeleteRepoId(null);
+      setStatusNotice(null);
     }
   }, [isOpen, initialTab]);
 
@@ -116,13 +159,26 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   const [repoPath, setRepoPath] = useState<string>('fixtures/requests');
   const [githubUrl, setGithubUrl] = useState<string>('');
   const [githubBranch, setGithubBranch] = useState<string>('');
+  // Live GitHub API discovery & upstream sync state
+  const [ghSearchQuery, setGhSearchQuery] = useState<string>('');
+  const [ghSearchLanguage, setGhSearchLanguage] = useState<string>('');
+  const [ghSearchResults, setGhSearchResults] = useState<GitHubRepoMetadata[]>([]);
+  const [isSearchingGitHub, setIsSearchingGitHub] = useState<boolean>(false);
+  const [ghSearchError, setGhSearchError] = useState<string | null>(null);
+  const [ghSyncByRepoId, setGhSyncByRepoId] = useState<
+    Record<string, GitHubSyncStatusResponse | 'checking'>
+  >({});
   const [isIndexing, setIsIndexing] = useState<boolean>(false);
+  const [indexingElapsedSec, setIndexingElapsedSec] = useState<number>(0);
   const [indexingRepoId, setIndexingRepoId] = useState<string | null>(null);
+  const indexAbortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pickedFolderInfo, setPickedFolderInfo] = useState<{
     name: string;
     fileCount: number;
     pyCount: number;
+    oversizedCount?: number;
+    exceedsMaxFiles?: boolean;
   } | null>(null);
   const [pickedPythonFiles, setPickedPythonFiles] = useState<File[]>([]);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -132,6 +188,24 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     time: number;
     repoName?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isIndexing) {
+      setIndexingElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setIndexingElapsedSec(Math.max(1, Math.round((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isIndexing]);
+
+  useEffect(() => {
+    return () => {
+      indexAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -186,9 +260,47 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         return !isHiddenOrEnv && isSupportedSourceFile(f.name);
       });
 
+      const oversizedCount = pyFiles.filter((f) => f.size > MAX_UPLOAD_FILE_BYTES_WARN).length;
+      const exceedsMaxFiles = pyFiles.length > MAX_UPLOAD_FILES_CLIENT;
+
       setPickedPythonFiles(pyFiles);
       setRepoPath(folderName);
-      setPickedFolderInfo({ name: folderName, fileCount: fileArr.length, pyCount: pyFiles.length });
+      setPickedFolderInfo({
+        name: folderName,
+        fileCount: fileArr.length,
+        pyCount: pyFiles.length,
+        oversizedCount,
+        exceedsMaxFiles,
+      });
+    }
+  };
+
+  const handleCancelIndexing = () => {
+    indexAbortRef.current?.abort(new DOMException('Indexing cancelled by user', 'AbortError'));
+    indexAbortRef.current = null;
+    setIsIndexing(false);
+    setIndexingRepoId(null);
+    setStatusNotice('Indexing cancelled.');
+  };
+
+  const handleDeleteRepoClick = async (repo: RepositoryItem) => {
+    setConfirmDeleteRepoId(null);
+    setDeletingRepoId(repo.id);
+    setError(null);
+    setStatusNotice(null);
+    try {
+      if (onDeleteRepo) {
+        await onDeleteRepo(repo.id);
+      } else {
+        await apiClient.deleteRepository(repo.id);
+      }
+      setRepos((prev) => prev.filter((r) => r.id !== repo.id));
+      setSelectedGroupRepoIds((prev) => prev.filter((id) => id !== repo.id));
+      setStatusNotice(`Removed repository "${repo.name}" from index.`);
+    } catch (err: any) {
+      setError(err?.message || `Failed to delete repository "${repo.name}".`);
+    } finally {
+      setDeletingRepoId(null);
     }
   };
 
@@ -242,16 +354,24 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   };
 
   const handleIndex = async (targetPath?: string) => {
-    const shouldUploadPicked = !targetPath && pickedPythonFiles.length > 0 && pickedFolderInfo?.name === repoPath.trim();
+    const isPickedFolderMatch = !targetPath && pickedFolderInfo?.name === repoPath.trim();
+    if (isPickedFolderMatch && pickedFolderInfo && pickedFolderInfo.pyCount === 0) {
+      setError('No supported source or documentation files were found in the selected folder.');
+      return;
+    }
+    const shouldUploadPicked = isPickedFolderMatch && pickedPythonFiles.length > 0;
     const pathToIndex = (targetPath || repoPath).trim();
     if (!pathToIndex) {
       setError('Please provide a repository directory path.');
       return;
     }
 
+    const ac = new AbortController();
+    indexAbortRef.current = ac;
     setIsIndexing(true);
     setIndexingRepoId(targetPath || null);
     setError(null);
+    setStatusNotice(null);
     setSuccessStats(null);
 
     try {
@@ -260,54 +380,133 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
       const effectiveRepoName = pathToIndex.split(/[\\/]/).pop() || pathToIndex;
 
       if (shouldUploadPicked) {
+        const uploadBatch = pickedPythonFiles
+          .filter((f) => f.size <= 1_000_000)
+          .slice(0, MAX_UPLOAD_FILES_CLIENT);
         const payloads = await Promise.all(
-          pickedPythonFiles.map(async (file) => ({
+          uploadBatch.map(async (file) => ({
             path: file.webkitRelativePath || file.name,
             content: await file.text(),
           }))
         );
-        resp = await apiClient.indexUploadedFiles(effectiveRepoName, payloads);
+        resp = await apiClient.indexUploadedFiles(effectiveRepoName, payloads, {
+          signal: ac.signal,
+        });
         effectiveRepoPath = resp.repo_path || effectiveRepoPath;
       } else {
-        resp = await apiClient.indexRepository(pathToIndex, { includeAllLanguages: true });
+        resp = await apiClient.indexRepository(pathToIndex, {
+          includeAllLanguages: true,
+          forceReindex: Boolean(targetPath),
+          signal: ac.signal,
+        });
         effectiveRepoPath = resp.repo_path || pathToIndex;
       }
 
       await finalizeIndexedRepo(resp, effectiveRepoPath, effectiveRepoName);
+      if (targetPath) {
+        setStatusNotice(
+          `Re-indexed "${effectiveRepoName}" (${resp.extracted_chunks} definitions across ${resp.indexed_files} files).`
+        );
+      }
     } catch (err: any) {
-      setError(err?.message || 'Failed to index repository. Please verify the folder path.');
+      if (ac.signal.aborted || err?.name === 'AbortError') {
+        setStatusNotice('Indexing cancelled.');
+      } else {
+        setError(err?.message || 'Failed to index repository. Please verify the folder path.');
+      }
     } finally {
+      if (indexAbortRef.current === ac) {
+        indexAbortRef.current = null;
+      }
       setIsIndexing(false);
       setIndexingRepoId(null);
     }
   };
 
-  const handleGitHubIndex = async () => {
-    const urlToClone = githubUrl.trim();
+  const handleGitHubIndex = async (overrideUrl?: string, overrideBranch?: string) => {
+    const urlToClone = (overrideUrl ?? githubUrl).trim();
+    const branchToClone = (overrideBranch ?? githubBranch).trim() || undefined;
     if (!urlToClone) {
       setError('Please enter a public GitHub repository URL or owner/repo slug.');
       return;
     }
 
+    const ac = new AbortController();
+    indexAbortRef.current = ac;
     setIsIndexing(true);
     setError(null);
+    setStatusNotice(null);
     setSuccessStats(null);
 
     try {
       const resp = await apiClient.indexGitHubRepo(
         urlToClone,
-        githubBranch.trim() || undefined
+        branchToClone,
+        { signal: ac.signal }
       );
       const effectiveRepoPath = resp.repo_path || urlToClone;
       const repoLabel = resp.repo_id?.replace('__', '/') || urlToClone;
       await finalizeIndexedRepo(resp, effectiveRepoPath, repoLabel);
+      if (resp.repo_id) {
+        setGhSyncByRepoId((prev) => {
+          const next = { ...prev };
+          delete next[resp.repo_id!];
+          return next;
+        });
+      }
+      if (overrideUrl) {
+        setStatusNotice(`Synced & indexed "${repoLabel}" (${resp.extracted_chunks} definitions).`);
+      }
     } catch (err: any) {
-      setError(
-        err?.message ||
-          'Failed to clone & index GitHub repository. Ensure git is installed and URL is public.'
-      );
+      if (ac.signal.aborted || err?.name === 'AbortError') {
+        setStatusNotice('GitHub clone & index cancelled.');
+      } else {
+        setError(
+          err?.message ||
+            'Failed to clone & index GitHub repository. Ensure git is installed and URL is public.'
+        );
+      }
     } finally {
+      if (indexAbortRef.current === ac) {
+        indexAbortRef.current = null;
+      }
       setIsIndexing(false);
+    }
+  };
+
+  const handleGitHubDiscoverySearch = async (overrideLang?: string) => {
+    const q = ghSearchQuery.trim();
+    if (!q) return;
+    const lang = overrideLang !== undefined ? overrideLang : ghSearchLanguage;
+    setIsSearchingGitHub(true);
+    setGhSearchError(null);
+    try {
+      const resp = await apiClient.searchGitHubRepos(q, {
+        ...(lang ? { language: lang } : {}),
+        perPage: 6,
+      });
+      setGhSearchResults(resp.items || []);
+    } catch (err: any) {
+      setGhSearchResults([]);
+      setGhSearchError(err?.message || 'GitHub repository search failed.');
+    } finally {
+      setIsSearchingGitHub(false);
+    }
+  };
+
+  const handleCheckGitHubUpdates = async (repo: RepositoryItem) => {
+    setGhSyncByRepoId((prev) => ({ ...prev, [repo.id]: 'checking' }));
+    setError(null);
+    try {
+      const status = await apiClient.getRepoGitHubStatus(repo.id);
+      setGhSyncByRepoId((prev) => ({ ...prev, [repo.id]: status }));
+    } catch (err: any) {
+      setGhSyncByRepoId((prev) => {
+        const next = { ...prev };
+        delete next[repo.id];
+        return next;
+      });
+      setError(err?.message || `Failed to check GitHub updates for "${repo.name}".`);
     }
   };
 
@@ -514,6 +713,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               <input
                 type="text"
                 data-testid="search-repos-input"
+                data-autofocus="true"
                 aria-label="Filter repositories by name or path"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -521,6 +721,26 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                 className="w-full bg-canvas border border-subtle rounded-lg pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
               />
             </div>
+
+            {error && (
+              <div
+                data-testid="existing-repos-error-banner"
+                className="p-2.5 rounded-lg bg-danger-tint border border-danger-border flex items-center gap-2 text-xs text-danger"
+              >
+                <WarningCircle size={15} weight="duotone" className="shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {statusNotice && !error && (
+              <div
+                data-testid="existing-repos-status-banner"
+                className="p-2.5 rounded-lg bg-ok-tint border border-ok-border flex items-center gap-2 text-xs text-ok"
+              >
+                <CheckCircle size={15} weight="duotone" className="shrink-0" />
+                <span>{statusNotice}</span>
+              </div>
+            )}
 
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
               {isLoadingRepos ? (
@@ -609,7 +829,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                               {repo.description}
                             </p>
                           )}
-                          <div className="flex items-center gap-3 mt-1.5 text-[10px] text-ink-muted font-mono tabular-nums">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[10px] text-ink-muted font-mono tabular-nums">
                             <span className="flex items-center gap-1">
                               <FileCode size={12} weight="regular" />
                               <span>
@@ -620,16 +840,123 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                             {(repo.filesCount ?? repo.files_count) !== undefined && (
                               <span>• {repo.filesCount ?? repo.files_count} files</span>
                             )}
+                            {repo.github_meta && (
+                              <>
+                                {repo.github_meta.stars > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-warn">
+                                    <Star size={11} weight="fill" />
+                                    <span>{repo.github_meta.stars.toLocaleString()}</span>
+                                  </span>
+                                )}
+                                {repo.github_meta.language && (
+                                  <span>• {repo.github_meta.language}</span>
+                                )}
+                                {repo.github_meta.indexed_commit_sha && (
+                                  <span title={`Indexed commit ${repo.github_meta.indexed_commit_sha}`}>
+                                    • @{repo.github_meta.indexed_commit_sha.slice(0, 7)}
+                                  </span>
+                                )}
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                        {repo.github_meta && (() => {
+                          const syncState = ghSyncByRepoId[repo.id];
+                          if (syncState === 'checking') {
+                            return (
+                              <span className="px-2 py-1.5 rounded-lg bg-panel border border-subtle text-[11px] font-mono text-ink-muted inline-flex items-center gap-1">
+                                <CircleNotch size={12} weight="bold" className="animate-spin text-accent" />
+                                <span>Checking…</span>
+                              </span>
+                            );
+                          }
+                          if (syncState && syncState.is_outdated) {
+                            return (
+                              <button
+                                type="button"
+                                data-testid={`sync-github-repo-btn-${repo.id}`}
+                                disabled={isIndexing}
+                                onClick={() =>
+                                  void handleGitHubIndex(
+                                    repo.github_meta!.html_url,
+                                    repo.github_meta!.default_branch
+                                  )
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-warn-tint hover:bg-warn-solid text-warn hover:text-on-solid border border-warn-border text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                                title={`Upstream HEAD ${syncState.latest_sha?.slice(0, 7)} has new commits. Click to re-clone & sync.`}
+                              >
+                                <ArrowsClockwise size={13} weight="bold" />
+                                <span>Sync</span>
+                              </button>
+                            );
+                          }
+                          if (syncState && !syncState.is_outdated) {
+                            return (
+                              <span
+                                data-testid={`github-up-to-date-${repo.id}`}
+                                className="px-2 py-1 rounded-lg bg-ok-tint border border-ok-border text-ok text-[11px] font-mono inline-flex items-center gap-1"
+                              >
+                                <Check size={11} weight="bold" />
+                                <span>Up to date</span>
+                              </span>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              data-testid={`check-github-updates-btn-${repo.id}`}
+                              disabled={isIndexing}
+                              onClick={() => void handleCheckGitHubUpdates(repo)}
+                              className="px-2 py-1.5 rounded-lg bg-panel hover:bg-elevated border border-subtle text-ink-secondary hover:text-ink text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                              title="Check GitHub API for newer upstream commits"
+                            >
+                              <GitBranch size={12} weight="regular" />
+                              <span>Check Updates</span>
+                            </button>
+                          );
+                        })()}
+                        {confirmDeleteRepoId === repo.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              data-testid={`confirm-delete-repo-btn-${repo.id}`}
+                              onClick={() => handleDeleteRepoClick(repo)}
+                              disabled={deletingRepoId === repo.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-danger-solid hover:bg-danger-solid-hover text-on-solid text-xs font-medium cursor-pointer disabled:opacity-50"
+                            >
+                              {deletingRepoId === repo.id ? 'Removing...' : 'Confirm Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRepoId(null)}
+                              aria-label="Cancel repository deletion"
+                              className="w-7 h-7 rounded-lg bg-panel hover:bg-elevated border border-subtle text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer"
+                            >
+                              <X size={13} weight="bold" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`delete-repo-btn-${repo.id}`}
+                            onClick={() => setConfirmDeleteRepoId(repo.id)}
+                            disabled={isIndexing || deletingRepoId === repo.id}
+                            aria-label={`Delete repository ${repo.name}`}
+                            title="Remove repository from index (external local folders are never deleted from disk)"
+                            className="w-8 h-8 rounded-lg bg-panel hover:bg-danger-tint border border-subtle hover:border-danger-border text-ink-muted hover:text-danger flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <Trash size={14} weight="regular" />
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           data-testid={`reindex-repo-btn-${repo.id}`}
                           onClick={() => handleIndex(repo.path)}
-                          disabled={isIndexing}
+                          disabled={isIndexing || deletingRepoId === repo.id}
                           className="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-elevated text-ink-secondary hover:text-ink text-xs font-medium transition-colors border border-subtle hover:border-strong flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 emil-press"
                           title="Re-scan and update code index"
                         >
@@ -674,9 +1001,24 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                 <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wider">
                   Saved Repository Groups ({effectiveGroups.length})
                 </span>
-                <span className="text-[11px] text-ink-muted">
-                  Group related repos for focused multi-repo search
-                </span>
+                <div className="flex items-center gap-2">
+                  {activeGroupId && onExitGroup && (
+                    <button
+                      type="button"
+                      data-testid="exit-group-btn"
+                      onClick={() => {
+                        onExitGroup();
+                        onClose();
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-panel hover:bg-elevated border border-subtle text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer transition-colors"
+                    >
+                      Exit Active Group
+                    </button>
+                  )}
+                  <span className="text-[11px] text-ink-muted">
+                    Group related repos for focused multi-repo search
+                  </span>
+                </div>
               </div>
 
               {effectiveGroups.length === 0 ? (
@@ -801,7 +1143,13 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                 </span>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleCreateGroupSubmit();
+                }}
+                className="flex flex-col sm:flex-row gap-2"
+              >
                 <input
                   id="group-name-input"
                   type="text"
@@ -813,9 +1161,8 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   className="flex-1 bg-panel border border-strong rounded-lg px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
                 />
                 <button
-                  type="button"
+                  type="submit"
                   data-testid="create-group-btn"
-                  onClick={handleCreateGroupSubmit}
                   disabled={!groupNameInput.trim() || selectedGroupRepoIds.length < 2}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
                     !groupNameInput.trim() || selectedGroupRepoIds.length < 2
@@ -826,7 +1173,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   <Plus size={14} weight="bold" />
                   <span>Create &amp; Open Group</span>
                 </button>
-              </div>
+              </form>
 
               {repos.length < 2 ? (
                 <p className="text-[11px] text-warn">
@@ -923,7 +1270,14 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             </div>
 
             {addSourceMode === 'github' ? (
-              <div className="space-y-3" data-testid="github-clone-panel">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleGitHubIndex();
+                }}
+                className="space-y-3"
+                data-testid="github-clone-panel"
+              >
                 <div className="space-y-2">
                   <label htmlFor="github-url-input" className="text-xs font-medium text-ink-secondary block">
                     Public GitHub URL or <code className="font-mono text-accent">owner/repo</code>:
@@ -951,9 +1305,8 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                       className="sm:w-40 bg-canvas border border-strong rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"
                     />
                     <button
-                      type="button"
+                      type="submit"
                       data-testid="trigger-github-index-btn"
-                      onClick={handleGitHubIndex}
                       disabled={isIndexing || !githubUrl.trim()}
                       className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 shrink-0 ${
                         isIndexing || !githubUrl.trim()
@@ -991,9 +1344,178 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                 </div>
 
                 <p className="text-[11px] text-ink-muted leading-relaxed">
-                  Performs a shallow <code className="font-mono text-ink-secondary">git clone --depth 1</code> into your local workspace and indexes Python code structure plus TypeScript, JavaScript, Go, Rust, Markdown, YAML, JSON, and SQL files for fast local search.
+                  Performs a shallow <code className="font-mono text-ink-secondary">git clone --depth 1</code> into your local workspace, enriches repository metadata via the public GitHub REST API, and indexes source files locally.
                 </p>
-              </div>
+
+                {/* Live Public GitHub Repository Discovery */}
+                <div
+                  data-testid="github-discovery-section"
+                  className="pt-3 border-t border-subtle space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink">
+                      Discover Public GitHub Repositories
+                    </span>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {[
+                        { label: 'All', value: '' },
+                        { label: 'Python', value: 'python' },
+                        { label: 'TypeScript', value: 'typescript' },
+                        { label: 'Go', value: 'go' },
+                        { label: 'Rust', value: 'rust' },
+                      ].map((lang) => (
+                        <button
+                          key={lang.label}
+                          type="button"
+                          data-testid={`gh-lang-filter-${lang.value || 'all'}`}
+                          onClick={() => {
+                            setGhSearchLanguage(lang.value);
+                            if (ghSearchQuery.trim()) {
+                              void handleGitHubDiscoverySearch(lang.value);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10.5px] font-mono border transition-colors cursor-pointer ${
+                            ghSearchLanguage === lang.value
+                              ? 'bg-accent-tint text-accent border-accent-border font-semibold'
+                              : 'bg-canvas text-ink-muted border-subtle hover:text-ink'
+                          }`}
+                        >
+                          {lang.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <MagnifyingGlass
+                        size={13}
+                        weight="regular"
+                        className="text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        data-testid="github-search-input"
+                        aria-label="Search public GitHub repositories"
+                        value={ghSearchQuery}
+                        onChange={(e) => setGhSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleGitHubDiscoverySearch();
+                          }
+                        }}
+                        placeholder="Search GitHub (e.g. python http client, go router)..."
+                        disabled={isIndexing}
+                        className="w-full bg-canvas border border-subtle rounded-lg pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="github-search-btn"
+                      disabled={isSearchingGitHub || !ghSearchQuery.trim() || isIndexing}
+                      onClick={() => void handleGitHubDiscoverySearch()}
+                      className="px-3 py-1.5 rounded-lg bg-panel hover:bg-elevated border border-strong text-xs font-medium text-ink cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 inline-flex items-center gap-1.5"
+                    >
+                      {isSearchingGitHub ? (
+                        <CircleNotch size={13} weight="bold" className="animate-spin text-accent" />
+                      ) : (
+                        <MagnifyingGlass size={13} weight="regular" />
+                      )}
+                      <span>Search GitHub</span>
+                    </button>
+                  </div>
+
+                  {ghSearchError && (
+                    <div
+                      data-testid="github-search-error"
+                      className="p-2 rounded-lg bg-danger-tint border border-danger-border text-[11px] text-danger"
+                    >
+                      {ghSearchError}
+                    </div>
+                  )}
+
+                  {ghSearchResults.length > 0 && (
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                      {ghSearchResults.map((item) => {
+                        const sizeMb = (item.size_kb ?? 0) / 1024;
+                        const isLarge = sizeMb > 50;
+                        return (
+                          <div
+                            key={item.full_name}
+                            data-testid={`github-result-${item.full_name}`}
+                            className="p-2.5 rounded-lg bg-canvas border border-subtle hover:border-strong flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <a
+                                  href={item.html_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-xs font-mono font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                                >
+                                  <span>{item.full_name}</span>
+                                  <ArrowSquareOut size={11} weight="bold" />
+                                </a>
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-warn tabular-nums">
+                                  <Star size={11} weight="fill" />
+                                  <span>{item.stars.toLocaleString()}</span>
+                                </span>
+                                {item.language && (
+                                  <span className="px-1.5 py-0.2 rounded bg-panel border border-subtle text-[10px] font-mono text-ink-secondary">
+                                    {item.language}
+                                  </span>
+                                )}
+                                {item.license && (
+                                  <span className="text-[10px] font-mono text-ink-muted">
+                                    {item.license}
+                                  </span>
+                                )}
+                                {sizeMb > 0 && (
+                                  <span
+                                    className={`text-[10px] font-mono tabular-nums ${
+                                      isLarge
+                                        ? 'px-1.5 py-0.2 rounded bg-warn-tint text-warn border border-warn-border'
+                                        : 'text-ink-muted'
+                                    }`}
+                                    title={
+                                      isLarge
+                                        ? 'Large repository (>50 MB) — cloning and indexing may take longer'
+                                        : 'Approximate GitHub repository size'
+                                    }
+                                  >
+                                    {sizeMb >= 1 ? `${sizeMb.toFixed(1)} MB` : `${item.size_kb} KB`}
+                                    {isLarge ? ' · Large' : ''}
+                                  </span>
+                                )}
+                              </div>
+                              {item.description && (
+                                <p className="text-[11px] text-ink-secondary line-clamp-1">
+                                  {item.description}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`clone-github-result-${item.full_name}`}
+                              disabled={isIndexing}
+                              onClick={() => {
+                                setGithubUrl(item.html_url);
+                                setGithubBranch(item.default_branch || '');
+                                void handleGitHubIndex(item.html_url, item.default_branch);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+                            >
+                              <GitBranch size={12} weight="duotone" />
+                              <span>Clone &amp; Index</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </form>
             ) : (
               <>
                 <input
@@ -1008,7 +1530,13 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   data-testid="native-folder-input"
                 />
 
-                <div className="space-y-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleIndex();
+                  }}
+                  className="space-y-2"
+                >
                   <div className="flex items-center justify-between">
                     <label htmlFor="repo-path-input" className="text-xs font-medium text-ink-secondary">
                       Local Repository Path:
@@ -1041,12 +1569,25 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                       className="flex-1 bg-canvas border border-strong rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"
                     />
                     <button
-                      type="button"
+                      type="submit"
                       data-testid="trigger-index-btn"
-                      onClick={() => handleIndex()}
-                      disabled={isIndexing || !repoPath.trim()}
+                      disabled={
+                        isIndexing ||
+                        !repoPath.trim() ||
+                        Boolean(
+                          pickedFolderInfo &&
+                            pickedFolderInfo.name === repoPath.trim() &&
+                            pickedFolderInfo.pyCount === 0
+                        )
+                      }
                       className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 shrink-0 ${
-                        isIndexing || !repoPath.trim()
+                        isIndexing ||
+                        !repoPath.trim() ||
+                        Boolean(
+                          pickedFolderInfo &&
+                            pickedFolderInfo.name === repoPath.trim() &&
+                            pickedFolderInfo.pyCount === 0
+                        )
                           ? 'bg-elevated text-ink-muted opacity-60 cursor-not-allowed'
                           : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid cursor-pointer'
                       }`}
@@ -1086,13 +1627,20 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                           </>
                         ) : (
                           <>
-                            Selected folder: <strong className="font-mono text-ink">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.pyCount} source/doc files ready to upload &amp; index locally).
+                            Selected folder: <strong className="font-mono text-ink">{pickedFolderInfo.name}</strong> ({pickedFolderInfo.pyCount} source/doc files ready to upload &amp; index locally
+                            {pickedFolderInfo.exceedsMaxFiles
+                              ? `; only the first ${MAX_UPLOAD_FILES_CLIENT} files will be uploaded`
+                              : ''}
+                            {pickedFolderInfo.oversizedCount
+                              ? `; ${pickedFolderInfo.oversizedCount} large file(s) >512 KB`
+                              : ''}
+                            ).
                           </>
                         )}
                       </span>
                     </div>
                   )}
-                </div>
+                </form>
 
                 <div className="space-y-2 pt-1">
                   <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wider">
@@ -1152,11 +1700,22 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             )}
 
             {isIndexing && (
-              <div className="p-3.5 rounded-xl bg-accent-tint border border-accent-border flex items-center gap-2.5 text-xs text-accent">
-                <CircleNotch size={16} weight="bold" className="animate-spin shrink-0" />
-                <span>
-                  Scanning directory, indexing functions, classes, and source files locally...
-                </span>
+              <div className="p-3.5 rounded-xl bg-accent-tint border border-accent-border flex items-center justify-between gap-2.5 text-xs text-accent">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CircleNotch size={16} weight="bold" className="animate-spin shrink-0" />
+                  <span className="truncate">
+                    Scanning directory and indexing code definitions locally
+                    {indexingElapsedSec > 0 ? ` (${indexingElapsedSec}s)…` : '…'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="cancel-index-btn"
+                  onClick={handleCancelIndexing}
+                  className="px-2.5 py-1 rounded-md bg-panel hover:bg-elevated border border-subtle text-ink-secondary hover:text-ink text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  Cancel
+                </button>
               </div>
             )}
 
@@ -1167,14 +1726,30 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
               </div>
             )}
 
+            {statusNotice && !isIndexing && !error && !successStats && (
+              <div className="p-3 rounded-xl bg-canvas border border-subtle flex items-center gap-2 text-xs text-ink-secondary">
+                <span>{statusNotice}</span>
+              </div>
+            )}
+
             {successStats && (
               <div
                 data-testid="index-success-stats"
-                className="p-3.5 rounded-xl bg-ok-tint border border-ok-border flex flex-col space-y-1 text-xs text-ok"
+                className="p-3.5 rounded-xl bg-ok-tint border border-ok-border flex flex-col space-y-2 text-xs text-ok"
               >
-                <div className="flex items-center gap-1.5 font-semibold text-ok">
-                  <CheckCircle size={16} weight="duotone" />
-                  <span>Repository Successfully Indexed &amp; Ready for Queries!</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-ok">
+                    <CheckCircle size={16} weight="duotone" />
+                    <span>Repository Successfully Indexed &amp; Ready for Queries!</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="open-indexed-workspace-btn"
+                    onClick={onClose}
+                    className="px-2.5 py-1 rounded-md bg-ok-solid hover:bg-ok-solid-hover text-on-solid text-[11px] font-medium cursor-pointer shrink-0"
+                  >
+                    Open Workspace
+                  </button>
                 </div>
                 <div className="text-[11px] text-ink-secondary pl-5.5 space-y-0.5 font-mono tabular-nums">
                   <p>• Repository: {successStats.repoName}</p>

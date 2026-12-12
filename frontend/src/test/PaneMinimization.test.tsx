@@ -9,30 +9,41 @@ describe('Studio Workspace Toggle, Expand & Keyboard Shortcut Suite', () => {
     window.innerWidth = 1280;
   });
 
-  it('starts in focused Reading & Q&A mode with Files rail and Evidence Inspector closed by default', () => {
+  it('starts in focused Reading & Q&A mode with the unified Code panel closed by default', () => {
     render(<App />);
 
     expect(screen.getByTestId('research-canvas')).toBeInTheDocument();
     expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();
     expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
-    expect(screen.getByTestId('toggle-files-rail-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('toggle-files-rail-btn')).not.toBeInTheDocument();
     expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('toggle-source-inspector-btn')).toHaveTextContent('Code');
     expect(screen.queryByTestId('toggle-atlas-inspector-btn')).not.toBeInTheDocument();
   });
 
-  it('toggles Files rail open and closes via header button or sidebar close button', async () => {
+  it('opens unified Code panel with Files tab and remembers last active tab across close/reopen', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const filesBtn = screen.getByTestId('toggle-files-rail-btn');
-    await user.click(filesBtn);
+    const codeBtn = screen.getByTestId('toggle-source-inspector-btn');
+    await user.click(codeBtn);
 
+    expect(screen.getByTestId('evidence-inspector-pane')).toBeInTheDocument();
+    expect(codeBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Switch to Files tab inside unified Code panel
+    await user.click(screen.getByTestId('view-mode-files-btn'));
     expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
-    expect(filesBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('view-mode-files-btn')).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByTestId('close-explorer-btn'));
-    expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();
-    expect(filesBtn).toHaveAttribute('aria-pressed', 'false');
+    // Close panel via header close button, then reopen -> remembers Files tab
+    await user.click(screen.getByTestId('close-inspector-btn'));
+    expect(screen.queryByTestId('evidence-inspector-pane')).not.toBeInTheDocument();
+    expect(codeBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(codeBtn);
+    expect(screen.getByTestId('files-rail-container')).toBeInTheDocument();
+    expect(screen.getByTestId('view-mode-files-btn')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('opens Source Evidence Inspector, expands to Full-Canvas focus, restores, and closes cleanly', async () => {

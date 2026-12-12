@@ -115,10 +115,10 @@ describe('Open-Source Code Search Engine UI', () => {
     fireEvent.click(activeGroupPill);
     expect(onOpenRepoGroups).toHaveBeenCalledTimes(1);
 
-    // Open Search Options popover to access matcher selector, clickable filter chips & Repo Groups
+    // Open Search Options popover to access matcher selector, scope toggle, clickable filter chips & Repo Groups
     fireEvent.click(screen.getByTestId('search-options-toggle-btn'));
     expect(screen.getByTestId('search-matcher-selector')).toBeInTheDocument();
-    expect(screen.queryByTestId('search-scope-selector')).not.toBeInTheDocument();
+    expect(screen.getByTestId('search-scope-selector')).toBeInTheDocument();
     expect(screen.getByTestId('search-operator-hints')).toBeInTheDocument();
 
     // Clicking a filter operator chip inserts it directly into the composer input
@@ -238,7 +238,8 @@ describe('Open-Source Code Search Engine UI', () => {
     await waitFor(() => {
       expect(githubSpy).toHaveBeenCalledWith(
         'https://github.com/psf/requests',
-        'main'
+        'main',
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
       );
     });
 

@@ -8,6 +8,8 @@ from app.api.dependencies import get_retrieval_service
 from app.models.chunk import AstCodeChunk
 from app.parser.scanner import CodebaseScanner, LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
 from app.schemas.ast_chunk import (
+    DeleteRepositoryResponse,
+    GitHubSyncStatusResponse,
     RepositoriesResponse,
     RepositoryItem,
     FileSymbolNode,
@@ -16,6 +18,7 @@ from app.schemas.ast_chunk import (
     RepositoryManifestResponse,
     StrataGraphResponse,
 )
+from app.services.github_client import GitHubApiError, github_client
 from app.services.repo_registry import repo_registry
 from app.services.retrieval import RetrievalService
 from app.services.strata import build_strata_graph
@@ -75,13 +78,20 @@ def get_repository_manifest(repo_id: str) -> RepositoryManifestResponse:
     return manifest
 
 
-@router.get("/repos/{repo_id}/chunks", response_model=List[AstCodeChunk], summary="Get Sample AST Chunks for Repository")
-def get_repository_chunks(
+@router.delete(
+    "/repos/{repo_id}",
+    response_model=DeleteRepositoryResponse,
+    summary="Delete an Indexed Repository and Its Vectors",
+)
+def delete_repository(
     repo_id: str,
-    limit: int = Query(default=10, ge=1, le=50, description="Max chunks to return"),
     retrieval_service: RetrievalService = Depends(get_retrieval_service),
-) -> List[AstCodeChunk]:
-    """Retrieve sample AST code chunks belonging to the specified repository."""
+) -> DeleteRepositoryResponse:
+    """Remove a repository from the registry, vector store, and FTS5 index.
+
+    Safely deletes managed disk copies ONLY when located inside data/uploaded_repos
+    or data/cloned_repos; user-owned local directories are never modified on disk.
+    """
     repo = repo_registry.get_repository(repo_id)
     if not repo:
         raise HTTPException(
@@ -89,13 +99,137 @@ def get_repository_chunks(
             detail=f"Repository '{repo_id}' not found in registry",
         )
 
-    # Search semantic chunks strictly scoped to repository
+    deleted_chunks = 0
+    vs = retrieval_service.vector_store
+    if vs is not None and hasattr(vs, "delete_by_repo"):
+        try:
+            deleted_chunks = int(vs.delete_by_repo(repo.id) or 0)
+        except Exception:
+            deleted_chunks = 0
+
+    fts = getattr(retrieval_service, "fts_index", None)
+    if fts is not None and hasattr(fts, "delete_by_repo"):
+        try:
+            fts.delete_by_repo(repo.id)
+        except Exception:
+            pass
+
+    repo_registry.delete_repository(repo.id)
+    invalidate_strata_cache(repo.id)
+
+    deleted_managed_files = False
+    try:
+        from app.api.v1.endpoints.index import CLONED_REPOS_ROOT, UPLOAD_REPOS_ROOT, _force_rmtree
+
+        project_root = Path(__file__).resolve().parent.parent.parent.parent.parent
+        norm_repo_path = repo.path.replace("\\", "/")
+        candidates = [Path(repo.path), project_root / repo.path]
+        if norm_repo_path.startswith("data/uploaded_repos/"):
+            candidates.append(UPLOAD_REPOS_ROOT / Path(norm_repo_path).name)
+        elif norm_repo_path.startswith("data/cloned_repos/"):
+            candidates.append(CLONED_REPOS_ROOT / Path(norm_repo_path).name)
+        resolved_roots = [UPLOAD_REPOS_ROOT.resolve(), CLONED_REPOS_ROOT.resolve()]
+        for cand in candidates:
+            if not cand.exists():
+                continue
+            resolved = cand.resolve()
+            is_managed = any(
+                resolved != root and root in resolved.parents
+                for root in resolved_roots
+            )
+            if is_managed:
+                _force_rmtree(resolved)
+                deleted_managed_files = True
+                break
+    except Exception:
+        deleted_managed_files = False
+
+    return DeleteRepositoryResponse(
+        repo_id=repo.id,
+        deleted_chunks=deleted_chunks,
+        deleted_managed_files=deleted_managed_files,
+        message=(
+            f"Deleted repository '{repo.name}' ({deleted_chunks} chunks removed"
+            + (", managed files cleaned up)." if deleted_managed_files else ").")
+        ),
+    )
+
+
+@router.get(
+    "/repos/{repo_id}/github-status",
+    response_model=GitHubSyncStatusResponse,
+    summary="Check Upstream GitHub Commit Status for a Cloned Repository",
+)
+def get_repository_github_status(repo_id: str) -> GitHubSyncStatusResponse:
+    """Compare locally indexed commit SHA against upstream GitHub HEAD for cloned public repos."""
+    repo = repo_registry.get_repository(repo_id)
+    if not repo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Repository '{repo_id}' not found in registry",
+        )
+    if not repo.github_meta:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Repository '{repo_id}' is a local repository without GitHub upstream metadata.",
+        )
+
+    meta = repo.github_meta
+    branch = meta.default_branch or "main"
+    try:
+        latest_sha = github_client.get_branch_head_sha(meta.owner, meta.repo, branch)
+    except GitHubApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    is_outdated = bool(
+        meta.indexed_commit_sha and latest_sha and meta.indexed_commit_sha != latest_sha
+    )
+    return GitHubSyncStatusResponse(
+        repo_id=repo.id,
+        full_name=meta.full_name,
+        branch=branch,
+        indexed_sha=meta.indexed_commit_sha,
+        latest_sha=latest_sha,
+        is_outdated=is_outdated,
+        html_url=meta.html_url,
+    )
+
+
+@router.get("/repos/{repo_id}/chunks", response_model=List[AstCodeChunk], summary="Get Sample AST Chunks for Repository")
+def get_repository_chunks(
+    repo_id: str,
+    limit: int = Query(default=10, ge=1, le=50, description="Max chunks to return"),
+    retrieval_service: RetrievalService = Depends(get_retrieval_service),
+) -> List[AstCodeChunk]:
+    """Retrieve representative code chunks belonging to the specified repository (language-agnostic)."""
+    repo = repo_registry.get_repository(repo_id)
+    if not repo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Repository '{repo_id}' not found in registry",
+        )
+
+    vs = retrieval_service.vector_store
+    if vs is not None and hasattr(vs, "list_by_repo"):
+        try:
+            listed = vs.list_by_repo(repo.id, limit=max(limit * 4, 40))
+            if listed:
+                priority = {"ClassDef": 0, "FunctionDef": 1, "AsyncFunctionDef": 1, "Block": 2}
+                listed.sort(
+                    key=lambda c: (
+                        priority.get(c.astNodeType, 3),
+                        -(c.endLine - c.startLine),
+                    )
+                )
+                return listed[:limit]
+        except Exception:
+            pass
+
     resp = retrieval_service.search_semantic(
-        query="def ",
+        query=repo.name or "main",
         top_k=limit,
         repo_id=repo.id,
     )
-
     return resp.chunks
 
 
@@ -267,7 +401,7 @@ def get_repository_strata_graph(
 
         if repo_dir is not None:
             scanner = CodebaseScanner()
-            scanned = scanner.scan_directory(str(repo_dir), repo_root=str(repo_dir))
+            scanned = scanner.scan_repository(str(repo_dir), repo_root=str(repo_dir))
             all_chunks.extend(scanned)
 
     # Deduplicate chunks by ID

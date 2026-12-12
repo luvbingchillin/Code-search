@@ -77,14 +77,15 @@ def parse_search_operators(raw_query: str) -> ParsedSearchQuery:
         inner = match.group(1).strip()
         if inner:
             quoted_phrases.append(inner)
-        return f" {inner} " if inner else " "
+        return " "
 
     working = re.sub(r'"([^"]{1,160})"', _collect_quote, working)
 
     regex_pattern: Optional[str] = None
-    # Explicit /pattern/ (single-segment regex without extra slashes like /api/v1/search)
-    regex_match = re.match(r"^/([^/\n]{1,160})/$", working)
-    if regex_match and not working.lower() in ("/search", "/chat", "/overview", "/status", "/help"):
+    _SLASH_COMMANDS = ("/search", "/chat", "/overview", "/status", "/help")
+    # Explicit /pattern/ when entire query is a single-segment regex (supports spaces inside /foo bar/)
+    regex_match = re.match(r"^/([^/\n]{1,160})/$", working.strip())
+    if regex_match and working.strip().lower() not in _SLASH_COMMANDS:
         regex_pattern = regex_match.group(1)
         working = ""
 
@@ -118,9 +119,18 @@ def parse_search_operators(raw_query: str) -> ParsedSearchQuery:
                 ast_node_type = mapped
         elif low.startswith("re:/") and low.endswith("/") and len(tok) > 5:
             regex_pattern = tok[4:-1]
+        elif (
+            len(tok) > 2
+            and tok.startswith("/")
+            and tok.endswith("/")
+            and "/" not in tok[1:-1]
+            and low not in _SLASH_COMMANDS
+        ):
+            regex_pattern = tok[1:-1]
         else:
             remaining_tokens.append(tok)
 
+    has_non_quoted_text = bool(" ".join(remaining_tokens).strip())
     free_text = " ".join(remaining_tokens).strip()
     if not free_text and quoted_phrases:
         free_text = " ".join(quoted_phrases)
@@ -129,7 +139,7 @@ def parse_search_operators(raw_query: str) -> ParsedSearchQuery:
     elif not free_text:
         free_text = raw_query.strip()
 
-    return ParsedSearchQuery(
+    parsed_result = ParsedSearchQuery(
         raw_query=raw_query,
         free_text=free_text,
         quoted_phrases=quoted_phrases,
@@ -140,6 +150,9 @@ def parse_search_operators(raw_query: str) -> ParsedSearchQuery:
         ast_node_type=ast_node_type,
         regex_pattern=regex_pattern,
     )
+    # Track whether the query consists solely of quoted literal phrases (no extra semantic terms)
+    parsed_result._pure_quoted = bool(quoted_phrases) and not has_non_quoted_text  # type: ignore[attr-defined]
+    return parsed_result
 
 
 def _split_identifier_tokens(text: str) -> Set[str]:
@@ -274,7 +287,8 @@ class RetrievalService:
 
         effective_query = parsed.free_text
         effective_type = ast_node_type or parsed.ast_node_type
-        effective_file_path = file_path or parsed.path_filter
+        # Explicit path: operator always wins; explicit repo: operator clears default active-repo file_path
+        effective_file_path = parsed.path_filter or (None if parsed.repo_ids is not None else file_path)
         effective_language = (language or parsed.language or "").strip().lower() or None
         effective_exclude_paths = parsed.exclude_paths
 
@@ -294,13 +308,32 @@ class RetrievalService:
         if self.fts_index is not None:
             self.fts_index.ensure_synced_from_store(self.vector_store)
 
+        is_pure_quoted = bool(getattr(parsed, "_pure_quoted", False))
         effective_mode: SearchModeType = (
             "regex"
             if parsed.regex_pattern and search_mode == "hybrid"
             else "exact"
-            if parsed.quoted_phrases and search_mode == "hybrid" and not effective_query.strip()
+            if is_pure_quoted and search_mode == "hybrid"
             else search_mode
         )
+
+        # Validate regex upfront so invalid syntax surfaces a clear regex_error instead of silent 0 hits
+        if effective_mode == "regex" or parsed.regex_pattern:
+            pat_to_check = (parsed.regex_pattern or effective_query or query).strip()
+            try:
+                re.compile(pat_to_check, re.IGNORECASE)
+            except re.error as exc:
+                elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+                applied_ops = parsed.to_metadata_dict()
+                has_ops = any(v is not None for v in applied_ops.values())
+                return SearchResponse(
+                    query=query,
+                    total_results=0,
+                    chunks=[],
+                    latency_ms=round(elapsed_ms, 2),
+                    applied_operators=applied_ops if has_ops else None,
+                    regex_error=f"Invalid regular expression '{pat_to_check}': {exc}",
+                )
 
         fetch_k = max((safe_top_k + safe_offset) * 5, 50)
         chunk_by_id: Dict[str, AstCodeChunk] = {}
@@ -325,7 +358,7 @@ class RetrievalService:
 
         # 1. Exact or Regex dedicated path (also triggered automatically by /regex/ or "quoted")
         if effective_mode == "regex" or parsed.regex_pattern:
-            pat = parsed.regex_pattern or query.strip()
+            pat = parsed.regex_pattern or effective_query.strip() or query.strip()
             if self.fts_index is not None:
                 regex_hits = self.fts_index.search_exact_or_regex(
                     pat,
@@ -557,8 +590,9 @@ class RetrievalService:
 
         scored_candidates.sort(key=lambda c: c.relevanceScore, reverse=True)
 
-        # In multi-repo Group queries, ensure every matching member repo gets fair representation
-        if scoped_repos and len(scoped_repos) > 1 and safe_offset == 0 and len(scored_candidates) > safe_top_k:
+        # In multi-repo Group queries, ensure every matching member repo gets fair representation consistently across pages
+        ordered_candidates = scored_candidates
+        if scoped_repos and len(scoped_repos) > 1 and len(scored_candidates) > 1:
             by_repo: Dict[str, List[AstCodeChunk]] = {}
             for item in scored_candidates:
                 key = (item.repoFullName or "local").lower()
@@ -567,22 +601,18 @@ class RetrievalService:
                 balanced: List[AstCodeChunk] = []
                 buckets = list(by_repo.values())
                 idx = 0
-                while len(balanced) < safe_top_k:
+                while len(balanced) < len(scored_candidates):
                     added_any = False
                     for bucket in buckets:
                         if idx < len(bucket):
                             balanced.append(bucket[idx])
                             added_any = True
-                            if len(balanced) >= safe_top_k:
-                                break
                     if not added_any:
                         break
                     idx += 1
-                chunks = balanced
-            else:
-                chunks = scored_candidates[safe_offset : safe_offset + safe_top_k]
-        else:
-            chunks = scored_candidates[safe_offset : safe_offset + safe_top_k]
+                ordered_candidates = balanced
+
+        chunks = ordered_candidates[safe_offset : safe_offset + safe_top_k]
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
@@ -591,7 +621,7 @@ class RetrievalService:
 
         return SearchResponse(
             query=query,
-            total_results=len(chunks),
+            total_results=len(ordered_candidates),
             chunks=chunks,
             latency_ms=round(elapsed_ms, 2),
             applied_operators=applied_ops if has_ops else None,
@@ -622,6 +652,60 @@ class RetrievalService:
     def get_chunk_by_id(self, chunk_id: str) -> Optional[AstCodeChunk]:
         """Fetch a specific AST code chunk by its unique ID."""
         return self.vector_store.get_by_id(chunk_id.strip())
+
+    def find_similar_chunks(
+        self,
+        chunk_id: str,
+        top_k: int = 5,
+        repo_id: Optional[str] = None,
+    ) -> Optional[List[AstCodeChunk]]:
+        """Find semantically similar code chunks via dense vector neighbors, excluding self."""
+        source = self.get_chunk_by_id(chunk_id)
+        if source is None:
+            return None
+
+        safe_top_k = max(1, min(int(top_k), 12))
+        query_text = f"{source.identifier}\n{source.docstring or ''}\n{(source.code or '')[:1200]}"
+        query_vector = self.embedder.embed_query(query_text)
+
+        scoped_repos: Optional[List[str]] = None
+        single_repo_arg: Optional[str] = None
+        if repo_id and repo_id.strip() not in ("__all__", "*"):
+            parts = [r.strip() for r in repo_id.split(",") if r.strip()]
+            if len(parts) == 1:
+                single_repo_arg = parts[0]
+                scoped_repos = parts
+            elif len(parts) > 1:
+                scoped_repos = parts
+
+        fetch_k = max(safe_top_k * 5, 25)
+        raw_hits = self.vector_store.search_semantic(
+            query_vector=query_vector,
+            top_k=fetch_k,
+            repo_id=single_repo_arg,
+        )
+
+        results: List[AstCodeChunk] = []
+        seen_ids = {source.id}
+        src_path = (source.filePath or "").replace("\\", "/").lower()
+        for cand in raw_hits:
+            if not cand.id or cand.id in seen_ids:
+                continue
+            if scoped_repos and not self._matches_repo_scope(cand, scoped_repos):
+                continue
+            # Exclude overlapping slices from the exact same definition range
+            cand_path = (cand.filePath or "").replace("\\", "/").lower()
+            if (
+                cand_path == src_path
+                and not (cand.endLine < source.startLine or cand.startLine > source.endLine)
+            ):
+                continue
+            seen_ids.add(cand.id)
+            results.append(cand)
+            if len(results) >= safe_top_k:
+                break
+
+        return results
 
     def get_health_stats(self) -> HealthResponse:
         """Return system health information and vector store metrics."""

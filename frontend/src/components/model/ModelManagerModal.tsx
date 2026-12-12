@@ -76,14 +76,17 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<string | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [isClearingAll, setIsClearingAll] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
 
   const { refreshCatalogAndCache } = webLLM;
+  const isEngineBusy = webLLM.status === 'loading' || webLLM.status === 'generating';
 
   useEffect(() => {
     if (!isOpen) {
       setConfirmClearAll(false);
       setConfirmDeleteModelId(null);
+      setActionError(null);
       return;
     }
     void refreshCatalogAndCache?.();
@@ -175,8 +178,11 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   const handleDeleteCache = async (modelId: string) => {
     setConfirmDeleteModelId(null);
     setBusyModelId(modelId);
+    setActionError(null);
     try {
       await webLLM.deleteModelCache?.(modelId);
+    } catch (err: any) {
+      setActionError(err?.message || `Failed to delete cached weights for ${modelId}.`);
     } finally {
       setBusyModelId(null);
     }
@@ -185,6 +191,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   const handleRetryLoad = async (cleanCache: boolean) => {
     const failedTarget = webLLM.classifiedError?.modelId || activeModelId;
     setBusyModelId(failedTarget);
+    setActionError(null);
     try {
       if (webLLM.retryLoad) {
         await webLLM.retryLoad(failedTarget, { cleanCache, freshWorker: true });
@@ -200,8 +207,11 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
 
   const handleConfirmClearAll = async () => {
     setIsClearingAll(true);
+    setActionError(null);
     try {
       await webLLM.clearAllModelCaches?.();
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to clear cached model weights.');
     } finally {
       setIsClearingAll(false);
       setConfirmClearAll(false);
@@ -344,10 +354,14 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
               <button
                 type="button"
                 data-testid={`delete-model-cache-${item.modelId}`}
-                disabled={isThisLoading || webLLM.status === 'loading'}
+                disabled={isThisLoading || isEngineBusy}
                 onClick={() => setConfirmDeleteModelId(item.modelId)}
                 aria-label={`Delete cached weights for ${item.modelId}`}
-                title="Delete cached shards from browser storage"
+                title={
+                  webLLM.status === 'generating'
+                    ? 'Stop active generation before deleting cached weights'
+                    : 'Delete cached shards from browser storage'
+                }
                 className="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-danger-tint hover:border-danger-border hover:text-danger border border-subtle text-ink-secondary text-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed emil-press"
               >
                 <Trash size={14} weight="regular" />
@@ -360,7 +374,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             <button
               type="button"
               data-testid={`select-load-model-${item.modelId}`}
-              disabled={webLLM.status === 'loading' || !webLLM.isWebGPUSupported}
+              disabled={isEngineBusy || !webLLM.isWebGPUSupported}
               onClick={() => handleLoadOrSwitch(item.modelId)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed emil-press ${
                 isCached
@@ -376,7 +390,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                 <DownloadSimple size={14} weight="bold" />
               )}
               <span>
-                {webLLM.status === 'ready'
+                {webLLM.status === 'ready' || webLLM.status === 'generating'
                   ? 'Switch'
                   : isCached
                   ? 'Load Cached'
@@ -389,10 +403,16 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             <button
               type="button"
               data-testid={`unload-active-model-${item.modelId}`}
+              disabled={webLLM.status === 'generating'}
               onClick={() => webLLM.unload()}
-              className="px-3 py-1.5 rounded-lg bg-panel hover:bg-elevated text-ok border border-ok-border text-xs font-medium transition-colors cursor-pointer emil-press"
+              title={
+                webLLM.status === 'generating'
+                  ? 'Wait for or stop current generation before unloading'
+                  : 'Unload active model from GPU memory'
+              }
+              className="px-3 py-1.5 rounded-lg bg-panel hover:bg-elevated text-ok border border-ok-border text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed emil-press"
             >
-              Unload
+              {webLLM.status === 'generating' ? 'Generating…' : 'Unload'}
             </button>
           )}
 
@@ -533,34 +553,54 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
               <div className="font-semibold text-danger flex items-center gap-1.5">
                 <Warning size={15} weight="duotone" className="shrink-0" />
                 <span>
-                  Model Load Failed
-                  {webLLM.classifiedError ? ` (${webLLM.classifiedError.phase})` : ''}
+                  {!webLLM.isWebGPUSupported
+                    ? 'WebGPU Unavailable in This Browser'
+                    : `Model Load Failed${webLLM.classifiedError ? ` (${webLLM.classifiedError.phase})` : ''}`}
                 </span>
               </div>
               <p className="text-[11px] text-ink-secondary break-words">
                 {webLLM.classifiedError?.message || webLLM.error}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="retry-model-load-btn"
-                onClick={() => handleRetryLoad(false)}
-                className="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-elevated text-ink border border-subtle text-xs flex items-center gap-1 cursor-pointer emil-press"
-              >
-                <ArrowsClockwise size={14} weight="regular" />
-                <span>Retry</span>
-              </button>
-              <button
-                type="button"
-                data-testid="clean-cache-retry-btn"
-                onClick={() => handleRetryLoad(true)}
-                className="px-2.5 py-1.5 rounded-lg bg-danger-solid hover:bg-danger-solid-hover text-on-solid text-xs font-medium flex items-center gap-1 cursor-pointer emil-press"
-              >
-                <Trash size={14} weight="regular" />
-                <span>Clean Cache &amp; Retry</span>
-              </button>
-            </div>
+            {webLLM.isWebGPUSupported && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="retry-model-load-btn"
+                  onClick={() => handleRetryLoad(false)}
+                  className="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-elevated text-ink border border-subtle text-xs flex items-center gap-1 cursor-pointer emil-press"
+                >
+                  <ArrowsClockwise size={14} weight="regular" />
+                  <span>Retry</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="clean-cache-retry-btn"
+                  onClick={() => handleRetryLoad(true)}
+                  className="px-2.5 py-1.5 rounded-lg bg-danger-solid hover:bg-danger-solid-hover text-on-solid text-xs font-medium flex items-center gap-1 cursor-pointer emil-press"
+                >
+                  <Trash size={14} weight="regular" />
+                  <span>Clean Cache &amp; Retry</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {actionError && (
+          <div
+            data-testid="model-action-error-banner"
+            className="p-2.5 rounded-xl bg-danger-tint border border-danger-border flex items-center justify-between gap-2 text-xs text-danger"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              aria-label="Dismiss error"
+              className="text-danger hover:opacity-80 cursor-pointer"
+            >
+              <X size={13} weight="bold" />
+            </button>
           </div>
         )}
 
@@ -575,6 +615,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             <input
               type="text"
               data-testid="search-models-input"
+              data-autofocus="true"
               aria-label="Filter SLMs by name, role, or model ID"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -648,7 +689,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                     type="button"
                     data-testid="clear-all-models-btn"
                     onClick={() => setConfirmClearAll(true)}
-                    disabled={isClearingAll || webLLM.status === 'loading'}
+                    disabled={isClearingAll || isEngineBusy}
                     className="px-3 py-1.5 rounded-lg bg-canvas hover:bg-danger-tint border border-subtle hover:border-danger-border text-ink-secondary hover:text-danger text-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 emil-press"
                   >
                     <Trash size={14} weight="regular" />

@@ -41,6 +41,10 @@ class SearchResponse(BaseModel):
         default=None,
         description="Parsed search operators such as repo:, path:, lang:, type:, and regex",
     )
+    regex_error: Optional[str] = Field(
+        default=None,
+        description="Regex compilation error message if an invalid regex pattern was supplied",
+    )
 
 
 class EntityLookupResponse(BaseModel):
@@ -107,6 +111,86 @@ class GitHubIndexRequest(BaseModel):
     branch: Optional[str] = Field(default=None, description="Optional branch or tag name")
 
 
+class GitHubRepoMetadata(BaseModel):
+    """Public GitHub repository metadata fetched via the GitHub REST API."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    owner: str = Field(..., description="GitHub organization or user login")
+    repo: str = Field(..., description="GitHub repository name")
+    full_name: str = Field(..., description="Canonical owner/repo identifier")
+    html_url: str = Field(..., description="Public GitHub HTTPS URL")
+    description: Optional[str] = Field(default=None, description="Repository description")
+    stars: int = Field(default=0, description="Stargazer count")
+    forks: int = Field(default=0, description="Fork count")
+    language: Optional[str] = Field(default=None, description="Primary detected language")
+    license: Optional[str] = Field(default=None, description="SPDX license identifier")
+    topics: List[str] = Field(default_factory=list, description="GitHub repository topics")
+    default_branch: str = Field(default="main", description="Default Git branch")
+    size_kb: int = Field(default=0, description="Approximate repository size in kilobytes")
+    indexed_commit_sha: Optional[str] = Field(
+        default=None, description="Commit SHA pinned at index time"
+    )
+    pushed_at: Optional[str] = Field(default=None, description="Last upstream push ISO timestamp")
+
+
+class GitHubSearchResponse(BaseModel):
+    """Response payload for live GitHub repository discovery search."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    query: str = Field(..., description="User search query")
+    total_count: int = Field(default=0, description="Total matching public repositories on GitHub")
+    items: List[GitHubRepoMetadata] = Field(default_factory=list, description="Top matching repositories")
+    rate_limit_remaining: Optional[int] = Field(
+        default=None, description="Remaining GitHub API rate-limit quota"
+    )
+
+
+class GitHubIssueItem(BaseModel):
+    """Compact public GitHub issue or pull request metadata for symbol debugging."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    number: int = Field(..., description="GitHub issue/PR number")
+    title: str = Field(..., description="Issue or pull request title")
+    state: str = Field(..., description="open or closed")
+    html_url: str = Field(..., description="Public GitHub issue URL")
+    is_pull_request: bool = Field(default=False, description="True if item is a pull request")
+    labels: List[str] = Field(default_factory=list, description="Issue label names")
+    comments: int = Field(default=0, description="Comment count")
+    updated_at: Optional[str] = Field(default=None, description="Last updated ISO timestamp")
+
+
+class GitHubIssuesResponse(BaseModel):
+    """Response payload for on-demand symbol-related GitHub issues lookup."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    repo_full_name: str = Field(..., description="Canonical owner/repo")
+    query: str = Field(..., description="Symbol or keyword queried")
+    total_count: int = Field(default=0, description="Total matching issues")
+    items: List[GitHubIssueItem] = Field(default_factory=list, description="Top matching issues")
+    rate_limit_remaining: Optional[int] = Field(default=None)
+
+
+class GitHubSyncStatusResponse(BaseModel):
+    """Response payload comparing a cloned repo's indexed commit SHA with upstream GitHub HEAD."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    repo_id: str = Field(..., description="Local repository ID")
+    full_name: str = Field(..., description="Canonical owner/repo")
+    branch: str = Field(..., description="Checked upstream branch")
+    indexed_sha: Optional[str] = Field(default=None, description="Locally indexed commit SHA")
+    latest_sha: Optional[str] = Field(default=None, description="Upstream HEAD commit SHA")
+    is_outdated: bool = Field(default=False, description="True when upstream HEAD differs from indexed SHA")
+    html_url: str = Field(..., description="Public GitHub repository URL")
+
+
+class SimilarChunksResponse(BaseModel):
+    """Response payload for semantic Similar Code recommendations."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    source_chunk_id: str = Field(..., description="Reference AST chunk ID")
+    chunks: List[AstCodeChunk] = Field(default_factory=list, description="Semantically similar code chunks")
+
+
 class RepositoryItem(BaseModel):
     """Metadata schema representing an indexed codebase repository."""
     model_config = ConfigDict(populate_by_name=True)
@@ -120,6 +204,10 @@ class RepositoryItem(BaseModel):
     description: Optional[str] = Field(default=None, description="Short summary description")
     manifest: Optional[str] = Field(default=None, description="Architectural summary manifest of the repository")
     last_indexed: Optional[str] = Field(default=None, description="ISO timestamp of last successful index")
+    github_meta: Optional[GitHubRepoMetadata] = Field(
+        default=None,
+        description="Optional public GitHub repository metadata (only for cloned GitHub repositories)",
+    )
 
 
 class RepositoriesResponse(BaseModel):
@@ -128,6 +216,19 @@ class RepositoriesResponse(BaseModel):
 
     repositories: List[RepositoryItem] = Field(default_factory=list, description="List of repositories")
     total: int = Field(..., description="Total repository count")
+
+
+class DeleteRepositoryResponse(BaseModel):
+    """Response payload after deleting an indexed repository and its stored index data."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    repo_id: str = Field(..., description="Deleted repository identifier")
+    deleted_chunks: int = Field(default=0, description="Number of vector chunks deleted")
+    deleted_managed_files: bool = Field(
+        default=False,
+        description="True when managed uploaded/cloned files under data/ were also removed",
+    )
+    message: str = Field(..., description="Human-readable confirmation message")
 
 
 class FileSymbolNode(BaseModel):

@@ -2,13 +2,18 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeft,
+  ArrowSquareOut,
+  CircleNotch,
   Cube,
   GitBranch,
   GitFork,
   Info,
+  MagnifyingGlass,
   Package,
+  Sparkle,
 } from '@phosphor-icons/react';
-import { AstCodeChunk } from '../../types';
+import { AstCodeChunk, GitHubIssueItem, GitHubRepoMetadata } from '../../types';
+import { apiClient } from '../../services/apiClient';
 import { CallGraphIcon } from '../icons/StudioIcons';
 
 export const PYTHON_BUILTINS = new Set([
@@ -135,6 +140,9 @@ interface ASTMetadataInspectorProps {
   localCallIdentifiers?: Set<string>;
   canGoBack?: boolean;
   onGoBack?: () => void;
+  githubMeta?: GitHubRepoMetadata | null;
+  repoScopeId?: string | null;
+  onSelectSimilarChunk?: (chunk: AstCodeChunk) => void;
 }
 
 export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
@@ -149,14 +157,72 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
   localCallIdentifiers,
   canGoBack = false,
   onGoBack,
+  githubMeta,
+  repoScopeId,
+  onSelectSimilarChunk,
 }) => {
   const [callNotice, setCallNotice] = useState<string | null>(null);
   const [showAllFileImports, setShowAllFileImports] = useState<boolean>(false);
 
+  // On-demand Semantic Similar Code state
+  const [similarChunks, setSimilarChunks] = useState<AstCodeChunk[] | null>(null);
+  const [isLoadingSimilar, setIsLoadingSimilar] = useState<boolean>(false);
+  const [similarError, setSimilarError] = useState<string | null>(null);
+
+  // On-demand Public GitHub Issues state (strictly gated on githubMeta presence)
+  const [ghIssues, setGhIssues] = useState<GitHubIssueItem[] | null>(null);
+  const [isLoadingIssues, setIsLoadingIssues] = useState<boolean>(false);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+
   useEffect(() => {
     setCallNotice(null);
     setShowAllFileImports(false);
+    setSimilarChunks(null);
+    setSimilarError(null);
+    setGhIssues(null);
+    setIssuesError(null);
   }, [chunk?.id, isOpen]);
+
+  const handleLoadSimilarCode = async () => {
+    if (!chunk) return;
+    setIsLoadingSimilar(true);
+    setSimilarError(null);
+    try {
+      const resp = await apiClient.getSimilarChunks(chunk.id, {
+        topK: 5,
+        repoId: repoScopeId ?? undefined,
+      });
+      setSimilarChunks(resp.chunks || []);
+    } catch (err: any) {
+      setSimilarChunks([]);
+      setSimilarError(err?.message || 'Unable to fetch similar code recommendations.');
+    } finally {
+      setIsLoadingSimilar(false);
+    }
+  };
+
+  const handleLoadGitHubIssues = async () => {
+    if (!chunk || !githubMeta) return;
+    setIsLoadingIssues(true);
+    setIssuesError(null);
+    const searchIdent = chunk.identifier.includes('.')
+      ? chunk.identifier.split('.').pop() || chunk.identifier
+      : chunk.identifier;
+    try {
+      const resp = await apiClient.searchGitHubIssues(
+        githubMeta.owner,
+        githubMeta.repo,
+        searchIdent,
+        { perPage: 5 }
+      );
+      setGhIssues(resp.items || []);
+    } catch (err: any) {
+      setGhIssues([]);
+      setIssuesError(err?.message || 'Unable to load related GitHub issues.');
+    } finally {
+      setIsLoadingIssues(false);
+    }
+  };
 
   const { usedImports, unusedFileImports } = useMemo(() => {
     if (!chunk || !chunk.imports || chunk.imports.length === 0) {
@@ -476,6 +542,125 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Semantic Similar Code Recommendations (On-Demand Local Vector Neighbors) */}
+      <div className="pt-1.5 border-t border-subtle" data-testid="ast-similar-code-section">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="text-ink-muted flex items-center gap-1">
+            <Sparkle size={12} weight="duotone" className="text-accent" />
+            <span>Similar Code</span>
+          </span>
+          <button
+            type="button"
+            data-testid="load-similar-code-btn"
+            disabled={isLoadingSimilar}
+            onClick={() => void handleLoadSimilarCode()}
+            className="text-[10.5px] text-accent hover:text-accent-strong hover:underline cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+          >
+            {isLoadingSimilar && <CircleNotch size={11} weight="bold" className="animate-spin" />}
+            <span>
+              {isLoadingSimilar
+                ? 'Scanning…'
+                : similarChunks !== null
+                ? 'Refresh'
+                : 'Find Similar Code'}
+            </span>
+          </button>
+        </div>
+        {similarError && <p className="text-[11px] text-danger">{similarError}</p>}
+        {similarChunks !== null && !similarError && (
+          similarChunks.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {similarChunks.map((sim) => (
+                <button
+                  key={sim.id}
+                  type="button"
+                  data-testid={`similar-chunk-${sim.id}`}
+                  onClick={() => onSelectSimilarChunk?.(sim)}
+                  className="px-2 py-0.5 rounded bg-canvas hover:bg-accent-tint border border-subtle hover:border-accent-border text-[11px] font-mono text-ink-secondary hover:text-accent inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title={`${sim.filePath}:${sim.startLine}-${sim.endLine}`}
+                >
+                  <span className="truncate max-w-[160px]">{sim.identifier}</span>
+                  <span className="text-[9.5px] text-ink-muted">{sim.fileName}</span>
+                  {sim.relevanceScore > 0 && (
+                    <span className="text-[9.5px] text-accent tabular-nums">
+                      {Math.round(sim.relevanceScore * 100)}%
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-ink-muted italic">
+              No closely similar definitions found in the current scope.
+            </p>
+          )
+        )}
+      </div>
+
+      {/* On-Demand Public GitHub Issues Lookup (Strictly Public Cloned GitHub Repos Only) */}
+      {githubMeta && (
+        <div className="pt-1.5 border-t border-subtle" data-testid="ast-github-issues-section">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-ink-muted flex items-center gap-1">
+              <MagnifyingGlass size={12} weight="duotone" className="text-warn" />
+              <span>GitHub Issues ({githubMeta.full_name})</span>
+            </span>
+            <button
+              type="button"
+              data-testid="load-github-issues-btn"
+              disabled={isLoadingIssues}
+              onClick={() => void handleLoadGitHubIssues()}
+              className="text-[10.5px] text-accent hover:text-accent-strong hover:underline cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+            >
+              {isLoadingIssues && <CircleNotch size={11} weight="bold" className="animate-spin" />}
+              <span>
+                {isLoadingIssues
+                  ? 'Searching…'
+                  : ghIssues !== null
+                  ? 'Refresh'
+                  : 'Find GitHub Issues'}
+              </span>
+            </button>
+          </div>
+          {issuesError && <p className="text-[11px] text-danger">{issuesError}</p>}
+          {ghIssues !== null && !issuesError && (
+            ghIssues.length > 0 ? (
+              <div className="space-y-1">
+                {ghIssues.map((issue) => (
+                  <a
+                    key={issue.number}
+                    href={issue.html_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid={`github-issue-${issue.number}`}
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-canvas hover:bg-elevated border border-subtle text-[11px] transition-colors"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`px-1 py-0.2 rounded text-[9px] uppercase font-semibold shrink-0 ${
+                          issue.state === 'open'
+                            ? 'bg-ok-tint text-ok border border-ok-border'
+                            : 'bg-panel text-ink-muted border border-subtle'
+                        }`}
+                      >
+                        {issue.state}
+                      </span>
+                      <span className="text-ink-muted shrink-0">#{issue.number}</span>
+                      <span className="text-ink truncate font-sans">{issue.title}</span>
+                    </span>
+                    <ArrowSquareOut size={11} weight="bold" className="text-ink-muted shrink-0" />
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-ink-muted italic">
+                No public GitHub issues mention this symbol.
+              </p>
+            )
+          )}
         </div>
       )}
     </div>

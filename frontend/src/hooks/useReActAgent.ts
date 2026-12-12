@@ -32,6 +32,7 @@ import {
   executeCodeRetrievalWorkflowStream,
   extractAnswerPreview,
 } from '../services/nemoRuntimeBridge';
+import { apiClient, ApiHttpError, isBackendOfflineError } from '../services/apiClient';
 
 export { condenseCodeSnippet, smartDistillAstChunk };
 
@@ -62,10 +63,13 @@ function getHelpContent(): string {
 - \`/status\` (or \`/repo\`) — Check current repository, indexed code definitions, and edge engine status.
 - \`/help\` — Display this command reference and workflow guide.
 
+#### Search Operators
+- \`lang:py\`, \`path:src/\`, \`-path:tests\`, \`repo:name\`, \`repo:*\`, \`"exact phrase"\`, \`/regex/\`
+
 #### Getting Started
-1. **Connect a Repository**: Click **Repositories** in the header to open \`psf/requests\` or index your local codebase.
-2. **Switch Modes**: Use the **\`/search\` | \`/chat\`** mode pill inside the input bar (or type a leading \`/\` command).
-3. **Load an Edge SLM**: Click **WebLLM: Offline -> Click to Load** in the header to activate local WebGPU synthesis and \`/chat\`.`;
+1. **Connect a Repository**: Click **Connect Repo** in the top bar to open an indexed codebase, upload a folder, or clone from GitHub.
+2. **Switch Modes**: Use the **Codebase | General** mode selector in the composer (or type a leading \`/\` command).
+3. **Load an Edge SLM**: Click the **AI Off** pill in the top bar to activate local WebGPU synthesis and \`/chat\`.`;
 }
 
 function getStatusContent(
@@ -73,17 +77,29 @@ function getStatusContent(
   activeRepoPath: string | undefined,
   activeChunksCount: number,
   webLLM: UseWebLLMReturn | undefined,
-  nemoIR?: UseNemoIRReturn
+  nemoIR?: UseNemoIRReturn,
+  activeGroup?: RepoGroup | null
 ): string {
   const repoName = activeRepo?.name || (activeRepoPath ? activeRepoPath.split(/[\\/]/).pop() : null);
   const repoPath = activeRepo?.path || activeRepoPath || null;
   const chunksCount = activeRepo?.chunksCount ?? activeRepo?.chunks_count ?? activeChunksCount;
-  const isWebLLMReady = webLLM?.status === 'ready';
+  const isWebLLMReady = webLLM?.status === 'ready' || webLLM?.status === 'generating';
   const modelId = webLLM?.currentModel || 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC';
   const modelName = `${getSlmShortLabel(modelId)} (\`${modelId}\`)`;
   const provenanceLabel = nemoIR?.provenance?.irSha256
     ? `Compiled IR (\`${nemoIR.provenance.irSha256.slice(0, 14)}\`)`
     : 'Ready & compiled';
+
+  if (activeGroup && activeGroup.repoIds.length > 0) {
+    return `### System & Repository Status
+
+- **Active Repo Group**: **${activeGroup.name}** (${activeGroup.repoIds.length} repositories: ${activeGroup.repoIds.map((id) => `\`${id}\``).join(', ')})
+- **Active Code Definitions**: **${activeChunksCount}** loaded in viewer
+- **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
+- **NemoIR Workflow Runtime**: ${provenanceLabel}
+
+${!isWebLLMReady ? '> *Tip: Click **AI Off** in the top bar to activate real-time local neural inference on your GPU.*' : ''}`;
+  }
 
   if (!repoName) {
     return `### System & Repository Status
@@ -93,7 +109,7 @@ function getStatusContent(
 - **Code Definitions Loaded**: ${activeChunksCount}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
-*Click **Repositories** in the top header to connect \`psf/requests\` or index a local codebase.*`;
+*Click **Connect Repo** in the top bar to connect an indexed repository or index a local codebase.*`;
   }
 
   return `### System & Repository Status
@@ -104,7 +120,7 @@ function getStatusContent(
 - **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
-${!isWebLLMReady ? '> *Tip: Click **WebLLM: Offline -> Click to Load** in the top header to activate real-time local neural inference on your GPU.*' : ''}`;
+${!isWebLLMReady ? '> *Tip: Click **AI Off** in the top bar to activate real-time local neural inference on your GPU.*' : ''}`;
 }
 
 function escapeRegExp(value: string): string {
@@ -274,6 +290,24 @@ export function useReActAgent(
   const isCancelledRef = useRef<boolean>(false);
   const runAbortControllerRef = useRef<AbortController | null>(null);
   const lastStreamFlushRef = useRef<number>(0);
+  const followUpBoundaryRef = useRef<number>(0);
+  const chunkCacheByIdRef = useRef<Record<string, AstCodeChunk>>(
+    Object.fromEntries(defaultChunks.map((c) => [c.id, c]))
+  );
+
+  const rememberChunks = useCallback((chunks: AstCodeChunk[]) => {
+    if (!chunks.length) return;
+    const cache = chunkCacheByIdRef.current;
+    for (const c of chunks) {
+      if (c?.id) cache[c.id] = c;
+    }
+    const keys = Object.keys(cache);
+    if (keys.length > 400) {
+      for (const oldKey of keys.slice(0, keys.length - 400)) {
+        delete cache[oldKey];
+      }
+    }
+  }, []);
 
   const exportTrace = useCallback((): boolean => {
     return Boolean(nemoIRRef.current?.exportLastTrace?.('codeseek-run'));
@@ -281,10 +315,11 @@ export function useReActAgent(
 
   const flushStreamingTokens = useCallback((accumulated: string, force = false) => {
     streamingTokensRef.current = accumulated;
-    if (!force) {
+    const now = Date.now();
+    if (!force && now - lastStreamFlushRef.current < 60) {
       return;
     }
-    lastStreamFlushRef.current = Date.now();
+    lastStreamFlushRef.current = now;
     setStreamingTokens(accumulated);
   }, []);
 
@@ -293,32 +328,42 @@ export function useReActAgent(
     setSelectedChunkIdState(id);
   }, []);
 
-  const setActiveChunks = useCallback((chunks: AstCodeChunk[]) => {
-    activeChunksRef.current = chunks;
-    setActiveChunksState(chunks);
-    setSelectedChunkIdState((current) => {
-      const nextSelected =
-        current && chunks.some((c) => c.id === current)
-          ? current
-          : chunks.length > 0
-          ? chunks[0].id
-          : null;
-      selectedChunkIdRef.current = nextSelected;
-      return nextSelected;
-    });
-    const updatedStatus: AgentStatus = {
-      ...statusRef.current,
-      activeChunkCount: chunks.length,
-      currentStepMessage:
-        chunks.length > 0
-          ? `Indexed ${chunks.length} code definitions ready for queries`
-          : statusRef.current.currentStepMessage,
-    };
-    statusRef.current = updatedStatus;
-    setAgentStatus(updatedStatus);
-  }, []);
+  const setActiveChunks = useCallback(
+    (chunks: AstCodeChunk[]) => {
+      rememberChunks(chunks);
+      activeChunksRef.current = chunks;
+      setActiveChunksState(chunks);
+      setSelectedChunkIdState((current) => {
+        const nextSelected =
+          current && chunks.some((c) => c.id === current)
+            ? current
+            : chunks.length > 0
+            ? chunks[0].id
+            : null;
+        selectedChunkIdRef.current = nextSelected;
+        return nextSelected;
+      });
+      const updatedStatus: AgentStatus = {
+        ...statusRef.current,
+        activeChunkCount: chunks.length,
+        currentStepMessage:
+          chunks.length > 0
+            ? `Indexed ${chunks.length} code definitions ready for queries`
+            : 'No indexed code definitions in this repository yet',
+      };
+      statusRef.current = updatedStatus;
+      setAgentStatus(updatedStatus);
+    },
+    [rememberChunks]
+  );
 
-  const cancelQuery = useCallback(() => {
+  const cancelQuery = useCallback((opts?: { silent?: boolean }) => {
+    const wasRunning =
+      statusRef.current.state === 'Thinking' ||
+      statusRef.current.state === 'Searching AST' ||
+      statusRef.current.state === 'Synthesizing';
+    const partialStream = stripReasoningThinkTags(streamingTokensRef.current).trim();
+
     isCancelledRef.current = true;
     runAbortControllerRef.current?.abort();
     runAbortControllerRef.current = null;
@@ -332,6 +377,25 @@ export function useReActAgent(
     }
     setStreamingTokens('');
     streamingTokensRef.current = '';
+
+    if (wasRunning && !opts?.silent) {
+      const cancelMsg: ChatMessage = {
+        id: `asst-cancel-${Date.now()}`,
+        role: 'assistant',
+        content: partialStream
+          ? `${partialStream}\n\n---\n*Stopped by user.*`
+          : '*Stopped by user.*',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        reActState: 'Complete',
+        synthesisMode: 'system',
+        cancelled: true,
+        citedChunks: [],
+      };
+      const nextMsgs = [...messagesRef.current, cancelMsg];
+      messagesRef.current = nextMsgs;
+      setMessages(nextMsgs);
+    }
+
     const cancelledStatus: AgentStatus = {
       ...statusRef.current,
       state: 'Idle',
@@ -342,7 +406,7 @@ export function useReActAgent(
   }, []);
 
   const reset = useCallback(() => {
-    cancelQuery();
+    cancelQuery({ silent: true });
     setStreamingTokens('');
     streamingTokensRef.current = '';
     const resetStatus: AgentStatus = {
@@ -358,9 +422,31 @@ export function useReActAgent(
     setAgentStatus(resetStatus);
   }, [cancelQuery]);
 
+  const resetRepoContext = useCallback(() => {
+    workflowEventsRef.current = [];
+    setWorkflowEvents([]);
+    timelineRef.current = [];
+    setTimeline([]);
+    traceBytesRef.current = null;
+    inlineTraceBytesRef.current = null;
+    setTraceBytes(null);
+    followUpBoundaryRef.current = messagesRef.current.length;
+  }, []);
+
   const clearMessages = useCallback(() => {
     messagesRef.current = [];
     setMessages([]);
+    followUpBoundaryRef.current = 0;
+    workflowEventsRef.current = [];
+    setWorkflowEvents([]);
+    timelineRef.current = [];
+    setTimeline([]);
+    traceBytesRef.current = null;
+    inlineTraceBytesRef.current = null;
+    setTraceBytes(null);
+    chunkCacheByIdRef.current = Object.fromEntries(
+      activeChunksRef.current.map((c) => [c.id, c])
+    );
     reset();
   }, [reset]);
 
@@ -517,11 +603,14 @@ Once connected, its code symbols and files will load into the code viewer and yo
           activeRepoPathRef.current,
           activeChunksRef.current.length,
           webLLMRef.current,
-          nemoIRRef.current
+          nemoIRRef.current,
+          activeGroupRef.current
         );
         appendImmediateAssistantMessage(statusContent, {
           latencyMs: 15,
-          stepMessage: activeRepoRef.current
+          stepMessage: activeGroupRef.current
+            ? `Active group: ${activeGroupRef.current.name}`
+            : activeRepoRef.current
             ? `Active repository: ${activeRepoRef.current.name}`
             : 'Ready to query codebase via Edge AI',
         });
@@ -688,6 +777,8 @@ Once connected, its code symbols and files will load into the code viewer and yo
       // In test environments, enforce gating when activeRepo is explicitly null and initialChunks is empty.
       const isAllReposQuery =
         queryOptions?.scopeMode === 'all' || /\brepo:(\*|all|__all__)\b/i.test(effectiveQuery);
+      const hasExplicitRepoOp = /\brepo:[^\s]+/i.test(effectiveQuery);
+      const hasExplicitPathOp = /(?:^|\s)-?path:[^\s]+/i.test(effectiveQuery);
       const currentGroup =
         activeGroupRef.current && activeGroupRef.current.repoIds.length > 0
           ? activeGroupRef.current
@@ -700,14 +791,14 @@ Once connected, its code symbols and files will load into the code viewer and yo
         activeRepoRef.current === null &&
         Boolean(options && 'initialChunks' in options && options.initialChunks?.length === 0);
       const shouldGateRepo =
-        !hasActiveRepo && !isAllReposQuery && (!isTestEnv || isExplicitTestGating);
+        !hasActiveRepo && !isAllReposQuery && !hasExplicitRepoOp && (!isTestEnv || isExplicitTestGating);
 
       if (shouldGateRepo) {
-        const gatingContent = `### ⚠️ No Active Repository Connected
+        const gatingContent = `### No Active Repository Connected
 
-Please select or connect a Python repository before querying code definitions.
+Please select or connect a repository before querying code definitions.
 
-- Click **Repositories** in the top header or select an auto-discovered codebase (**psf/requests** or **sample_codebase**).
+- Click **Connect Repo** in the top bar to open an indexed repository, upload a folder, or clone from GitHub.
 - Once connected, you can search function definitions, class structures, and call graphs.
 - Type \`/status\` to check environment details or \`/help\` for available commands.`;
 
@@ -780,8 +871,9 @@ Please select or connect a Python repository before querying code definitions.
       }
 
       const buildSearchOptions = (): NemoSearchOptions | undefined => {
+        // Overview queries always force hybrid search so exact/regex composer mode never breaks /overview
         const explicitMode =
-          queryOptions?.searchMode && queryOptions.searchMode !== 'hybrid'
+          !isOverview && queryOptions?.searchMode && queryOptions.searchMode !== 'hybrid'
             ? queryOptions.searchMode
             : undefined;
 
@@ -812,8 +904,11 @@ Please select or connect a Python repository before querying code definitions.
         }
 
         const opts: NemoSearchOptions = {};
-        if (activeRepoPathRef.current) opts.filePath = activeRepoPathRef.current;
-        if (activeRepoRef.current?.id) opts.repoId = activeRepoRef.current.id;
+        if (activeRepoRef.current?.id) {
+          opts.repoId = activeRepoRef.current.id;
+        } else if (activeRepoPathRef.current && !hasExplicitPathOp && !hasExplicitRepoOp) {
+          opts.filePath = activeRepoPathRef.current;
+        }
         if (explicitMode) opts.searchMode = explicitMode;
         if (!isTestEnv) opts.topK = 15;
         return opts;
@@ -834,12 +929,14 @@ Please select or connect a Python repository before querying code definitions.
             : `Analyzed query intent: "${effectiveQuery}".`,
         ];
 
-        const priorMsgs = messagesRef.current.slice(0, -1).filter((m) => m.id !== 'welcome-msg');
+        const priorMsgs = messagesRef.current
+          .slice(followUpBoundaryRef.current, -1)
+          .filter((m) => m.id !== 'welcome-msg' && m.role !== 'system');
         let followUpContext = '';
         if (priorMsgs.length >= 2) {
           const prevAsst = priorMsgs[priorMsgs.length - 1];
           const prevUser = priorMsgs[priorMsgs.length - 2];
-          if (prevUser?.role === 'user' && prevAsst?.role === 'assistant') {
+          if (prevUser?.role === 'user' && prevAsst?.role === 'assistant' && !prevAsst.cancelled) {
             followUpContext = `Previous Turn:\nUser: ${prevUser.content.slice(0, 140)}\nAssistant: ${prevAsst.content.slice(0, 220)}\n\n`;
           }
         }
@@ -857,8 +954,17 @@ Please select or connect a Python repository before querying code definitions.
         let rawAnswerOutput = '';
         let streamedBuffer = '';
         let synthesizedStageRan = false;
+        const searchMetaBox: {
+          current: {
+            totalResults: number;
+            latencyMs: number;
+            appliedOperators?: Record<string, unknown> | null;
+            regexError?: string | null;
+          } | null;
+        } = { current: null };
 
         const syncChunks = (chunks: AstCodeChunk[]) => {
+          rememberChunks(chunks);
           citedChunksList = chunks;
           activeChunksRef.current = chunks;
           setActiveChunksState(chunks);
@@ -878,8 +984,10 @@ Please select or connect a Python repository before querying code definitions.
           searchOptions: buildSearchOptions(),
           isOverview,
           repoId: activeRepoRef.current?.id,
-          repoName: activeRepoRef.current?.name,
-          repoManifest: activeRepoRef.current?.manifest,
+          repoName: activeRepoRef.current?.name || currentGroup?.name,
+          repoManifest: currentGroup
+            ? `Active Repo Group "${currentGroup.name}" spanning ${currentGroup.repoIds.length} repositories (${currentGroup.repoIds.join(', ')}).`
+            : activeRepoRef.current?.manifest,
           followUpContext,
           maxPromptTokens: modelBudget.maxPromptTokens,
           maxOutputTokens: modelBudget.maxOutputTokens,
@@ -890,7 +998,11 @@ Please select or connect a Python repository before querying code definitions.
           modelAdapter,
           signal: ac.signal,
           onChunksResolved: syncChunks,
+          onSearchMetadata: (meta) => {
+            searchMetaBox.current = meta;
+          },
           onCalleeLoaded: (firstNew, focalIdent) => {
+            rememberChunks([firstNew]);
             executionThoughts.push(
               `1-hop callee enrichment: loaded ${firstNew.identifier} (${firstNew.filePath}:${firstNew.startLine}) called by ${focalIdent}.`
             );
@@ -915,9 +1027,12 @@ Please select or connect a Python repository before querying code definitions.
           );
         };
 
-        const inlineLookupEntity = async (name: string): Promise<AstCodeChunk[]> => {
+        const inlineLookupEntity = async (
+          name: string,
+          lookupOpts?: { repoId?: string }
+        ): Promise<AstCodeChunk[]> => {
           if (activeNemoIR && typeof activeNemoIR.lookupEntity === 'function') {
-            return (await activeNemoIR.lookupEntity(name)) ?? [];
+            return (await activeNemoIR.lookupEntity(name, lookupOpts)) ?? [];
           }
           return [];
         };
@@ -927,6 +1042,7 @@ Please select or connect a Python repository before querying code definitions.
             ? activeNemoIR.runWorkflowStream(runParams)
             : executeCodeRetrievalWorkflowStream(runParams, {
                 searchAstChunks: inlineSearchAstChunks,
+                searchAstChunksDetailed: activeNemoIR?.searchAstChunksDetailed,
                 lookupEntity: inlineLookupEntity,
                 fallbackStorage: inlineFallbackStorageRef.current,
                 simulator: simulatorRef.current,
@@ -994,7 +1110,9 @@ Please select or connect a Python repository before querying code definitions.
               flushStreamingTokens('', true);
             } else if (ev.kind === 'model_delta' && ev.text) {
               streamedBuffer += ev.text;
-              streamingTokensRef.current = streamedBuffer;
+              const livePreview =
+                extractAnswerPreview(streamedBuffer) || stripReasoningThinkTags(streamedBuffer);
+              flushStreamingTokens(livePreview);
             } else if (ev.kind === 'run_failed') {
               throw new Error(ev.error || 'NemoIR workflow execution failed');
             } else if (ev.kind === 'run_completed' && ev.result && typeof ev.result === 'object') {
@@ -1014,9 +1132,13 @@ Please select or connect a Python repository before querying code definitions.
         traceBytesRef.current = bytes;
         setTraceBytes(bytes);
 
-        const effectiveAnswer = stripReasoningThinkTags(
-          rawAnswerOutput || extractAnswerPreview(streamedBuffer) || streamedBuffer
-        );
+        const searchMeta = searchMetaBox.current;
+        const effectiveAnswer =
+          searchMeta?.regexError && citedChunksList.length === 0
+            ? `### Invalid Regular Expression\n\nCould not compile regex pattern: \`${searchMeta.regexError}\`\n\n- Check for unclosed brackets \`[...]\`, parentheses \`(...)\`, or unescaped backslashes.\n- Switch Match Mode to **Hybrid** or **Exact** in **Search Options** if you want literal text matching.`
+            : stripReasoningThinkTags(
+                rawAnswerOutput || extractAnswerPreview(streamedBuffer) || streamedBuffer
+              );
         flushStreamingTokens(effectiveAnswer, true);
         if (!hasReadyLLM && citedChunksList.length > 0 && isWebLLMLoadingNow) {
           const pct = Math.min(100, Math.max(0, Math.round(webLLMRef.current?.progress || 0)));
@@ -1063,9 +1185,20 @@ Please select or connect a Python repository before querying code definitions.
           modelLabel,
           citedChunks: groundedCitedIds,
           searchHits: citedChunksList.length > 0 ? citedChunksList.slice(0, 15) : undefined,
-          searchMatcher: queryOptions?.searchMode ?? 'hybrid',
+          searchMatcher: isOverview ? 'hybrid' : queryOptions?.searchMode ?? 'hybrid',
           searchScope: isAllReposQuery ? 'all' : currentGroup ? 'group' : 'active',
           searchGroupName: !isAllReposQuery && currentGroup ? currentGroup.name : undefined,
+          totalResults: searchMeta?.totalResults,
+          appliedOperators: searchMeta?.appliedOperators ?? null,
+          regexError: searchMeta?.regexError ?? null,
+          traceSnapshot:
+            timelineRef.current.length > 0 || bytes
+              ? {
+                  timeline: [...timelineRef.current],
+                  traceBytes: bytes,
+                  provenance: activeNemoIR?.provenance ?? null,
+                }
+              : undefined,
           thoughts: executionThoughts.length > 0 ? executionThoughts : undefined,
           metrics: {
             latencyMs: totalElapsedMs,
@@ -1120,10 +1253,19 @@ Please select or connect a Python repository before querying code definitions.
         }
 
         if (!isCancelled) {
+          const backendUrl = apiClient.getBaseUrl();
+          const isOffline = isBackendOfflineError(err);
+          const isHttpErr = err instanceof ApiHttpError;
+          const failureHint = isOffline
+            ? `- The local vector backend at \`${backendUrl}\` appears unreachable. Start it with \`uvicorn app.main:app --app-dir backend --port 8000\`.`
+            : isHttpErr
+            ? `- The backend at \`${backendUrl}\` returned HTTP ${err.status}. Verify your query parameters or re-index the repository.`
+            : `- Check local WebGPU SLM / NemoIR status via \`/status\` or retry the query.`;
+
           const errorMsg: ChatMessage = {
             id: `err-${Date.now()}`,
             role: 'assistant',
-            content: `### ❌ ReAct Execution Failed\n\n**${rawErrMsg}**\n\n- The local vector backend service at \`http://localhost:8000\` may be warming up or busy.\n- Type \`/status\` to check environment details or try again.`,
+            content: `### Query Execution Failed\n\n**${rawErrMsg}**\n\n${failureHint}\n- Type \`/status\` to check environment details or try again.`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             reActState: 'Error',
             citedChunks: [],
@@ -1179,7 +1321,11 @@ Please select or connect a Python repository before querying code definitions.
     setSelectedChunkId,
     setActiveChunks,
     reset,
+    resetRepoContext,
     clearMessages,
     addMessage,
+    get chunkCacheById() {
+      return chunkCacheByIdRef.current;
+    },
   };
 }

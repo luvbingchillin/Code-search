@@ -131,9 +131,10 @@ class AdversarialTokenManager:
         />
       );
 
-      expect(countArrow).toBe(0);
-      expect(countLt).toBe(0);
-      expect(countAmp).toBe(6);
+      // Decoded HTML entities allow accurate matching of "->", "<", and "&" in plain source text
+      expect(countArrow).toBe(2);
+      expect(countLt).toBe(5);
+      expect(countAmp).toBe(1);
     });
 
     it('produces 100% valid DOM structure with zero parsing errors across diverse search terms', () => {

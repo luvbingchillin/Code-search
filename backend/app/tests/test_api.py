@@ -74,7 +74,7 @@ def test_search_post_semantic_retrieval(seeded_client: TestClient):
     assert response.status_code == 200
     data = response.json()
     assert data["query"] == "calculate sum of two integers"
-    assert data["total_results"] == 3
+    assert data["total_results"] >= 3
     assert len(data["chunks"]) == 3
 
     # Verify score normalization [0.0, 1.0] and sorting

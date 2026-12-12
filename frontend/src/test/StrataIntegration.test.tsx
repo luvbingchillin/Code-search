@@ -31,7 +31,7 @@ const InspectorHarness: React.FC<{
   onToggleViewMode,
   focusRequest,
 }) => {
-  const [mode, setMode] = useState<'source' | 'strata'>(viewMode === 'strata' ? 'strata' : 'source');
+  const [mode, setMode] = useState<'files' | 'source' | 'strata'>(viewMode === 'strata' ? 'strata' : 'source');
 
   useEffect(() => {
     if (viewMode) {
@@ -81,7 +81,7 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
       expect(codeBtn).toBeInTheDocument();
       expect(strataBtn).toBeInTheDocument();
       expect(codeBtn).toHaveTextContent('Source');
-      expect(strataBtn).toHaveTextContent('3D Strata');
+      expect(strataBtn).toHaveTextContent('Code Map');
 
       await user.click(strataBtn);
       expect(onToggle).toHaveBeenCalledTimes(1);
@@ -234,7 +234,7 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
 
       // Fallback container is rendered
       expect(screen.getByTestId('strata-canvas')).toBeInTheDocument();
-      expect(screen.getByText('3D Strata Canvas (Headless Mode)')).toBeInTheDocument();
+      expect(screen.getByText('Code Map Canvas (Headless Mode)')).toBeInTheDocument();
       expect(screen.getByText(/nodes · .* caller-callee edges · 4 layered tiers/)).toBeInTheDocument();
 
       // All 4 tiers are rendered
@@ -473,9 +473,9 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
     it('sets proper aria-pressed and role="group" attributes on view mode toggle', () => {
       render(<InspectorHarness viewMode="strata" />);
 
-      const toggleGroup = screen.getByRole('group', { name: 'Inspector mode' });
+      const toggleGroup = screen.getByRole('group', { name: 'Code panel mode' });
       expect(toggleGroup).toHaveAttribute('role', 'group');
-      expect(toggleGroup).toHaveAttribute('aria-label', 'Inspector mode');
+      expect(toggleGroup).toHaveAttribute('aria-label', 'Code panel mode');
 
       const codeBtn = screen.getByTestId('view-mode-code-btn');
       const strataBtn = screen.getByTestId('view-mode-strata-btn');

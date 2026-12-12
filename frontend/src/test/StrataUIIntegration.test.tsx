@@ -14,8 +14,8 @@ const InspectorHarness: React.FC<{
   onSelectChunk?: (id: string) => void;
   activeRepoId?: string | null;
   citedChunks?: string[];
-  initialMode?: 'source' | 'strata';
-  onModeChanged?: (mode: 'source' | 'strata') => void;
+  initialMode?: 'files' | 'source' | 'strata';
+  onModeChanged?: (mode: 'files' | 'source' | 'strata') => void;
 }> = ({
   chunks = mockAstChunks,
   selectedChunkId = mockAstChunks[0].id,
@@ -25,7 +25,7 @@ const InspectorHarness: React.FC<{
   initialMode = 'source',
   onModeChanged,
 }) => {
-  const [mode, setMode] = useState<'source' | 'strata'>(initialMode);
+  const [mode, setMode] = useState<'files' | 'source' | 'strata'>(initialMode);
   return (
     <EvidenceInspector
       mode={mode}
@@ -57,7 +57,7 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
     it('renders view mode toggle with Source and 3D Strata buttons', () => {
       render(<InspectorHarness />);
 
-      const toggle = screen.getByRole('group', { name: 'Inspector mode' });
+      const toggle = screen.getByRole('group', { name: 'Code panel mode' });
       expect(toggle).toBeInTheDocument();
 
       const codeBtn = screen.getByTestId('view-mode-code-btn');
@@ -66,7 +66,7 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       expect(codeBtn).toBeInTheDocument();
       expect(strataBtn).toBeInTheDocument();
       expect(codeBtn).toHaveTextContent('Source');
-      expect(strataBtn).toHaveTextContent('3D Strata');
+      expect(strataBtn).toHaveTextContent('Code Map');
     });
 
     it('invokes onChangeMode when clicking toggle buttons', async () => {

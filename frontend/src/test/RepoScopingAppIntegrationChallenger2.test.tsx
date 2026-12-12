@@ -147,7 +147,7 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
         (c: any[]) => c[0] === 'Where is Session.send'
       );
       expect(scopedCalls.length).toBeGreaterThan(0);
-      expect(scopedCalls[0][1]).toEqual({ filePath: 'fixtures/requests', repoId: 'requests' });
+      expect(scopedCalls[0][1]).toEqual({ repoId: 'requests' });
     });
   });
 
@@ -177,7 +177,7 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
     await waitFor(() => {
       const calls = searchAstChunksSpy.mock.calls.filter((c: any[]) => c[0] === 'Query requests');
       expect(calls.length).toBeGreaterThan(0);
-      expect(calls[0][1]).toEqual({ filePath: 'fixtures/requests', repoId: 'requests' });
+      expect(calls[0][1]).toEqual({ repoId: 'requests' });
     });
 
     // Wait for query 1 to fully complete before switching repo or sending next query
@@ -207,7 +207,7 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
     await waitFor(() => {
       const calls = searchAstChunksSpy.mock.calls.filter((c: any[]) => c[0] === 'Query calculator');
       expect(calls.length).toBeGreaterThan(0);
-      expect(calls[0][1]).toEqual({ filePath: 'backend/sample_codebase', repoId: 'sample_codebase' });
+      expect(calls[0][1]).toEqual({ repoId: 'sample_codebase' });
     });
   }, 30000);
 
@@ -241,7 +241,7 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
         (c: any[]) => c[0] === 'Query after chunk load error'
       );
       expect(calls.length).toBeGreaterThan(0);
-      expect(calls[0][1]).toEqual({ filePath: 'fixtures/requests', repoId: 'requests' });
+      expect(calls[0][1]).toEqual({ repoId: 'requests' });
     });
   });
 
@@ -291,12 +291,13 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
         (c: any[]) => c[0] === 'Fresh query after cancel'
       );
       expect(calls.length).toBeGreaterThan(0);
-      expect(calls[0][1]).toEqual({ filePath: 'fixtures/requests', repoId: 'requests' });
+      expect(calls[0][1]).toEqual({ repoId: 'requests' });
     });
   });
 
-  it('6. ConnectRepoModal indexing triggers nemoIR initial search with { filePath: repoPath }', async () => {
+  it('6. ConnectRepoModal indexing refreshes repository list and connects newly indexed repo', async () => {
     const user = userEvent.setup();
+    const getChunksSpy = vi.spyOn(apiClient, 'getRepoChunks').mockResolvedValue(requestsChunks);
     render(<App />);
 
     // Open modal
@@ -310,19 +311,15 @@ describe('Challenger 2 Empirical Verification: Scope ReAct Agent Search Queries 
     const presetBtn = screen.getByTestId('preset-requests-btn');
     await user.click(presetBtn);
 
-    searchAstChunksSpy.mockClear();
+    getChunksSpy.mockClear();
 
     // Click Index & Connect
     const indexBtn = screen.getByTestId('trigger-index-btn');
     await user.click(indexBtn);
 
-    // Verify onIndexed in App calls nemoIR.searchAstChunks('def ', { filePath: 'fixtures/requests' })
+    // Verify connecting the newly indexed repo loads language-agnostic chunks via getRepoChunks
     await waitFor(() => {
-      const initialCalls = searchAstChunksSpy.mock.calls.filter(
-        (c: any[]) => c[0] === 'def '
-      );
-      expect(initialCalls.length).toBeGreaterThan(0);
-      expect(initialCalls[0][1]).toEqual({ filePath: 'fixtures/requests' });
+      expect(getChunksSpy).toHaveBeenCalledWith('requests', 5);
     });
   });
 });

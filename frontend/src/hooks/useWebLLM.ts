@@ -438,6 +438,16 @@ export function useWebLLM(
         void syncCacheAndStorage(session, targetModel);
         void runWarmupIfNeeded(session);
       } catch (err: any) {
+        if (ac.signal.aborted || isInterruptedRef.current) {
+          isLoadedRef.current = false;
+          setActiveAdapter(null);
+          updateStatus('unloaded');
+          setProgress(0);
+          setProgressText('Model download cancelled');
+          setError(null);
+          setClassifiedError(null);
+          return;
+        }
         const sessionFailure = sessionRef.current?.lastLoadFailure ?? null;
         const failure = sessionFailure ?? classifyLoadError(targetModel, err);
         setClassifiedError(failure);
@@ -701,10 +711,10 @@ export function useWebLLM(
 
   const deleteModelCache = useCallback(
     async (modelId: string): Promise<void> => {
-      const session = await ensureSession();
       if (isLoadedRef.current && currentModelRef.current === modelId) {
         await unload();
       }
+      const session = await ensureSession();
       await session.deleteModelArtifacts(modelId);
       await syncCacheAndStorage(session, currentModelRef.current);
     },
@@ -713,6 +723,9 @@ export function useWebLLM(
 
   const clearAllModelCaches = useCallback(
     async (): Promise<DeleteAllModelArtifactsResult | null> => {
+      if (isLoadedRef.current) {
+        await unload();
+      }
       const session = await ensureSession();
       isLoadedRef.current = false;
       setActiveAdapter(null);
@@ -726,7 +739,7 @@ export function useWebLLM(
       await syncCacheAndStorage(session, currentModelRef.current);
       return res;
     },
-    [ensureSession, syncCacheAndStorage, updateStatus]
+    [ensureSession, syncCacheAndStorage, unload, updateStatus]
   );
 
   const createModelAdapter = useCallback((): ModelAdapter => {

@@ -10,6 +10,7 @@ import {
   CodeRetrievalWorkflowRunParams,
   NemoSearchOptions,
   NemoWasmStatus,
+  SearchAstResult,
   UseNemoIRReturn,
 } from '../types';
 import { apiClient } from '../services/apiClient';
@@ -50,10 +51,17 @@ export function useNemoIR(): UseNemoIRReturn {
     async (_wasmUrl?: string, _workflowUrl?: string) => {
       setWasmStatus('initializing');
       try {
-        await Promise.allSettled([apiClient.getHealth(), ensureCompiledBundle()]);
-        setWasmStatus('ready');
+        const [, compileRes] = await Promise.allSettled([
+          apiClient.getHealth(),
+          ensureCompiledBundle(),
+        ]);
+        if (compileRes.status === 'fulfilled') {
+          setWasmStatus('ready');
+        } else {
+          setWasmStatus('error');
+        }
       } catch {
-        setWasmStatus('ready');
+        setWasmStatus('error');
       }
     },
     [ensureCompiledBundle]
@@ -66,10 +74,20 @@ export function useNemoIR(): UseNemoIRReturn {
     []
   );
 
-  const lookupEntity = useCallback(async (name: string): Promise<AstCodeChunk[]> => {
-    const response = await apiClient.lookupEntity(name);
-    return response.chunks;
-  }, []);
+  const searchAstChunksDetailed = useCallback(
+    async (query: string, options?: NemoSearchOptions): Promise<SearchAstResult> => {
+      return apiClient.searchAstChunksDetailed(query, options);
+    },
+    []
+  );
+
+  const lookupEntity = useCallback(
+    async (name: string, options?: { repoId?: string }): Promise<AstCodeChunk[]> => {
+      const response = await apiClient.lookupEntity(name, options);
+      return response.chunks;
+    },
+    []
+  );
 
   const captureTraceBytes = useCallback((bytes: Uint8Array) => {
     traceBytesRef.current = bytes;
@@ -80,6 +98,7 @@ export function useNemoIR(): UseNemoIRReturn {
     (params: CodeRetrievalWorkflowRunParams): AsyncIterable<WorkflowEvent> => {
       return executeCodeRetrievalWorkflowStream(params, {
         searchAstChunks,
+        searchAstChunksDetailed,
         lookupEntity,
         fallbackStorage: fallbackStorageRef.current,
         simulator: simulatorRef.current,
@@ -87,7 +106,7 @@ export function useNemoIR(): UseNemoIRReturn {
         onTraceCaptured: captureTraceBytes,
       });
     },
-    [applyBundle, captureTraceBytes, lookupEntity, searchAstChunks]
+    [applyBundle, captureTraceBytes, lookupEntity, searchAstChunks, searchAstChunksDetailed]
   );
 
   const executeWorkflow = useCallback(
@@ -160,6 +179,7 @@ export function useNemoIR(): UseNemoIRReturn {
     isReady: wasmStatus === 'ready',
     initNemo,
     searchAstChunks,
+    searchAstChunksDetailed,
     lookupEntity,
     executeWorkflow,
     provenance,

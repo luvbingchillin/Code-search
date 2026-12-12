@@ -5,13 +5,54 @@
 import {
   AstCodeChunk,
   AstNodeType,
+  DeleteRepositoryResponse,
+  GitHubIssuesResponse,
+  GitHubRepoMetadata,
+  GitHubSearchResponse,
+  GitHubSyncStatusResponse,
   NemoSearchOptions,
   RepositoryItem,
   RepositoryTreeResponse,
   RepositoryManifestResponse,
+  SearchAstResult,
   SearchMatcherMode,
+  SimilarChunksResponse,
   StrataGraphResponse,
 } from '../types';
+
+export class ApiHttpError extends Error {
+  public readonly status: number;
+  public readonly detail: string;
+
+  constructor(status: number, detail: string) {
+    super(`API Error ${status}: ${detail}`);
+    this.name = 'ApiHttpError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export class BackendOfflineError extends Error {
+  constructor(message = 'Backend service is unreachable') {
+    super(message);
+    this.name = 'BackendOfflineError';
+  }
+}
+
+export function isBackendOfflineError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof BackendOfflineError) return true;
+  if (err instanceof ApiHttpError) return false;
+  if (err instanceof TypeError) return true;
+  const msg = String((err as { message?: string }).message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('econnrefused') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed')
+  );
+}
 
 export interface SearchResponse {
   query: string;
@@ -19,6 +60,7 @@ export interface SearchResponse {
   chunks: AstCodeChunk[];
   latency_ms: number;
   applied_operators?: Record<string, unknown> | null;
+  regex_error?: string | null;
 }
 
 export interface EntityLookupResponse {
@@ -63,6 +105,12 @@ export class ApiClient {
   private baseUrl: string;
   private timeoutMs: number;
   private activeRepoId: string | null = null;
+  private lastSearchMetadata: {
+    totalResults: number;
+    latencyMs: number;
+    appliedOperators?: Record<string, unknown> | null;
+    regexError?: string | null;
+  } | null = null;
 
   constructor(config?: ApiClientConfig) {
     const envUrl =
@@ -87,6 +135,10 @@ export class ApiClient {
 
   public getActiveRepoId(): string | null {
     return this.activeRepoId;
+  }
+
+  public getLastSearchMetadata() {
+    return this.lastSearchMetadata;
   }
 
   private async request<T>(
@@ -137,7 +189,7 @@ export class ApiClient {
         } catch {
           // fallback to statusText
         }
-        throw new Error(`API Error ${response.status}: ${errorDetail}`);
+        throw new ApiHttpError(response.status, errorDetail);
       }
 
       return (await response.json()) as T;
@@ -159,6 +211,12 @@ export class ApiClient {
 
         const normalizedError = new DOMException(finalMsg, isTimedOut ? 'TimeoutError' : 'AbortError');
         throw normalizedError;
+      }
+      if (err instanceof ApiHttpError || err instanceof BackendOfflineError) {
+        throw err;
+      }
+      if (isBackendOfflineError(err)) {
+        throw new BackendOfflineError(err?.message || `Failed to reach ${this.baseUrl}`);
       }
       throw err;
     } finally {
@@ -261,6 +319,21 @@ export class ApiClient {
     });
   }
 
+  public async searchAstChunksDetailed(
+    query: string,
+    options?: NemoSearchOptions & { signal?: AbortSignal }
+  ): Promise<SearchAstResult> {
+    const chunks = await this.searchAstChunks(query, options);
+    const meta = this.lastSearchMetadata;
+    return {
+      chunks,
+      totalResults: meta?.totalResults ?? chunks.length,
+      latencyMs: meta?.latencyMs ?? 0,
+      appliedOperators: meta?.appliedOperators ?? null,
+      regexError: meta?.regexError ?? null,
+    };
+  }
+
   /**
    * High-level routing method for useNemoIR:
    * Dispatches between exact-match entity lookup and semantic vector search.
@@ -270,7 +343,10 @@ export class ApiClient {
     options?: NemoSearchOptions & { signal?: AbortSignal }
   ): Promise<AstCodeChunk[]> {
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed) {
+      this.lastSearchMetadata = { totalResults: 0, latencyMs: 0 };
+      return [];
+    }
 
     const requestedRepo = options?.repoId ?? options?.filters?.repo;
     const isAllRepos = requestedRepo === '__all__' || requestedRepo === '*';
@@ -283,15 +359,19 @@ export class ApiClient {
 
     if (isExplicitExact || isEntityPrefix || options?.filters?.identifier || options?.identifier) {
       const target = entityTarget || trimmed;
+      const started = performance.now();
       const response = await this.lookupEntity(target, {
-        ...(scopedRepo && !isAllRepos ? { repoId: scopedRepo } : {}),
+        ...(scopedRepo ? { repoId: scopedRepo } : {}),
         signal: options?.signal,
       });
-      let chunks = response.chunks || [];
-      if (options?.topK && options.topK > 0) {
-        chunks = chunks.slice(0, options.topK);
-      }
-      return chunks;
+      const allChunks = response.chunks || [];
+      const sliced =
+        options?.topK && options.topK > 0 ? allChunks.slice(0, options.topK) : allChunks;
+      this.lastSearchMetadata = {
+        totalResults: allChunks.length,
+        latencyMs: Math.round(performance.now() - started),
+      };
+      return sliced;
     }
 
     const searchPayload: SearchRequest = {
@@ -314,8 +394,27 @@ export class ApiClient {
     }
 
     const response = await this.search(searchPayload, { signal: options?.signal });
+    const chunks = response.chunks || [];
+    this.lastSearchMetadata = {
+      totalResults: response.total_results ?? chunks.length,
+      latencyMs: response.latency_ms ?? 0,
+      appliedOperators: response.applied_operators ?? null,
+      regexError: response.regex_error ?? null,
+    };
+    return chunks;
+  }
 
-    return response.chunks || [];
+  public async deleteRepository(
+    repoId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<DeleteRepositoryResponse> {
+    return this.request<DeleteRepositoryResponse>(
+      `/api/v1/repos/${encodeURIComponent(repoId)}`,
+      {
+        method: 'DELETE',
+        signal: options?.signal,
+      }
+    );
   }
 
   public async getRepositories(): Promise<RepositoryItem[]> {
@@ -337,12 +436,17 @@ export class ApiClient {
     }
   }
 
-  public async getRepoTree(repoId: string): Promise<RepositoryTreeResponse | null> {
+  public async getRepoTree(
+    repoId: string,
+    options?: { signal?: AbortSignal; throwOnError?: boolean }
+  ): Promise<RepositoryTreeResponse | null> {
     try {
       return await this.request<RepositoryTreeResponse>(
-        `/api/v1/repos/${encodeURIComponent(repoId)}/tree`
+        `/api/v1/repos/${encodeURIComponent(repoId)}/tree`,
+        { method: 'GET', signal: options?.signal }
       );
-    } catch {
+    } catch (err) {
+      if (options?.throwOnError) throw err;
       return null;
     }
   }
@@ -374,7 +478,7 @@ export class ApiClient {
   public async getRepoFileContent(
     repoId: string,
     filePath: string,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; throwOnError?: boolean }
   ): Promise<{ repo_id: string; file_path: string; content: string; total_lines: number } | null> {
     try {
       const url = `/api/v1/repos/${encodeURIComponent(repoId)}/file?path=${encodeURIComponent(filePath)}`;
@@ -382,9 +486,74 @@ export class ApiClient {
         method: 'GET',
         signal: options?.signal,
       });
-    } catch {
+    } catch (err) {
+      if (options?.throwOnError) throw err;
       return null;
     }
+  }
+
+  public async searchGitHubRepos(
+    query: string,
+    options?: { language?: string; perPage?: number; signal?: AbortSignal }
+  ): Promise<GitHubSearchResponse> {
+    const params = new URLSearchParams({ q: query.trim() });
+    if (options?.language) params.set('language', options.language);
+    if (options?.perPage) params.set('per_page', String(options.perPage));
+    return this.request<GitHubSearchResponse>(`/api/v1/github/search?${params.toString()}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  }
+
+  public async getGitHubRepoMetadata(
+    owner: string,
+    repo: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<GitHubRepoMetadata> {
+    return this.request<GitHubRepoMetadata>(
+      `/api/v1/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      { method: 'GET', signal: options?.signal }
+    );
+  }
+
+  public async searchGitHubIssues(
+    owner: string,
+    repo: string,
+    query: string,
+    options?: { perPage?: number; signal?: AbortSignal }
+  ): Promise<GitHubIssuesResponse> {
+    const params = new URLSearchParams({ q: query.trim() });
+    if (options?.perPage) params.set('per_page', String(options.perPage));
+    return this.request<GitHubIssuesResponse>(
+      `/api/v1/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?${params.toString()}`,
+      { method: 'GET', signal: options?.signal }
+    );
+  }
+
+  public async getRepoGitHubStatus(
+    repoId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<GitHubSyncStatusResponse> {
+    return this.request<GitHubSyncStatusResponse>(
+      `/api/v1/repos/${encodeURIComponent(repoId)}/github-status`,
+      { method: 'GET', signal: options?.signal }
+    );
+  }
+
+  public async getSimilarChunks(
+    chunkId: string,
+    options?: { topK?: number; repoId?: string; signal?: AbortSignal }
+  ): Promise<SimilarChunksResponse> {
+    const encoded = encodeURIComponent(chunkId);
+    const params = new URLSearchParams();
+    if (options?.topK) params.set('top_k', String(options.topK));
+    const scopedRepo = options?.repoId ?? this.activeRepoId ?? undefined;
+    if (scopedRepo) params.set('repo_id', scopedRepo);
+    const qs = params.toString();
+    return this.request<SimilarChunksResponse>(
+      `/api/v1/chunks/${encoded}/similar${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal }
+    );
   }
 }
 

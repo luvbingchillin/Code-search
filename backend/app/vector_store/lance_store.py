@@ -114,7 +114,7 @@ class LanceDBVectorStore(BaseVectorStore):
             self._repo_where_cache[cache_key] = clause
             return clause
 
-        return f"repoFullName = '{safe}'"
+        return f"LOWER(repoFullName) = '{safe.lower()}'"
 
     def add_chunks(
         self,

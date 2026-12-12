@@ -15,10 +15,12 @@ from app.models.chunk import AstCodeChunk
 from app.parser.scanner import LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
 from app.schemas.ast_chunk import (
     GitHubIndexRequest,
+    GitHubRepoMetadata,
     IndexRequest,
     IndexResponse,
     UploadIndexRequest,
 )
+from app.services.github_client import github_client
 from app.services.ingestion import VectorIngestionService
 from app.services.repo_registry import SEED_MANIFESTS, generate_structural_manifest, repo_registry
 
@@ -108,7 +110,22 @@ def trigger_indexing(
 
     norm_path = request.source_dir.replace("\\", "/").strip().rstrip("/")
     repo_name = Path(norm_path).name or "codebase"
-    repo_id = repo_name.lower().replace(" ", "-") or "repo"
+    base_repo_id = repo_name.lower().replace(" ", "-") or "repo"
+
+    # Resolve collision-safe repo_id if another distinct path already owns base_repo_id
+    existing_repos = repo_registry.list_repositories()
+    exact_owner = next(
+        (r for r in existing_repos if r.path.replace("\\", "/").rstrip("/").lower() == norm_path.lower()),
+        None,
+    )
+    if exact_owner is not None:
+        repo_id = exact_owner.id
+    elif any(r.id == base_repo_id for r in existing_repos):
+        import hashlib
+        suffix = hashlib.sha1(norm_path.lower().encode("utf-8")).hexdigest()[:4]
+        repo_id = f"{base_repo_id}-{suffix}"
+    else:
+        repo_id = base_repo_id
 
     start_time = time.perf_counter()
     if request.include_all_languages:
@@ -134,6 +151,7 @@ def trigger_indexing(
         files_count=len(files),
         chunks_count=chunks_count,
         manifest=manifest_text,
+        repo_id_override=repo_id,
     )
 
     # Invalidate cached 3D strata graph for this repository
@@ -307,6 +325,7 @@ def trigger_github_indexing(
         extracted.extend(ingestion_service.scanner.scan_repository_file(fpath, repo_root=str(clone_dir)))
 
     if not extracted:
+        _force_rmtree(clone_dir)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"No supported source or documentation files found in {owner}/{repo_name}.",
@@ -316,16 +335,75 @@ def trigger_github_indexing(
     elapsed = time.perf_counter() - start_time
 
     display_name = f"{owner}/{repo_name}"
-    manifest_text = generate_structural_manifest(display_name, extracted)
+
+    # Capture pinned HEAD commit SHA from shallow clone (best-effort)
+    head_sha: Optional[str] = None
+    try:
+        sha_proc = subprocess.run(
+            ["git", "-C", str(clone_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if sha_proc.returncode == 0 and sha_proc.stdout.strip():
+            head_sha = sha_proc.stdout.strip()
+    except Exception:
+        head_sha = None
+
+    # Best-effort GitHub REST API metadata enrichment (never blocks cloning if offline/rate-limited)
+    gh_meta: Optional[GitHubRepoMetadata] = None
+    try:
+        gh_meta = github_client.get_repository(owner, repo_name)
+    except Exception:
+        gh_meta = GitHubRepoMetadata(
+            owner=owner,
+            repo=repo_name,
+            full_name=display_name,
+            html_url=f"https://github.com/{display_name}",
+            default_branch=(request.branch.strip() if request.branch else "main"),
+        )
+
+    if gh_meta is not None:
+        gh_meta = gh_meta.model_copy(
+            update={
+                "indexed_commit_sha": head_sha,
+                "default_branch": (
+                    request.branch.strip()
+                    if request.branch and request.branch.strip()
+                    else gh_meta.default_branch
+                ),
+            }
+        )
+
+    structural_manifest = generate_structural_manifest(display_name, extracted)
+    header_notes: List[str] = []
+    if gh_meta and gh_meta.description:
+        header_notes.append(f"{display_name}: {gh_meta.description}")
+    if gh_meta and gh_meta.topics:
+        header_notes.append(f"Topics: {', '.join(gh_meta.topics[:8])}")
+    manifest_text = (
+        "\n".join(header_notes) + "\n\n" + structural_manifest
+        if header_notes
+        else structural_manifest
+    )
+
     repo_path_str = f"data/cloned_repos/{repo_id}"
+    repo_description = (
+        gh_meta.description
+        if gh_meta and gh_meta.description
+        else f"GitHub OSS repo {display_name} ({len(files)} files, {chunks_count} definitions)"
+    )
 
     repo_registry.record_indexed_repository(
         source_dir=repo_path_str,
         files_count=len(files),
         chunks_count=chunks_count,
         name=display_name,
-        description=f"GitHub OSS repo {display_name} ({len(files)} files, {chunks_count} definitions)",
+        description=repo_description,
         manifest=manifest_text,
+        repo_id_override=repo_id,
+        github_meta=gh_meta,
     )
 
     from app.api.v1.endpoints.repos import invalidate_strata_cache

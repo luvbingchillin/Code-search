@@ -5,7 +5,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 from app.models.chunk import AstCodeChunk
 from app.parser.extractor import PythonAstExtractor
@@ -82,22 +82,112 @@ DEFAULT_EXCLUDE_PATTERNS = [
     "*.egg-info",
 ]
 
+_GENERIC_CLASS_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:pub(?:\([^)]+\))?\s+)?(?:class|interface|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:extends|implements|:)\s*([A-Za-z0-9_.,\s]+))?"
+)
+_GO_STRUCT_RE = re.compile(r"^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)\b")
+_GENERIC_FUNC_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?(?:function|fn|func|def)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_JS_ARROW_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*=>"
+)
 _GENERIC_BOUNDARY_RE = re.compile(
-    r"^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|fn|pub\s+fn|struct|impl|enum|func|def|##?)\s+([A-Za-z0-9_.-]+)"
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|fn|struct|impl|enum|trait|func|def|##?)\s+([A-Za-z0-9_.-]+)"
 )
 _GO_METHOD_RE = re.compile(
     r"^\s*func\s*\(\s*[A-Za-z0-9_]+\s+\*?([A-Za-z0-9_]+)(?:\[[^\]]+\])?\s*\)\s*([A-Za-z0-9_]+)"
 )
+_CALL_IDENT_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]{1,48})\s*\(")
+_IMPORT_RE = re.compile(
+    r'^\s*(?:import\s+.*?\s+from\s+["\']([^"\']+)["\']|import\s+["\']([^"\']+)["\']|use\s+([A-Za-z0-9_:]+)|from\s+([A-Za-z0-9_.]+)\s+import)'
+)
+_NON_CALL_KEYWORDS = frozenset({
+    "if", "for", "while", "switch", "catch", "return", "sizeof", "typeof", "new", "delete",
+    "match", "func", "function", "async", "await", "export", "import", "from", "class",
+    "struct", "interface", "enum", "type", "const", "let", "var", "def", "fn", "pub",
+    "else", "try", "finally", "throw", "yield", "super", "this", "self", "print", "len",
+    "make", "append", "cap", "panic", "recover", "Some", "None", "Ok", "Err", "Vec",
+})
+_CODE_GRAPH_LANGUAGES = frozenset({"typescript", "javascript", "go", "rust", "java", "kotlin", "csharp", "cpp", "c"})
 
 
 def _match_generic_symbol(line: str) -> Optional[str]:
     go_m = _GO_METHOD_RE.match(line)
     if go_m:
         return f"{go_m.group(1)}.{go_m.group(2)}"
+    go_st = _GO_STRUCT_RE.match(line)
+    if go_st:
+        return go_st.group(1)
     m = _GENERIC_BOUNDARY_RE.match(line)
     if m:
         return m.group(1)
     return None
+
+
+def _classify_generic_block(
+    lines: List[str],
+    language: str,
+    file_imports: List[str],
+) -> tuple[str, Optional[str], List[str], List[str], List[str]]:
+    """Extract lightweight (astNodeType, identifier, calls, imports, bases) for JS/TS/Go/Rust."""
+    node_type = "Block"
+    ident: Optional[str] = None
+    bases: List[str] = []
+
+    for ln in lines[:12]:
+        go_m = _GO_METHOD_RE.match(ln)
+        if go_m:
+            node_type = "FunctionDef"
+            ident = f"{go_m.group(1)}.{go_m.group(2)}"
+            break
+        go_st = _GO_STRUCT_RE.match(ln)
+        if go_st:
+            node_type = "ClassDef"
+            ident = go_st.group(1)
+            break
+        cls_m = _GENERIC_CLASS_RE.match(ln)
+        if cls_m:
+            node_type = "ClassDef"
+            ident = cls_m.group(1)
+            if cls_m.group(2):
+                raw_bases = re.split(r"[,&]", cls_m.group(2).split("{")[0])
+                bases = [b.strip().split("<")[0].split()[0] for b in raw_bases if b.strip()][:4]
+            break
+        fn_m = _GENERIC_FUNC_RE.match(ln)
+        if fn_m:
+            node_type = "FunctionDef"
+            ident = fn_m.group(1)
+            break
+        arrow_m = _JS_ARROW_RE.match(ln)
+        if arrow_m:
+            node_type = "FunctionDef"
+            ident = arrow_m.group(1)
+            break
+        fallback_sym = _match_generic_symbol(ln)
+        if fallback_sym and ident is None:
+            ident = fallback_sym
+
+    calls: List[str] = []
+    if language in _CODE_GRAPH_LANGUAGES:
+        own_leaf = ident.split(".")[-1] if ident else ""
+        seen_calls: Set[str] = set()
+        for ln in lines:
+            stripped = ln.strip()
+            if stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*"):
+                continue
+            for call_m in _CALL_IDENT_RE.finditer(ln):
+                callee = call_m.group(1)
+                if callee in _NON_CALL_KEYWORDS or callee == own_leaf or callee in seen_calls:
+                    continue
+                seen_calls.add(callee)
+                calls.append(callee)
+                if len(calls) >= 16:
+                    break
+            if len(calls) >= 16:
+                break
+
+    return node_type, ident, calls, list(file_imports[:12]), bases
 
 
 class CodebaseScanner:
@@ -273,50 +363,82 @@ class CodebaseScanner:
         lines = text.splitlines()
         total = len(lines)
 
+        file_imports: List[str] = []
+        if language in _CODE_GRAPH_LANGUAGES:
+            for ln in lines[:80]:
+                imp_m = _IMPORT_RE.match(ln)
+                if imp_m:
+                    mod = next((g for g in imp_m.groups() if g), None)
+                    if mod and mod not in file_imports:
+                        file_imports.append(mod)
+
         chunks: List[AstCodeChunk] = []
-        start_idx = 0
-        while start_idx < total:
-            end_idx = min(total, start_idx + window_lines)
-            # Snap end boundary slightly earlier at a clean structural boundary if near window end
-            if end_idx < total and end_idx - start_idx > 25:
-                for probe in range(end_idx - 1, start_idx + 20, -1):
-                    if _match_generic_symbol(lines[probe]) or not lines[probe].strip():
-                        end_idx = probe
-                        break
 
-            block_lines = lines[start_idx:end_idx]
-            block_code = "\n".join(block_lines).strip("\n")
-            if block_code.strip():
-                start_line = start_idx + 1
-                end_line = end_idx
-                ident = f"{file_name}:L{start_line}-{end_line}"
-                for ln in block_lines[:12]:
-                    sym = _match_generic_symbol(ln)
-                    if sym:
-                        ident = sym
-                        break
+        # For code-graph languages (JS/TS/Go/Rust/Java/C/C++/C#), prefer splitting cleanly at top-level
+        # declaration boundaries so each class/struct/function becomes its own searchable chunk & Strata node.
+        segment_ranges: List[Tuple[int, int]] = []
+        if language in _CODE_GRAPH_LANGUAGES:
+            decl_starts: List[int] = []
+            for idx, ln in enumerate(lines):
+                # Only split at column-0 declarations (no leading indentation) so nested methods stay with their class
+                if ln and not ln[0].isspace() and _match_generic_symbol(ln):
+                    decl_starts.append(idx)
+            if len(decl_starts) >= 2:
+                # Attach leading preamble/imports to the first declaration
+                for i, start_at in enumerate(decl_starts):
+                    seg_start = 0 if i == 0 else start_at
+                    seg_end = decl_starts[i + 1] if i + 1 < len(decl_starts) else total
+                    if seg_end > seg_start:
+                        segment_ranges.append((seg_start, seg_end))
 
-                first_non_empty = next((ln.strip() for ln in block_lines if ln.strip()), "")
-                chunks.append(
-                    AstCodeChunk(
-                        id=f"{rel_path}:{ident}:{start_line}",
-                        filePath=rel_path,
-                        fileName=file_name,
-                        astNodeType="Block",
-                        identifier=ident,
-                        startLine=start_line,
-                        endLine=end_line,
-                        code=block_code,
-                        relevanceScore=0.0,
-                        language=language,
-                        summary=first_non_empty[:160] if first_non_empty else None,
+        if not segment_ranges:
+            segment_ranges = [(0, total)]
+
+        for seg_start, seg_end in segment_ranges:
+            start_idx = seg_start
+            while start_idx < seg_end:
+                end_idx = min(seg_end, start_idx + window_lines)
+                # Snap end boundary slightly earlier at a clean structural boundary if near window end
+                if end_idx < seg_end and end_idx - start_idx > 25:
+                    for probe in range(end_idx - 1, start_idx + 20, -1):
+                        if _match_generic_symbol(lines[probe]) or not lines[probe].strip():
+                            end_idx = probe
+                            break
+
+                block_lines = lines[start_idx:end_idx]
+                block_code = "\n".join(block_lines).strip("\n")
+                if block_code.strip():
+                    start_line = start_idx + 1
+                    end_line = end_idx
+                    node_type, extracted_ident, calls, imports, bases = _classify_generic_block(
+                        block_lines, language, file_imports
                     )
-                )
+                    ident = extracted_ident or f"{file_name}:L{start_line}-{end_line}"
 
-            if end_idx >= total:
-                break
-            next_start = max(start_idx + 1, end_idx - overlap_lines)
-            start_idx = next_start
+                    first_non_empty = next((ln.strip() for ln in block_lines if ln.strip()), "")
+                    chunks.append(
+                        AstCodeChunk(
+                            id=f"{rel_path}:{ident}:{start_line}",
+                            filePath=rel_path,
+                            fileName=file_name,
+                            astNodeType=node_type,
+                            identifier=ident,
+                            startLine=start_line,
+                            endLine=end_line,
+                            code=block_code,
+                            relevanceScore=0.0,
+                            language=language,
+                            imports=imports,
+                            calls=calls,
+                            bases=bases,
+                            summary=first_non_empty[:160] if first_non_empty else None,
+                        )
+                    )
+
+                if end_idx >= seg_end:
+                    break
+                next_start = max(start_idx + 1, end_idx - overlap_lines)
+                start_idx = next_start
 
         return chunks
 
