@@ -20,7 +20,7 @@ import {
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, IndexProgressResponse } from '../../services/apiClient';
 import {
   GitHubRepoMetadata,
   GitHubSyncStatusResponse,
@@ -101,6 +101,7 @@ interface ConnectRepoModalProps {
   onClose: () => void;
   activeRepoId?: string | null;
   onSelectRepo?: (repo: RepositoryItem) => void;
+  onDisconnectRepo?: () => void;
   onDeleteRepo?: (repoId: string) => Promise<void> | void;
   onIndexed?: (stats: { files: number; chunks: number; time: number; repoPath: string; repoId?: string }) => void;
   initialTab?: 'existing' | 'groups' | 'add';
@@ -117,6 +118,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   onClose,
   activeRepoId,
   onSelectRepo,
+  onDisconnectRepo,
   onDeleteRepo,
   onIndexed,
   initialTab = 'existing',
@@ -136,7 +138,12 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepositoryItem[]>([]);
-  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, onClose);
+  const [isIndexing, setIsIndexing] = useState<boolean>(false);
+  const handleSafeClose = React.useCallback(() => {
+    if (isIndexing) return;
+    onClose();
+  }, [isIndexing, onClose]);
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, handleSafeClose);
 
   const effectiveGroups = controlledGroups ?? internalGroups;
 
@@ -168,9 +175,10 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   const [ghSyncByRepoId, setGhSyncByRepoId] = useState<
     Record<string, GitHubSyncStatusResponse | 'checking'>
   >({});
-  const [isIndexing, setIsIndexing] = useState<boolean>(false);
   const [indexingElapsedSec, setIndexingElapsedSec] = useState<number>(0);
   const [indexingRepoId, setIndexingRepoId] = useState<string | null>(null);
+  const [indexProgress, setIndexProgress] = useState<IndexProgressResponse | null>(null);
+  const activeIndexJobIdRef = useRef<string | null>(null);
   const indexAbortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pickedFolderInfo, setPickedFolderInfo] = useState<{
@@ -192,13 +200,34 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
   useEffect(() => {
     if (!isIndexing) {
       setIndexingElapsedSec(0);
+      setIndexProgress(null);
+      activeIndexJobIdRef.current = null;
       return;
     }
     const started = Date.now();
     const timer = window.setInterval(() => {
       setIndexingElapsedSec(Math.max(1, Math.round((Date.now() - started) / 1000)));
     }, 1000);
-    return () => window.clearInterval(timer);
+
+    let cancelled = false;
+    const poll = async () => {
+      const jobId = activeIndexJobIdRef.current;
+      if (!jobId || cancelled) return;
+      const snap = await apiClient.getIndexProgress(jobId);
+      if (!cancelled && snap) {
+        setIndexProgress(snap);
+      }
+    };
+    const pollTimer = window.setInterval(() => {
+      void poll();
+    }, 500);
+    void poll();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.clearInterval(pollTimer);
+    };
   }, [isIndexing]);
 
   useEffect(() => {
@@ -367,7 +396,17 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     }
 
     const ac = new AbortController();
+    const jobId = `idx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    activeIndexJobIdRef.current = jobId;
     indexAbortRef.current = ac;
+    setIndexProgress({
+      job_id: jobId,
+      stage: 'scanning',
+      message: 'Scanning directory and parsing AST definitions…',
+      current: 0,
+      total: 0,
+      percent: 6,
+    });
     setIsIndexing(true);
     setIndexingRepoId(targetPath || null);
     setError(null);
@@ -391,6 +430,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         );
         resp = await apiClient.indexUploadedFiles(effectiveRepoName, payloads, {
           signal: ac.signal,
+          jobId,
         });
         effectiveRepoPath = resp.repo_path || effectiveRepoPath;
       } else {
@@ -398,6 +438,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
           includeAllLanguages: true,
           forceReindex: Boolean(targetPath),
           signal: ac.signal,
+          jobId,
         });
         effectiveRepoPath = resp.repo_path || pathToIndex;
       }
@@ -423,7 +464,11 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     }
   };
 
-  const handleGitHubIndex = async (overrideUrl?: string, overrideBranch?: string) => {
+  const handleGitHubIndex = async (
+    overrideUrl?: string,
+    overrideBranch?: string,
+    syncRepoId?: string
+  ) => {
     const urlToClone = (overrideUrl ?? githubUrl).trim();
     const branchToClone = (overrideBranch ?? githubBranch).trim() || undefined;
     if (!urlToClone) {
@@ -432,8 +477,19 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
     }
 
     const ac = new AbortController();
+    const jobId = `gh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    activeIndexJobIdRef.current = jobId;
     indexAbortRef.current = ac;
+    setIndexProgress({
+      job_id: jobId,
+      stage: 'cloning',
+      message: `Cloning ${urlToClone} from GitHub…`,
+      current: 0,
+      total: 0,
+      percent: 6,
+    });
     setIsIndexing(true);
+    setIndexingRepoId(syncRepoId ?? null);
     setError(null);
     setStatusNotice(null);
     setSuccessStats(null);
@@ -442,7 +498,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
       const resp = await apiClient.indexGitHubRepo(
         urlToClone,
         branchToClone,
-        { signal: ac.signal }
+        { signal: ac.signal, jobId }
       );
       const effectiveRepoPath = resp.repo_path || urlToClone;
       const repoLabel = resp.repo_id?.replace('__', '/') || urlToClone;
@@ -471,6 +527,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
         indexAbortRef.current = null;
       }
       setIsIndexing(false);
+      setIndexingRepoId(null);
     }
   };
 
@@ -580,15 +637,15 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
       aria-labelledby="connect-repo-modal-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
-          onClose();
+          handleSafeClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop backdrop-blur-xs p-4 emil-backdrop"
     >
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="relative w-full max-w-2xl rounded-2xl bg-panel border border-strong studio-shadow-popover p-5 sm:p-6 text-ink flex flex-col space-y-4 max-h-[90vh] overflow-hidden focus:outline-none"
+        className="relative w-full max-w-2xl rounded-2xl bg-panel border border-strong studio-shadow-popover p-5 sm:p-6 text-ink flex flex-col space-y-4 max-h-[90vh] overflow-hidden focus:outline-none emil-modal"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between pb-3 border-b border-subtle">
@@ -611,9 +668,11 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
           <button
             type="button"
             data-testid="close-connect-repo-modal-btn"
-            onClick={onClose}
+            disabled={isIndexing}
+            onClick={handleSafeClose}
             aria-label="Close repository modal"
-            className="text-ink-muted hover:text-ink transition-colors w-8 h-8 flex items-center justify-center rounded-lg hover:bg-elevated cursor-pointer shrink-0"
+            title={isIndexing ? 'Cancel indexing before closing' : 'Close repository modal'}
+            className="text-ink-muted hover:text-ink transition-colors w-8 h-8 flex items-center justify-center rounded-lg hover:bg-elevated cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <X size={16} weight="bold" />
           </button>
@@ -643,7 +702,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             <FolderSimple size={14} weight={activeTab === 'existing' ? 'duotone' : 'regular'} />
             <span>Existing Repositories</span>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
                 activeTab === 'existing'
                   ? 'bg-black/20 text-on-solid'
                   : 'bg-elevated text-ink-muted'
@@ -671,7 +730,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             <Stack size={14} weight={activeTab === 'groups' ? 'duotone' : 'regular'} />
             <span>Repo Groups</span>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
                 activeTab === 'groups'
                   ? 'bg-black/20 text-on-solid'
                   : 'bg-elevated text-ink-muted'
@@ -700,6 +759,63 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             <span>Add New Repository</span>
           </button>
         </div>
+
+        {/* Shared Active Indexing Banner (visible across Existing, Groups & Add tabs) */}
+        {isIndexing && (() => {
+          const pct = Math.min(100, Math.max(4, indexProgress?.percent ?? 6));
+          const stageMsg =
+            indexProgress?.message || 'Scanning directory and indexing code definitions locally…';
+          return (
+            <div
+              data-testid="indexing-progress-banner"
+              role="status"
+              aria-live="polite"
+              className="p-3 rounded-xl bg-accent-tint border border-accent-border space-y-2 text-xs text-accent shrink-0"
+            >
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CircleNotch size={15} weight="bold" className="animate-spin shrink-0" />
+                  <span className="truncate font-medium">{stageMsg}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    data-testid="indexing-progress-percent"
+                    className="font-mono text-[11px] font-semibold tabular-nums"
+                  >
+                    {pct}%
+                  </span>
+                  {indexingElapsedSec > 0 && (
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                      {indexingElapsedSec}s
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="cancel-index-btn"
+                    onClick={handleCancelIndexing}
+                    className="px-2.5 py-1 rounded-md bg-panel hover:bg-elevated border border-subtle text-ink-secondary hover:text-ink text-[11px] font-medium cursor-pointer emil-press"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Repository indexing progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+                className="w-full h-1.5 rounded-full bg-canvas border border-subtle overflow-hidden"
+              >
+                <div
+                  data-testid="indexing-progress-bar-fill"
+                  className="w-full h-full bg-accent-solid origin-left transition-transform duration-200 ease-linear"
+                  style={{ transform: `scaleX(${pct / 100})` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Tab 1: Existing Repositories */}
         {activeTab === 'existing' && (
@@ -816,7 +932,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                               {repo.name}
                             </span>
                             {isActive && (
-                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-ok-tint text-ok border border-ok-border">
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-ok-tint text-ok border border-ok-border">
                                 Active
                               </span>
                             )}
@@ -882,13 +998,18 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                                 onClick={() =>
                                   void handleGitHubIndex(
                                     repo.github_meta!.html_url,
-                                    repo.github_meta!.default_branch
+                                    repo.github_meta!.default_branch,
+                                    repo.id
                                   )
                                 }
-                                className="px-2.5 py-1.5 rounded-lg bg-warn-tint hover:bg-warn-solid text-warn hover:text-on-solid border border-warn-border text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                                className="px-2.5 py-1.5 rounded-lg bg-warn-tint hover:bg-warn-solid text-warn hover:text-on-solid border border-warn-border text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 emil-press"
                                 title={`Upstream HEAD ${syncState.latest_sha?.slice(0, 7)} has new commits. Click to re-clone & sync.`}
                               >
-                                <ArrowsClockwise size={13} weight="bold" />
+                                {isThisIndexing ? (
+                                  <CircleNotch size={13} weight="bold" className="animate-spin" />
+                                ) : (
+                                  <ArrowsClockwise size={13} weight="bold" />
+                                )}
                                 <span>Sync</span>
                               </button>
                             );
@@ -967,6 +1088,22 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                           )}
                           <span>Re-index</span>
                         </button>
+
+                        {isActive && onDisconnectRepo && (
+                          <button
+                            type="button"
+                            data-testid={`disconnect-repo-btn-${repo.id}`}
+                            onClick={() => {
+                              onDisconnectRepo();
+                              onClose();
+                            }}
+                            disabled={isIndexing}
+                            className="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-danger-tint text-ink-secondary hover:text-danger border border-subtle hover:border-danger-border text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 emil-press"
+                            title="Disconnect active repository"
+                          >
+                            Disconnect
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -1055,7 +1192,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                               {group.name}
                             </span>
                             {isGroupActive && (
-                              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-ok-tint text-ok border border-ok-border">
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-ok-tint text-ok border border-ok-border">
                                 Active Group
                               </span>
                             )}
@@ -1462,7 +1599,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                                   <span>{item.stars.toLocaleString()}</span>
                                 </span>
                                 {item.language && (
-                                  <span className="px-1.5 py-0.2 rounded bg-panel border border-subtle text-[10px] font-mono text-ink-secondary">
+                                  <span className="px-1.5 py-0.5 rounded bg-panel border border-subtle text-[10px] font-mono text-ink-secondary">
                                     {item.language}
                                   </span>
                                 )}
@@ -1475,7 +1612,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                                   <span
                                     className={`text-[10px] font-mono tabular-nums ${
                                       isLarge
-                                        ? 'px-1.5 py-0.2 rounded bg-warn-tint text-warn border border-warn-border'
+                                        ? 'px-1.5 py-0.5 rounded bg-warn-tint text-warn border border-warn-border'
                                         : 'text-ink-muted'
                                     }`}
                                     title={
@@ -1662,7 +1799,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                     >
                       <div className="flex items-center justify-between mb-1">
                         <span className="font-semibold text-xs text-accent">psf/requests</span>
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-panel border border-subtle text-ink-muted font-mono">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-panel border border-subtle text-ink-muted font-mono">
                           fixtures/requests
                         </span>
                       </div>
@@ -1686,7 +1823,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                     >
                       <div className="flex items-center justify-between mb-1">
                         <span className="font-semibold text-xs text-ok">sample_codebase</span>
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-panel border border-subtle text-ink-muted font-mono">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-panel border border-subtle text-ink-muted font-mono">
                           backend/sample
                         </span>
                       </div>
@@ -1697,26 +1834,6 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                   </div>
                 </div>
               </>
-            )}
-
-            {isIndexing && (
-              <div className="p-3.5 rounded-xl bg-accent-tint border border-accent-border flex items-center justify-between gap-2.5 text-xs text-accent">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CircleNotch size={16} weight="bold" className="animate-spin shrink-0" />
-                  <span className="truncate">
-                    Scanning directory and indexing code definitions locally
-                    {indexingElapsedSec > 0 ? ` (${indexingElapsedSec}s)…` : '…'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  data-testid="cancel-index-btn"
-                  onClick={handleCancelIndexing}
-                  className="px-2.5 py-1 rounded-md bg-panel hover:bg-elevated border border-subtle text-ink-secondary hover:text-ink text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
             )}
 
             {error && (
@@ -1735,7 +1852,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
             {successStats && (
               <div
                 data-testid="index-success-stats"
-                className="p-3.5 rounded-xl bg-ok-tint border border-ok-border flex flex-col space-y-2 text-xs text-ok"
+                className="p-3.5 rounded-xl bg-ok-tint border border-ok-border flex flex-col space-y-2 text-xs text-ok emil-success-pop"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-semibold text-ok">
@@ -1746,7 +1863,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                     type="button"
                     data-testid="open-indexed-workspace-btn"
                     onClick={onClose}
-                    className="px-2.5 py-1 rounded-md bg-ok-solid hover:bg-ok-solid-hover text-on-solid text-[11px] font-medium cursor-pointer shrink-0"
+                    className="px-2.5 py-1 rounded-md bg-ok-solid hover:bg-ok-solid-hover text-on-solid text-[11px] font-medium cursor-pointer shrink-0 emil-press"
                   >
                     Open Workspace
                   </button>

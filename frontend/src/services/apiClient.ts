@@ -63,6 +63,15 @@ export interface SearchResponse {
   regex_error?: string | null;
 }
 
+export interface IndexProgressResponse {
+  job_id: string;
+  stage: string;
+  message: string;
+  current: number;
+  total: number;
+  percent: number;
+}
+
 export interface EntityLookupResponse {
   identifier: string;
   count: number;
@@ -249,6 +258,7 @@ export class ApiClient {
       includeAllLanguages?: boolean;
       signal?: AbortSignal;
       timeoutMs?: number;
+      jobId?: string;
     }
   ): Promise<IndexResponse> {
     return this.request<IndexResponse>('/api/v1/index', {
@@ -257,42 +267,59 @@ export class ApiClient {
         source_dir: sourceDir,
         force_reindex: options?.forceReindex ?? false,
         include_all_languages: options?.includeAllLanguages ?? false,
+        ...(options?.jobId ? { job_id: options.jobId } : {}),
       }),
       signal: options?.signal,
-      timeoutMs: options?.timeoutMs ?? 60000,
+      timeoutMs: options?.timeoutMs ?? 180000,
     });
   }
 
   public async indexGitHubRepo(
     repoUrl: string,
     branch?: string,
-    options?: { signal?: AbortSignal; timeoutMs?: number }
+    options?: { signal?: AbortSignal; timeoutMs?: number; jobId?: string }
   ): Promise<IndexResponse> {
     return this.request<IndexResponse>('/api/v1/index/github', {
       method: 'POST',
       body: JSON.stringify({
         repo_url: repoUrl,
         ...(branch ? { branch } : {}),
+        ...(options?.jobId ? { job_id: options.jobId } : {}),
       }),
       signal: options?.signal,
-      timeoutMs: options?.timeoutMs ?? 90000,
+      timeoutMs: options?.timeoutMs ?? 300000,
     });
   }
 
   public async indexUploadedFiles(
     repoName: string,
     files: Array<{ path: string; content: string }>,
-    options?: { signal?: AbortSignal; timeoutMs?: number }
+    options?: { signal?: AbortSignal; timeoutMs?: number; jobId?: string }
   ): Promise<IndexResponse> {
     return this.request<IndexResponse>('/api/v1/index/upload', {
       method: 'POST',
       body: JSON.stringify({
         repo_name: repoName,
         files,
+        ...(options?.jobId ? { job_id: options.jobId } : {}),
       }),
       signal: options?.signal,
-      timeoutMs: options?.timeoutMs ?? 60000,
+      timeoutMs: options?.timeoutMs ?? 180000,
     });
+  }
+
+  public async getIndexProgress(
+    jobId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<IndexProgressResponse | null> {
+    try {
+      return await this.request<IndexProgressResponse>(
+        `/api/v1/index/progress/${encodeURIComponent(jobId)}`,
+        { method: 'GET', signal: options?.signal, timeoutMs: 5000 }
+      );
+    } catch {
+      return null;
+    }
   }
 
   public async lookupEntity(

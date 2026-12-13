@@ -5,9 +5,10 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_ingestion_service
@@ -16,6 +17,7 @@ from app.parser.scanner import LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
 from app.schemas.ast_chunk import (
     GitHubIndexRequest,
     GitHubRepoMetadata,
+    IndexProgressResponse,
     IndexRequest,
     IndexResponse,
     UploadIndexRequest,
@@ -25,6 +27,66 @@ from app.services.ingestion import VectorIngestionService
 from app.services.repo_registry import SEED_MANIFESTS, generate_structural_manifest, repo_registry
 
 router = APIRouter()
+
+_PROGRESS_LOCK = threading.Lock()
+_INDEX_PROGRESS: Dict[str, IndexProgressResponse] = {}
+
+
+def _set_progress(
+    job_id: Optional[str],
+    stage: str,
+    message: str,
+    current: int = 0,
+    total: int = 0,
+    percent: int = 0,
+) -> None:
+    if not job_id:
+        return
+    clamped = max(0, min(100, int(percent)))
+    with _PROGRESS_LOCK:
+        if len(_INDEX_PROGRESS) > 64:
+            oldest_key = next(iter(_INDEX_PROGRESS))
+            _INDEX_PROGRESS.pop(oldest_key, None)
+        _INDEX_PROGRESS[job_id] = IndexProgressResponse(
+            job_id=job_id,
+            stage=stage,
+            message=message,
+            current=current,
+            total=total,
+            percent=clamped,
+        )
+
+
+def _make_embed_progress_cb(job_id: Optional[str], start_pct: int = 20, end_pct: int = 95):
+    def _cb(done: int, total: int) -> None:
+        ratio = (done / total) if total > 0 else 1.0
+        pct = start_pct + int(ratio * (end_pct - start_pct))
+        _set_progress(
+            job_id,
+            stage="embedding",
+            message=f"Embedding {done:,} / {total:,} definitions…",
+            current=done,
+            total=total,
+            percent=pct,
+        )
+    return _cb
+
+
+@router.get("/index/progress/{job_id}", response_model=IndexProgressResponse, summary="Poll Live Indexing Progress")
+async def get_index_progress(job_id: str) -> IndexProgressResponse:
+    """Return the latest stage, batch counts, and percentage for an active indexing job."""
+    with _PROGRESS_LOCK:
+        snapshot = _INDEX_PROGRESS.get(job_id)
+    if snapshot is not None:
+        return snapshot
+    return IndexProgressResponse(
+        job_id=job_id,
+        stage="pending",
+        message="Starting repository indexing…",
+        current=0,
+        total=0,
+        percent=4,
+    )
 
 DATA_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent / "data"
 UPLOAD_REPOS_ROOT = DATA_ROOT / "uploaded_repos"
@@ -128,19 +190,31 @@ def trigger_indexing(
         repo_id = base_repo_id
 
     start_time = time.perf_counter()
+    _set_progress(request.job_id, "scanning", f"Scanning source files in {repo_name}…", 0, 0, 10)
     if request.include_all_languages:
         files = ingestion_service.scanner.find_repository_files(str(src_path))
         extracted: List[AstCodeChunk] = []
-        for file_path in files:
+        for idx, file_path in enumerate(files, start=1):
             extracted.extend(ingestion_service.scanner.scan_repository_file(file_path, repo_root=str(src_path)))
+            if idx == len(files) or idx % 20 == 0:
+                _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(files):,} files…", idx, len(files), 10 + int((idx / max(1, len(files))) * 10))
     else:
         files = ingestion_service.scanner.find_python_files(str(src_path))
         extracted = []
-        for file_path in files:
+        for idx, file_path in enumerate(files, start=1):
             extracted.extend(ingestion_service.scanner.scan_file(file_path, repo_root=str(src_path)))
+            if idx == len(files) or idx % 20 == 0:
+                _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(files):,} files…", idx, len(files), 10 + int((idx / max(1, len(files))) * 10))
 
-    chunks_count = ingestion_service.ingest_chunks(extracted, repo_id=repo_id, replace_repo=True)
+    _set_progress(request.job_id, "embedding", f"Embedding 0 / {len(extracted):,} definitions…", 0, len(extracted), 20)
+    chunks_count = ingestion_service.ingest_chunks(
+        extracted,
+        repo_id=repo_id,
+        replace_repo=True,
+        progress_callback=_make_embed_progress_cb(request.job_id, 20, 95),
+    )
     elapsed = time.perf_counter() - start_time
+    _set_progress(request.job_id, "finalizing", "Saving repository manifest…", chunks_count, chunks_count, 97)
 
     # Auto-generate structural manifest for custom repositories (preserve curated manifests for seeds)
     manifest_text = SEED_MANIFESTS.get(repo_id) or generate_structural_manifest(repo_name, extracted)
@@ -157,6 +231,7 @@ def trigger_indexing(
     # Invalidate cached 3D strata graph for this repository
     from app.api.v1.endpoints.repos import invalidate_strata_cache
     invalidate_strata_cache(repo_id)
+    _set_progress(request.job_id, "done", f"Indexed {chunks_count:,} definitions", chunks_count, chunks_count, 100)
 
     return IndexResponse(
         indexed_files=len(files),
@@ -233,12 +308,22 @@ def trigger_upload_indexing(
         )
 
     start_time = time.perf_counter()
+    _set_progress(request.job_id, "scanning", f"Scanning {len(valid_files):,} uploaded files…", 0, len(valid_files), 12)
     extracted: List[AstCodeChunk] = []
-    for file_path in sorted(valid_files):
+    for idx, file_path in enumerate(sorted(valid_files), start=1):
         extracted.extend(ingestion_service.scanner.scan_repository_file(str(file_path), repo_root=str(upload_dir)))
+        if idx == len(valid_files) or idx % 20 == 0:
+            _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(valid_files):,} files…", idx, len(valid_files), 12 + int((idx / max(1, len(valid_files))) * 10))
 
-    chunks_count = ingestion_service.ingest_chunks(extracted, repo_id=repo_id, replace_repo=True)
+    _set_progress(request.job_id, "embedding", f"Embedding 0 / {len(extracted):,} definitions…", 0, len(extracted), 22)
+    chunks_count = ingestion_service.ingest_chunks(
+        extracted,
+        repo_id=repo_id,
+        replace_repo=True,
+        progress_callback=_make_embed_progress_cb(request.job_id, 22, 95),
+    )
     elapsed = time.perf_counter() - start_time
+    _set_progress(request.job_id, "finalizing", "Saving repository manifest…", chunks_count, chunks_count, 97)
 
     manifest_text = generate_structural_manifest(repo_name, extracted)
     repo_path_str = f"data/uploaded_repos/{repo_id}"
@@ -253,6 +338,7 @@ def trigger_upload_indexing(
 
     from app.api.v1.endpoints.repos import invalidate_strata_cache
     invalidate_strata_cache(repo_id)
+    _set_progress(request.job_id, "done", f"Indexed {chunks_count:,} definitions", chunks_count, chunks_count, 100)
 
     return IndexResponse(
         indexed_files=len(valid_files),
@@ -290,6 +376,7 @@ def trigger_github_indexing(
     env["GIT_TERMINAL_PROMPT"] = "0"
 
     start_time = time.perf_counter()
+    _set_progress(request.job_id, "cloning", f"Cloning {owner}/{repo_name} from GitHub…", 0, 0, 8)
     try:
         proc = subprocess.run(
             cmd,
@@ -320,19 +407,30 @@ def trigger_github_indexing(
         )
 
     files = ingestion_service.scanner.find_repository_files(str(clone_dir))
+    _set_progress(request.job_id, "scanning", f"Parsing {len(files):,} files in {owner}/{repo_name}…", 0, len(files), 15)
     extracted: List[AstCodeChunk] = []
-    for fpath in files:
+    for idx, fpath in enumerate(files, start=1):
         extracted.extend(ingestion_service.scanner.scan_repository_file(fpath, repo_root=str(clone_dir)))
+        if idx == len(files) or idx % 20 == 0:
+            _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(files):,} files…", idx, len(files), 15 + int((idx / max(1, len(files))) * 10))
 
     if not extracted:
         _force_rmtree(clone_dir)
+        _set_progress(request.job_id, "error", f"No supported files found in {owner}/{repo_name}", 0, 0, 0)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"No supported source or documentation files found in {owner}/{repo_name}.",
         )
 
-    chunks_count = ingestion_service.ingest_chunks(extracted, repo_id=repo_id, replace_repo=True)
+    _set_progress(request.job_id, "embedding", f"Embedding 0 / {len(extracted):,} definitions…", 0, len(extracted), 25)
+    chunks_count = ingestion_service.ingest_chunks(
+        extracted,
+        repo_id=repo_id,
+        replace_repo=True,
+        progress_callback=_make_embed_progress_cb(request.job_id, 25, 94),
+    )
     elapsed = time.perf_counter() - start_time
+    _set_progress(request.job_id, "finalizing", "Saving manifest & GitHub metadata…", chunks_count, chunks_count, 96)
 
     display_name = f"{owner}/{repo_name}"
 
@@ -408,6 +506,7 @@ def trigger_github_indexing(
 
     from app.api.v1.endpoints.repos import invalidate_strata_cache
     invalidate_strata_cache(repo_id)
+    _set_progress(request.job_id, "done", f"Indexed {chunks_count:,} definitions", chunks_count, chunks_count, 100)
 
     return IndexResponse(
         indexed_files=len(files),

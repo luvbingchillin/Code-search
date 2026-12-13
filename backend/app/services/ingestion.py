@@ -2,7 +2,7 @@
 
 import logging
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Callable, List, Optional, Union
 import numpy as np
 
 from app.core.embedding import BaseEmbeddingModel
@@ -73,6 +73,7 @@ class VectorIngestionService:
         chunks: List[AstCodeChunk],
         repo_id: Optional[str] = None,
         replace_repo: bool = False,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
     ) -> int:
         """Embed a collection of AST code chunks and persist them idempotently into the vector store.
 
@@ -127,6 +128,11 @@ class VectorIngestionService:
                 self.vector_store.upsert_chunks(batch, embeddings)  # type: ignore[attr-defined]
             else:
                 self.vector_store.add_chunks(batch, embeddings)
+            if progress_callback is not None:
+                try:
+                    progress_callback(min(i + len(batch), total), total)
+                except Exception:
+                    pass
 
         if self.fts_index is not None:
             try:

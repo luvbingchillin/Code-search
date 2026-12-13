@@ -74,6 +74,7 @@ class IndexRequest(BaseModel):
     source_dir: str = Field(..., min_length=1, description="Absolute or relative path to directory to index")
     force_reindex: bool = Field(default=False, description="Whether to re-extract and re-index all chunks")
     include_all_languages: bool = Field(default=False, description="When true, index multi-language OSS code and docs beyond Python")
+    job_id: Optional[str] = Field(default=None, description="Optional client-supplied progress tracking ID")
 
 
 class IndexResponse(BaseModel):
@@ -101,6 +102,7 @@ class UploadIndexRequest(BaseModel):
 
     repo_name: str = Field(..., min_length=1, description="Display name of the uploaded repository")
     files: List[UploadedSourceFile] = Field(..., min_length=1, description="Source files to index")
+    job_id: Optional[str] = Field(default=None, description="Optional client-supplied progress tracking ID")
 
 
 class GitHubIndexRequest(BaseModel):
@@ -109,6 +111,19 @@ class GitHubIndexRequest(BaseModel):
 
     repo_url: str = Field(..., min_length=3, description="GitHub HTTPS URL (e.g. https://github.com/owner/repo) or owner/repo shorthand")
     branch: Optional[str] = Field(default=None, description="Optional branch or tag name")
+    job_id: Optional[str] = Field(default=None, description="Optional client-supplied progress tracking ID")
+
+
+class IndexProgressResponse(BaseModel):
+    """Live stage and batch progress snapshot for an active indexing job."""
+    model_config = ConfigDict(populate_by_name=True)
+
+    job_id: str = Field(..., description="Client-supplied indexing job identifier")
+    stage: str = Field(default="pending", description="cloning | scanning | embedding | finalizing | done | error | pending")
+    message: str = Field(default="Preparing repository indexing…", description="Human-readable live status")
+    current: int = Field(default=0, description="Completed items in current stage")
+    total: int = Field(default=0, description="Total items in current stage")
+    percent: int = Field(default=0, ge=0, le=100, description="Overall completion percentage (0-100)")
 
 
 class GitHubRepoMetadata(BaseModel):
