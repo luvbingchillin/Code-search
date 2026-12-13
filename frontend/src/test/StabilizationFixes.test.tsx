@@ -456,4 +456,86 @@ describe('Application Flows & UX Stabilization Suite', () => {
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('code-display')).toBeInTheDocument();
   });
+
+  it('re-switches narrow viewports to Code tab when codeFocusNonce increments, prompts SLM load in General chat, and lets active repo disconnect inside ConnectRepoModal', async () => {
+    const user = userEvent.setup();
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
+
+    try {
+      const { rerender } = render(
+        <StudioShell
+          inspectorMode="source"
+          isInspectorExpanded={false}
+          codeFocusNonce={1}
+          onSelectInspectorMode={vi.fn()}
+          researchCanvas={<div data-testid="research-content">Chat</div>}
+          evidenceInspector={<div data-testid="inspector-content">Code</div>}
+        />
+      );
+      // User switches back to Chat while Code panel remains open
+      await user.click(screen.getByTestId('mobile-tab-chat'));
+      expect(screen.getByTestId('mobile-tab-chat')).toHaveAttribute('aria-selected', 'true');
+
+      // Subsequent citation click bumps codeFocusNonce -> switches back to Code tab
+      rerender(
+        <StudioShell
+          inspectorMode="source"
+          isInspectorExpanded={false}
+          codeFocusNonce={2}
+          onSelectInspectorMode={vi.fn()}
+          researchCanvas={<div data-testid="research-content">Chat</div>}
+          evidenceInspector={<div data-testid="inspector-content">Code</div>}
+        />
+      );
+      expect(screen.getByTestId('mobile-tab-code')).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: originalWidth,
+      });
+    }
+
+    // General chat displays inline 1-click Load prompt when SLM is unloaded
+    const onLoadWebLLM = vi.fn();
+    render(
+      <ResearchComposer
+        status={{ state: 'Idle', currentStepMessage: 'Ready', elapsedMs: 0, activeChunkCount: 0 }}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        activeMode="chat"
+        webLLMStatus="unloaded"
+        selectedModelLabel="Qwen 1.5B"
+        onLoadWebLLM={onLoadWebLLM}
+      />
+    );
+    expect(screen.getByTestId('general-chat-slm-notice')).toBeInTheDocument();
+    await user.click(screen.getByTestId('composer-load-slm-btn'));
+    expect(onLoadWebLLM).toHaveBeenCalledTimes(1);
+
+    // ConnectRepoModal exposes Disconnect button on the active repository row
+    vi.spyOn(apiClient, 'getRepositories').mockResolvedValue([
+      {
+        id: 'requests',
+        name: 'psf/requests',
+        path: 'fixtures/requests',
+        chunksCount: 284,
+        filesCount: 15,
+      },
+    ]);
+    const onDisconnectRepo = vi.fn();
+    const onCloseModal = vi.fn();
+    render(
+      <ConnectRepoModal
+        isOpen={true}
+        onClose={onCloseModal}
+        activeRepoId="requests"
+        onDisconnectRepo={onDisconnectRepo}
+      />
+    );
+    await user.click(await screen.findByTestId('disconnect-repo-btn-requests'));
+    expect(onDisconnectRepo).toHaveBeenCalledTimes(1);
+    expect(onCloseModal).toHaveBeenCalledTimes(1);
+  });
 });

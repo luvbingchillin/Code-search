@@ -405,13 +405,15 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       const inspector = await screen.findByTestId('ast-metadata-inspector');
       expect(inspector).toBeInTheDocument();
 
-      // Verify imports section renders
+      // Verify imports section renders on the Imports tab
+      await user.click(screen.getByTestId('ast-tab-imports'));
       const importsSection = screen.getByTestId('ast-imports-section');
       expect(importsSection).toBeInTheDocument();
       expect(screen.getByTestId('import-badge-urllib3')).toBeInTheDocument();
       expect(screen.getByTestId('import-badge-warnings')).toBeInTheDocument();
 
-      // Verify called functions badges render with "↗"
+      // Switch back to Graph tab and verify called functions badges render with "↗"
+      await user.click(screen.getByTestId('ast-tab-graph'));
       const callsSection = screen.getByTestId('ast-calls-section');
       expect(callsSection).toBeInTheDocument();
 

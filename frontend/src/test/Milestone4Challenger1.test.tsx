@@ -497,7 +497,8 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
       expect(handleSelectCall).toHaveBeenLastCalledWith('beta_processor');
     });
 
-    it('renders imports with correct visual badges and count', () => {
+    it('renders imports with correct visual badges and count', async () => {
+      const user = userEvent.setup();
       render(
         <ASTMetadataInspector
           chunk={chunkA}
@@ -506,6 +507,7 @@ describe('Challenger 1 Empirical Adversarial Suite: AST Call Graph & Multi-Hop N
         />
       );
 
+      await user.click(screen.getByTestId('ast-tab-imports'));
       const importsSection = screen.getByTestId('ast-imports-section');
       expect(importsSection).toBeInTheDocument();
       expect(screen.getByText('File Imports (2):')).toBeInTheDocument();

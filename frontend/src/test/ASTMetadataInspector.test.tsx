@@ -110,7 +110,8 @@ describe('ASTMetadataInspector Component Suite', () => {
     await expect(user.click(callBadge)).resolves.not.toThrow();
   });
 
-  it('renders imports section and badges when chunk.imports exists', () => {
+  it('renders imports section and badges on the Imports tab when chunk.imports exists', async () => {
+    const user = userEvent.setup();
     render(
       <ASTMetadataInspector
         chunk={sampleChunk}
@@ -119,6 +120,7 @@ describe('ASTMetadataInspector Component Suite', () => {
       />
     );
 
+    await user.click(screen.getByTestId('ast-tab-imports'));
     const importsSection = screen.getByTestId('ast-imports-section');
     expect(importsSection).toBeInTheDocument();
     expect(screen.getByText('File Imports (4):')).toBeInTheDocument();
@@ -149,7 +151,6 @@ describe('ASTMetadataInspector Component Suite', () => {
     expect(screen.queryByTestId('ast-calls-section')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ast-imports-section')).not.toBeInTheDocument();
     expect(screen.queryByText(/Called Functions/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Imports/i)).not.toBeInTheDocument();
   });
 
   it('gracefully omits calls and imports sections when arrays are undefined', () => {
@@ -214,12 +215,14 @@ describe('ASTMetadataInspector Component Suite', () => {
       'solve_dependencies ↗'
     );
 
+    await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
+    expect(handleSelectCall).toHaveBeenCalledWith('get_param_sub_dependant');
+
+    await user.click(screen.getByTestId('ast-tab-imports'));
     expect(screen.getByTestId('import-badge-inspect')).toHaveTextContent('inspect');
     expect(screen.getByTestId('import-badge-typing')).toHaveTextContent('typing');
     expect(screen.getByTestId('import-badge-fastapi.params')).toHaveTextContent('fastapi.params');
-
-    await user.click(screen.getByTestId('call-badge-get_param_sub_dependant'));
-    expect(handleSelectCall).toHaveBeenCalledWith('get_param_sub_dependant');
+    await user.click(screen.getByTestId('ast-tab-graph'));
 
     // Rerender with mockAstChunks[1] (WebSocketEndpoint)
     const wsChunk = mockAstChunks[1];
@@ -235,6 +238,7 @@ describe('ASTMetadataInspector Component Suite', () => {
     expect(screen.getByTestId('call-badge-websocket.accept')).toHaveTextContent(
       'websocket.accept ↗'
     );
+    await user.click(screen.getByTestId('ast-tab-imports'));
     expect(screen.getByTestId('import-badge-starlette.websockets')).toHaveTextContent(
       'starlette.websockets'
     );
@@ -563,7 +567,8 @@ describe('App Call Graph Multi-Hop Navigation & Entity Lookup Suite', () => {
     await user.click(screen.getByTestId('class-method-badge-DataService.run'));
     expect(handleSelectCaller).toHaveBeenCalledWith('models.py:DataService.run:11', 'DataService.run');
 
-    // Only imports referenced in code ('typing', 'json') show initially; 'unused_lib' hidden behind toggle
+    // Only imports referenced in code ('typing', 'json') show initially on Imports tab; 'unused_lib' hidden behind toggle
+    await user.click(screen.getByTestId('ast-tab-imports'));
     expect(screen.getByText('Used Imports (2):')).toBeInTheDocument();
     expect(screen.queryByTestId('import-badge-unused_lib')).not.toBeInTheDocument();
     await user.click(screen.getByTestId('toggle-unused-imports-btn'));

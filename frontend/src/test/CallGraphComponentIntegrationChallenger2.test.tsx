@@ -530,11 +530,14 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       // Initially closed
       expect(screen.queryByTestId('ast-metadata-inspector')).not.toBeInTheDocument();
 
-      // Click toggle button -> opens
+      // Click toggle button -> opens on Graph tab
       const toggleBtn = screen.getByTestId('toggle-ast-inspector-btn');
       await user.click(toggleBtn);
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
       expect(screen.getByTestId('ast-calls-section')).toBeInTheDocument();
+
+      // Switch to Imports tab -> shows imports
+      await user.click(screen.getByTestId('ast-tab-imports'));
       expect(screen.getByTestId('ast-imports-section')).toBeInTheDocument();
 
       // Click toggle button again -> closes
@@ -592,7 +595,8 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       expect(screen.queryByTestId('ast-imports-section')).not.toBeInTheDocument();
     });
 
-    it('3.4 smoothly renders when chunk has imports but no calls', () => {
+    it('3.4 smoothly renders when chunk has imports but no calls', async () => {
+      const user = userEvent.setup();
       const chunkImportsOnly: AstCodeChunk = {
         ...chunkAlpha,
         calls: [],
@@ -609,6 +613,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
 
       expect(screen.getByTestId('ast-metadata-inspector')).toBeInTheDocument();
       expect(screen.queryByTestId('ast-calls-section')).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('ast-tab-imports'));
       expect(screen.getByTestId('ast-imports-section')).toBeInTheDocument();
       expect(screen.getByText('File Imports (2):')).toBeInTheDocument();
     });
@@ -638,6 +643,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('toggle-ast-inspector-btn'));
       expect(screen.getByTestId('ast-calls-section')).toBeInTheDocument();
       expect(screen.getByText('Calls (3):')).toBeInTheDocument();
+      await user.click(screen.getByTestId('ast-tab-imports'));
       expect(screen.getByText('File Imports (3):')).toBeInTheDocument();
 
       // Switch to chunkGamma via selector
@@ -681,12 +687,15 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
 
       expect(screen.getByTestId('ast-calls-section')).toBeInTheDocument();
       expect(screen.getByText('Calls (50):')).toBeInTheDocument();
-      expect(screen.getByText('File Imports (50):')).toBeInTheDocument();
 
       // Click 50th badge
       const lastBadge = screen.getByTestId('call-badge-func_call_49');
       await user.click(lastBadge);
       expect(onSelectCallMock).toHaveBeenCalledWith('func_call_49');
+
+      // Verify all 50 imports on Imports tab
+      await user.click(screen.getByTestId('ast-tab-imports'));
+      expect(screen.getByText('File Imports (50):')).toBeInTheDocument();
     });
 
     it('4.2 handles unusual call identifiers (deep nesting, underscores, dots)', async () => {

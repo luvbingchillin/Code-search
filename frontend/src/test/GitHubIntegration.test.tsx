@@ -252,11 +252,12 @@ describe('GitHub REST API Integration & Semantic Similar Code Suite', () => {
       />
     );
 
-    // Neither API fires automatically until user clicks
+    // Neither API fires automatically until user switches tab & clicks
     expect(simSpy).not.toHaveBeenCalled();
     expect(issuesSpy).not.toHaveBeenCalled();
 
-    // Load Similar Code and click recommended chunk
+    // Switch to Similar tab, load Similar Code, and click recommended chunk
+    await user.click(screen.getByTestId('ast-tab-similar'));
     await user.click(screen.getByTestId('load-similar-code-btn'));
     const simBtn = await screen.findByTestId(`similar-chunk-${similarChunk.id}`);
     expect(simBtn).toHaveTextContent('Session.send');
@@ -264,13 +265,14 @@ describe('GitHub REST API Integration & Semantic Similar Code Suite', () => {
     await user.click(simBtn);
     expect(onSelectSimilar).toHaveBeenCalledWith(similarChunk);
 
-    // Load Related GitHub Issues
+    // Switch to Issues tab and load Related GitHub Issues
+    await user.click(screen.getByTestId('ast-tab-issues'));
     await user.click(screen.getByTestId('load-github-issues-btn'));
     const issueLink = await screen.findByTestId('github-issue-3102');
     expect(issueLink).toHaveAttribute('href', 'https://github.com/encode/httpx/issues/3102');
     expect(issueLink).toHaveTextContent('AsyncClient.send redirect drops auth header');
 
-    // When githubMeta is absent (local private repo), GitHub Issues section must not render
+    // When githubMeta is absent (local private repo), Issues tab and section must not render
     rerender(
       <ASTMetadataInspector
         chunk={sampleChunk}
@@ -279,6 +281,7 @@ describe('GitHub REST API Integration & Semantic Similar Code Suite', () => {
         githubMeta={null}
       />
     );
+    expect(screen.queryByTestId('ast-tab-issues')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ast-github-issues-section')).not.toBeInTheDocument();
   });
 });
