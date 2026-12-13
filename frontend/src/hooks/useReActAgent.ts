@@ -66,10 +66,16 @@ function getHelpContent(): string {
 #### Search Operators
 - \`lang:py\`, \`path:src/\`, \`-path:tests\`, \`repo:name\`, \`repo:*\`, \`"exact phrase"\`, \`/regex/\`
 
+#### Keyboard Shortcuts
+- \`Ctrl/⌘+K\` — Focus the search/chat input
+- \`Ctrl/⌘+E\` — Toggle the unified **Code** panel (\`Files | Source | Code Map\`)
+- \`Ctrl/⌘+\\\` — Open the **Files** tree (or toggle the docked sidebar in fullscreen)
+- \`Esc\` — Restore split view from fullscreen or dismiss dialogs
+
 #### Getting Started
 1. **Connect a Repository**: Click **Connect Repo** in the top bar to open an indexed codebase, upload a folder, or clone from GitHub.
 2. **Switch Modes**: Use the **Codebase | General** mode selector in the composer (or type a leading \`/\` command).
-3. **Load an Edge SLM**: Click the **AI Off** pill in the top bar to activate local WebGPU synthesis and \`/chat\`.`;
+3. **Load a Local Model**: Click the **Load** button next to the model name in the top-right bar (or **▾** to switch models) to activate local WebGPU synthesis and \`/chat\`.`;
 }
 
 function getStatusContent(
@@ -98,7 +104,7 @@ function getStatusContent(
 - **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
-${!isWebLLMReady ? '> *Tip: Click **AI Off** in the top bar to activate real-time local neural inference on your GPU.*' : ''}`;
+${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activate real-time local neural inference on your GPU.*' : ''}`;
   }
 
   if (!repoName) {
@@ -120,7 +126,7 @@ ${!isWebLLMReady ? '> *Tip: Click **AI Off** in the top bar to activate real-tim
 - **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
-${!isWebLLMReady ? '> *Tip: Click **AI Off** in the top bar to activate real-time local neural inference on your GPU.*' : ''}`;
+${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activate real-time local neural inference on your GPU.*' : ''}`;
 }
 
 function escapeRegExp(value: string): string {
@@ -242,7 +248,7 @@ export function useReActAgent(
       content:
         defaultChunks.length > 0
           ? 'Welcome to **CodeSeek AI**! Enter a code query or select a suggestion chip to search the indexed repository using our Edge AI ReAct engine.'
-          : 'Welcome to **CodeSeek AI**! Click **Repositories** in the header or **Connect Repository** in the code pane to index a local Python codebase.',
+          : 'Welcome to **CodeSeek**! Click **Connect Repo** in the header to open or index a local or GitHub codebase.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       reActState: 'Complete',
       synthesisMode: 'system',

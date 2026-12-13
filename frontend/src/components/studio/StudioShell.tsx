@@ -6,6 +6,7 @@ import { StrataIcon } from '../icons/StudioIcons';
 export interface StudioShellProps {
   inspectorMode: InspectorMode;
   isInspectorExpanded: boolean;
+  codeFocusNonce?: number;
   onOpenCodePanel?: () => void;
   onSelectInspectorMode?: (mode: Exclude<InspectorMode, 'closed'>) => void;
   researchCanvas: React.ReactNode;
@@ -15,6 +16,7 @@ export interface StudioShellProps {
 export const StudioShell: React.FC<StudioShellProps> = ({
   inspectorMode,
   isInspectorExpanded,
+  codeFocusNonce = 0,
   onOpenCodePanel,
   onSelectInspectorMode,
   researchCanvas,
@@ -34,6 +36,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
 
   const isCodePanelOpen = inspectorMode !== 'closed';
   const prevIsCodePanelOpenRef = useRef<boolean>(isCodePanelOpen);
+  const prevCodeFocusNonceRef = useRef<number>(codeFocusNonce);
 
   useEffect(() => {
     const handleResize = () => {
@@ -49,13 +52,21 @@ export const StudioShell: React.FC<StudioShellProps> = ({
 
     if (!isDesktop) {
       if (!wasOpen && isCodePanelOpen) {
-        // Only auto-switch to Code tab when transitioning closed -> open
+        // Auto-switch to Code tab when transitioning closed -> open
         setMobileTab('code');
       } else if (!isCodePanelOpen) {
         setMobileTab((prev) => (prev === 'code' ? 'chat' : prev));
       }
     }
   }, [isDesktop, isCodePanelOpen]);
+
+  useEffect(() => {
+    const prevNonce = prevCodeFocusNonceRef.current;
+    prevCodeFocusNonceRef.current = codeFocusNonce;
+    if (!isDesktop && codeFocusNonce > prevNonce && isCodePanelOpen) {
+      setMobileTab('code');
+    }
+  }, [isDesktop, codeFocusNonce, isCodePanelOpen]);
 
   const updateWidthFromClientX = useCallback((clientX: number) => {
     if (!workspaceRef.current) return;
@@ -121,10 +132,16 @@ export const StudioShell: React.FC<StudioShellProps> = ({
       data-testid="studio-shell"
       className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-canvas"
     >
-      {/* Mobile View Switcher (< 768px): Chat | Code */}
-      <div className="md:hidden flex bg-chrome border-b border-subtle text-xs shrink-0 select-none">
+      {/* Narrow-Viewport View Switcher (< 768px): Chat | Code */}
+      <div
+        role="tablist"
+        aria-label="Workspace view"
+        className="md:hidden flex bg-chrome border-b border-subtle text-xs shrink-0 select-none"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={mobileTab === 'chat'}
           data-testid="mobile-tab-chat"
           onClick={() => setMobileTab('chat')}
           className={`flex-1 min-h-[40px] py-2 flex items-center justify-center gap-1.5 border-b-2 font-medium transition-colors ${
@@ -138,6 +155,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={mobileTab === 'code'}
           data-testid="mobile-tab-code"
           onClick={() => {
             setMobileTab('code');
@@ -172,8 +191,6 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         <main
           data-testid="research-canvas"
           className={`flex-1 min-w-0 h-full flex-col bg-canvas overflow-hidden ${
-            isDragging ? '' : 'transition-[width] duration-150 ease-out'
-          } ${
             (!isDesktop && mobileTab !== 'chat') || (isDesktop && !showCenterDesktop)
               ? 'hidden'
               : 'flex'
@@ -217,8 +234,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({
                 : `${rightWidthPercent}%`,
             }}
             className={`h-full flex-col bg-chrome overflow-hidden shrink-0 ${
-              isDragging ? '' : 'transition-[width] duration-150 ease-out'
-            } ${!isDesktop && mobileTab !== 'code' ? 'hidden' : 'flex'}`}
+              !isDesktop && mobileTab !== 'code' ? 'hidden' : 'flex'
+            }`}
           >
             {evidenceInspector}
           </section>

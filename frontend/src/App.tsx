@@ -101,6 +101,7 @@ export const App: React.FC<AppProps> = ({
   nemoIRRef.current = nemoIR;
 
   const [inspectorMode, setInspectorMode] = React.useState<InspectorMode>('closed');
+  const [codeFocusNonce, setCodeFocusNonce] = React.useState<number>(0);
   const lastActiveCodeTabRef = React.useRef<Exclude<InspectorMode, 'closed'> | null>(null);
   const [isInspectorExpanded, setIsInspectorExpanded] = React.useState<boolean>(false);
   const [isExpandedFilesPinned, setIsExpandedFilesPinned] = React.useState<boolean>(true);
@@ -142,12 +143,14 @@ export const App: React.FC<AppProps> = ({
   const handleOpenFiles = React.useCallback(() => {
     lastActiveCodeTabRef.current = 'files';
     setInspectorMode('files');
+    setCodeFocusNonce((n) => n + 1);
   }, []);
 
   const handleOpenAtlas = React.useCallback(() => {
     lastActiveCodeTabRef.current = 'strata';
     setInspectorMode('strata');
     setIsInspectorExpanded(false);
+    setCodeFocusNonce((n) => n + 1);
   }, []);
 
   const handleOpenTraceAudit = React.useCallback((snapshot?: TurnTraceSnapshot) => {
@@ -435,6 +438,8 @@ export const App: React.FC<AppProps> = ({
 
   const handleSelectChunk = React.useCallback(
     async (chunkId: string, lineNumber?: number) => {
+      const currentAgent = agentRef.current;
+      setCodeFocusNonce((n) => n + 1);
       if (lineNumber !== undefined) {
         lastActiveCodeTabRef.current = 'source';
         setInspectorMode('source');
@@ -452,18 +457,18 @@ export const App: React.FC<AppProps> = ({
       }
 
       // 1. Direct match in activeChunks
-      const directMatch = agent.activeChunks.find((c) => c.id === chunkId);
+      const directMatch = currentAgent.activeChunks.find((c) => c.id === chunkId);
       if (directMatch) {
-        agent.setSelectedChunkId(chunkId);
+        currentAgent.setSelectedChunkId(chunkId);
         triggerStrataFocus(chunkId);
         return;
       }
 
       // 1b. Historical session chunk cache (earlier turns in the same session)
-      const cachedHistorical = agent.chunkCacheById?.[chunkId];
+      const cachedHistorical = currentAgent.chunkCacheById?.[chunkId];
       if (cachedHistorical) {
-        agent.setActiveChunks?.([...agent.activeChunks, cachedHistorical]);
-        agent.setSelectedChunkId(cachedHistorical.id);
+        currentAgent.setActiveChunks?.([...currentAgent.activeChunks, cachedHistorical]);
+        currentAgent.setSelectedChunkId(cachedHistorical.id);
         triggerStrataFocus(cachedHistorical.id);
         return;
       }
@@ -472,10 +477,11 @@ export const App: React.FC<AppProps> = ({
       try {
         const chunk = await apiClient.getChunkById(chunkId);
         if (chunk) {
-          if (agent.setActiveChunks) {
-            agent.setActiveChunks([...agent.activeChunks, chunk]);
+          const latestAgent = agentRef.current;
+          if (latestAgent.setActiveChunks) {
+            latestAgent.setActiveChunks([...latestAgent.activeChunks, chunk]);
           }
-          agent.setSelectedChunkId(chunk.id);
+          latestAgent.setSelectedChunkId(chunk.id);
           if (lineNumber !== undefined) {
             setTargetLineRequest((prev) => ({
               chunkId: chunk.id,
@@ -493,10 +499,11 @@ export const App: React.FC<AppProps> = ({
           const resp = await apiClient.lookupEntity(ident);
           if (resp?.chunks && resp.chunks.length > 0) {
             const newChunk = resp.chunks[0];
-            if (agent.setActiveChunks && !agent.activeChunks.some((c) => c.id === newChunk.id)) {
-              agent.setActiveChunks([...agent.activeChunks, newChunk]);
+            const latestAgent = agentRef.current;
+            if (latestAgent.setActiveChunks && !latestAgent.activeChunks.some((c) => c.id === newChunk.id)) {
+              latestAgent.setActiveChunks([...latestAgent.activeChunks, newChunk]);
             }
-            agent.setSelectedChunkId(newChunk.id);
+            latestAgent.setSelectedChunkId(newChunk.id);
             triggerStrataFocus(newChunk.id);
             return;
           }
@@ -506,10 +513,10 @@ export const App: React.FC<AppProps> = ({
       }
 
       // Fallback
-      agent.setSelectedChunkId(chunkId);
+      agentRef.current.setSelectedChunkId(chunkId);
       triggerStrataFocus(chunkId);
     },
-    [agent, triggerStrataFocus]
+    [triggerStrataFocus]
   );
 
   const handleToggleCodePanel = React.useCallback(() => {
@@ -554,13 +561,15 @@ export const App: React.FC<AppProps> = ({
 
   const handleSelectTreeSymbol = React.useCallback(
     async (symbol: FileSymbolNode) => {
+      const currentAgent = agentRef.current;
       lastActiveCodeTabRef.current = 'source';
       setInspectorMode('source');
-      const existing = agent.activeChunks.find(
+      setCodeFocusNonce((n) => n + 1);
+      const existing = currentAgent.activeChunks.find(
         (c) => c.id === symbol.id || c.identifier === symbol.identifier
       );
       if (existing) {
-        agent.setSelectedChunkId(existing.id);
+        currentAgent.setSelectedChunkId(existing.id);
         triggerStrataFocus(existing.id);
         return;
       }
@@ -568,10 +577,11 @@ export const App: React.FC<AppProps> = ({
       try {
         const chunk = await apiClient.getChunkById(symbol.id);
         if (chunk) {
-          if (agent.setActiveChunks && !agent.activeChunks.some((c) => c.id === chunk.id)) {
-            agent.setActiveChunks([...agent.activeChunks, chunk]);
+          const latestAgent = agentRef.current;
+          if (latestAgent.setActiveChunks && !latestAgent.activeChunks.some((c) => c.id === chunk.id)) {
+            latestAgent.setActiveChunks([...latestAgent.activeChunks, chunk]);
           }
-          agent.setSelectedChunkId(chunk.id);
+          latestAgent.setSelectedChunkId(chunk.id);
           triggerStrataFocus(chunk.id);
           return;
         }
@@ -583,29 +593,31 @@ export const App: React.FC<AppProps> = ({
         const resp = await apiClient.lookupEntity(symbol.identifier);
         if (resp?.chunks && resp.chunks.length > 0) {
           const target = resp.chunks.find((c) => c.id === symbol.id) ?? resp.chunks[0];
-          if (agent.setActiveChunks && !agent.activeChunks.some((c) => c.id === target.id)) {
-            agent.setActiveChunks([...agent.activeChunks, target]);
+          const latestAgent = agentRef.current;
+          if (latestAgent.setActiveChunks && !latestAgent.activeChunks.some((c) => c.id === target.id)) {
+            latestAgent.setActiveChunks([...latestAgent.activeChunks, target]);
           }
-          agent.setSelectedChunkId(target.id);
+          latestAgent.setSelectedChunkId(target.id);
           triggerStrataFocus(target.id);
         }
       } catch (err) {
         console.warn('Unable to hydrate tree symbol:', err);
       }
     },
-    [agent, triggerStrataFocus]
+    [triggerStrataFocus]
   );
 
   const handleSelectCall = React.useCallback(
     async (callIdentifier: string): Promise<boolean> => {
+      const currentAgent = agentRef.current;
       const cleanName = callIdentifier.replace(/^self\./, '');
-      const currentChunk = agent.activeChunks.find((c) => c.id === agent.selectedChunkId);
+      const currentChunk = currentAgent.activeChunks.find((c) => c.id === currentAgent.selectedChunkId);
       const currentClassPrefix = currentChunk?.identifier.includes('.')
         ? currentChunk.identifier.split('.')[0]
         : null;
 
-      // Step 1: Check if callee is already present in agent.activeChunks (prefer same class/file)
-      const localCandidates = agent.activeChunks.filter(
+      // Step 1: Check if callee is already present in activeChunks (prefer same class/file)
+      const localCandidates = currentAgent.activeChunks.filter(
         (c) =>
           c.identifier === callIdentifier ||
           c.identifier === cleanName ||
@@ -620,7 +632,7 @@ export const App: React.FC<AppProps> = ({
         localCandidates[0];
 
       if (localMatch) {
-        agent.setSelectedChunkId(localMatch.id);
+        currentAgent.setSelectedChunkId(localMatch.id);
         triggerStrataFocus(localMatch.id);
         return true;
       }
@@ -633,13 +645,14 @@ export const App: React.FC<AppProps> = ({
             resp.chunks.find((c) => currentClassPrefix && c.identifier === `${currentClassPrefix}.${cleanName}`) ||
             resp.chunks.find((c) => currentChunk && c.filePath === currentChunk.filePath) ||
             resp.chunks[0];
+          const latestAgent = agentRef.current;
           const newChunks = resp.chunks.filter(
-            (rc) => !agent.activeChunks.some((c) => c.id === rc.id)
+            (rc) => !latestAgent.activeChunks.some((c) => c.id === rc.id)
           );
-          if (agent.setActiveChunks && newChunks.length > 0) {
-            agent.setActiveChunks([...agent.activeChunks, ...newChunks]);
+          if (latestAgent.setActiveChunks && newChunks.length > 0) {
+            latestAgent.setActiveChunks([...latestAgent.activeChunks, ...newChunks]);
           }
-          agent.setSelectedChunkId(preferred.id);
+          latestAgent.setSelectedChunkId(preferred.id);
           triggerStrataFocus(preferred.id);
           return true;
         }
@@ -648,20 +661,21 @@ export const App: React.FC<AppProps> = ({
       }
       return false;
     },
-    [agent, triggerStrataFocus]
+    [triggerStrataFocus]
   );
 
   const handleAddChunk = React.useCallback(
     (newChunk: any) => {
-      if (!agent.activeChunks.some((c) => c.id === newChunk.id)) {
-        if (agent.setActiveChunks) {
-          agent.setActiveChunks([...agent.activeChunks, newChunk]);
+      const latestAgent = agentRef.current;
+      if (!latestAgent.activeChunks.some((c) => c.id === newChunk.id)) {
+        if (latestAgent.setActiveChunks) {
+          latestAgent.setActiveChunks([...latestAgent.activeChunks, newChunk]);
         }
       }
-      agent.setSelectedChunkId(newChunk.id);
+      latestAgent.setSelectedChunkId(newChunk.id);
       triggerStrataFocus(newChunk.id);
     },
-    [agent, triggerStrataFocus]
+    [triggerStrataFocus]
   );
 
   const handleSelectTreeSymbolProp = React.useCallback(
@@ -780,8 +794,23 @@ export const App: React.FC<AppProps> = ({
     isModelManagerOpen,
   ]);
 
+  const handleSelectGroupMember = React.useCallback(
+    (memberId: string) => {
+      void handleConnectRepoById(memberId, { silent: true, keepGroup: true });
+    },
+    [handleConnectRepoById]
+  );
+
+  const hasConversation = React.useMemo(
+    () =>
+      agent.messages.some(
+        (m) => m.role === 'user' || (m.id !== 'welcome-msg' && m.synthesisMode !== 'system')
+      ),
+    [agent.messages]
+  );
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-canvas text-ink overflow-hidden select-text font-sans">
+    <div className="h-dvh w-full flex flex-col bg-canvas text-ink overflow-hidden select-text font-sans">
       <StudioTopbar
         webLLM={webLLM}
         nemoIR={nemoIR}
@@ -793,7 +822,7 @@ export const App: React.FC<AppProps> = ({
         inspectorMode={inspectorMode}
         onToggleCodePanel={handleToggleCodePanel}
         onSelectInspectorMode={handleSelectInspectorMode}
-        hasConversation={agent.messages.length > 0}
+        hasConversation={hasConversation}
         onClearSession={handleClearSession}
         onOpenConnectRepo={handleOpenConnectRepo}
         onOpenModelManager={handleOpenModelManager}
@@ -862,6 +891,7 @@ export const App: React.FC<AppProps> = ({
       <StudioShell
         inspectorMode={inspectorMode}
         isInspectorExpanded={isInspectorExpanded}
+        codeFocusNonce={codeFocusNonce}
         onOpenCodePanel={handleToggleCodePanel}
         onSelectInspectorMode={handleSelectInspectorMode}
         researchCanvas={
@@ -875,6 +905,8 @@ export const App: React.FC<AppProps> = ({
               activeRepo={activeRepo}
               activeGroup={activeGroup}
               webLLMStatus={webLLM.status}
+              webLLMProgress={webLLM.progress}
+              isWebGPUSupported={webLLM.isWebGPUSupported}
               selectedModelLabel={selectedModelLabel}
               traceAvailable={traceAvailable}
               onSelectChunk={handleSelectChunkDirect}
@@ -899,6 +931,7 @@ export const App: React.FC<AppProps> = ({
               webLLMStatus={webLLM.status}
               selectedModelLabel={selectedModelLabel}
               webLLMProgress={webLLM.progress}
+              onLoadWebLLM={handleLoadWebLLM}
               activeMode={composerMode}
               onModeChange={setComposerMode}
               searchMode={composerSearchMode}
@@ -929,9 +962,7 @@ export const App: React.FC<AppProps> = ({
               activeRepoId={activeRepo?.id}
               activeRepo={activeRepo}
               activeGroup={activeGroup}
-              onSelectGroupMember={(memberId) =>
-                void handleConnectRepoById(memberId, { silent: true, keepGroup: true })
-              }
+              onSelectGroupMember={handleSelectGroupMember}
               onAddChunk={handleAddChunk}
               citedChunks={citedChunkIds}
               focusRequest={strataFocusRequest}
@@ -951,6 +982,7 @@ export const App: React.FC<AppProps> = ({
           initialTab={connectModalInitialTab}
           activeRepoId={activeRepo?.id}
           onSelectRepo={handleSelectRepo}
+          onDisconnectRepo={handleDisconnectRepo}
           onDeleteRepo={handleDeleteRepo}
           onIndexed={handleRepoIndexed}
           groups={repoGroups}

@@ -259,7 +259,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
             {activeGroup && (
               <span
                 data-testid="active-group-count-badge"
-                className="hidden md:inline-block px-1.5 py-0.2 rounded bg-accent-tint text-[11px] font-mono text-accent border border-accent-border"
+                className="hidden md:inline-block px-1.5 py-0.5 rounded bg-accent-tint text-[11px] font-mono text-accent border border-accent-border"
               >
                 {activeGroup.repoIds.length} repos
               </span>
@@ -280,7 +280,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
                   setConfirmingReset(false);
                   onClearSession();
                 }}
-                className="inline-flex items-center gap-1 px-1.5 h-5 rounded bg-danger-solid hover:bg-danger-solid-hover text-on-solid font-medium text-[11px] cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1 px-2 h-6 rounded bg-danger-solid hover:bg-danger-solid-hover text-on-solid font-medium text-[11px] cursor-pointer transition-colors"
               >
                 <Check size={11} weight="bold" />
                 <span>Reset</span>
@@ -290,7 +290,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
                 data-testid="cancel-clear-chat-btn"
                 onClick={() => setConfirmingReset(false)}
                 aria-label="Cancel session reset"
-                className="w-5 h-5 rounded flex items-center justify-center text-danger hover:bg-panel cursor-pointer transition-colors"
+                className="w-6 h-6 rounded flex items-center justify-center text-danger hover:bg-panel cursor-pointer transition-colors"
               >
                 <X size={12} weight="bold" />
               </button>
@@ -305,7 +305,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
               aria-label="New session"
             >
               <ArrowCounterClockwise size={14} weight="regular" />
-              <span className="hidden xl:inline">New Session</span>
+              <span className="hidden lg:inline">New Session</span>
             </button>
           )
         )}
@@ -393,7 +393,13 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
             className="flex items-center gap-1.5 px-2 sm:px-2.5 h-full text-[11px] transition-colors cursor-pointer hover:bg-elevated/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent emil-press whitespace-nowrap"
             title={
               webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
-                ? `1-click load ${getSlmShortLabel(webLLM.currentModel)} onto browser WebGPU`
+                ? (() => {
+                    const curated = getCuratedProfile(webLLM.currentModel);
+                    const sizeStr = curated
+                      ? ` (~${formatBytesCompact(curated.estimatedDownloadBytes)} if uncached)`
+                      : '';
+                    return `1-click load ${getSlmShortLabel(webLLM.currentModel)}${sizeStr} onto browser WebGPU`;
+                  })()
                 : slmTooltip
             }
           >

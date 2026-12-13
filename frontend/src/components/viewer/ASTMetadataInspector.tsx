@@ -161,6 +161,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
   repoScopeId,
   onSelectSimilarChunk,
 }) => {
+  const [activeTab, setActiveTab] = useState<'graph' | 'imports' | 'similar' | 'issues'>('graph');
   const [callNotice, setCallNotice] = useState<string | null>(null);
   const [showAllFileImports, setShowAllFileImports] = useState<boolean>(false);
 
@@ -182,6 +183,12 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
     setGhIssues(null);
     setIssuesError(null);
   }, [chunk?.id, isOpen]);
+
+  useEffect(() => {
+    if (!githubMeta && activeTab === 'issues') {
+      setActiveTab('graph');
+    }
+  }, [githubMeta, activeTab]);
 
   const handleLoadSimilarCode = async () => {
     if (!chunk) return;
@@ -289,19 +296,20 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
     subclasses.length > 0 ||
     classMethods.length > 0;
 
+  const totalImportsCount = usedImports.length + unusedFileImports.length;
+
   return (
     <div
       data-testid="ast-metadata-inspector"
-      className="border-t border-strong bg-panel p-3.5 max-h-60 overflow-y-auto text-xs font-mono space-y-2.5 studio-shadow-elevated"
+      className="border-t border-strong bg-panel p-3.5 max-h-80 overflow-y-auto text-xs font-mono space-y-2.5 studio-shadow-elevated emil-drawer-up"
     >
-      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-subtle">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-subtle">
         <div className="flex items-center gap-2 text-ink font-semibold min-w-0">
           <CallGraphIcon size={14} active className="text-accent shrink-0" />
-          <span className="shrink-0">Calls &amp; References</span>
-          <span className="px-1.5 py-0.2 rounded bg-elevated text-teal-fg border border-subtle text-[10px] shrink-0">
+          <span className="px-1.5 py-0.5 rounded bg-elevated text-teal-fg border border-subtle text-[10px] shrink-0">
             {formatKind(chunk)}
           </span>
-          <span className="text-ok text-[11px] truncate max-w-[200px]">
+          <span className="text-ok text-[11px] truncate max-w-[180px]">
             {chunk.identifier}
           </span>
           <span className="text-ink-muted text-[10px] font-normal hidden sm:inline tabular-nums shrink-0">
@@ -312,7 +320,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
               type="button"
               data-testid="ast-nav-back-btn"
               onClick={onGoBack}
-              className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-accent-tint text-accent border border-subtle hover:border-accent-border text-[11px] font-mono cursor-pointer transition-colors shrink-0"
+              className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-elevated hover:bg-accent-tint text-accent border border-subtle hover:border-accent-border text-[11px] font-mono cursor-pointer transition-colors shrink-0 emil-press"
               title="Return to previous definition"
             >
               <ArrowLeft size={12} weight="bold" />
@@ -320,18 +328,93 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
             </button>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-ink-muted hover:text-ink text-xs px-2 py-0.5 rounded hover:bg-elevated border border-subtle cursor-pointer shrink-0 transition-colors"
-        >
-          Close
-        </button>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Symbol details tabs"
+            className="inline-flex items-center p-0.5 rounded-lg bg-canvas border border-subtle"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'graph'}
+              data-testid="ast-tab-graph"
+              onClick={() => setActiveTab('graph')}
+              className={`h-6 px-2 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer ${
+                activeTab === 'graph'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              Graph
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'imports'}
+              data-testid="ast-tab-imports"
+              onClick={() => setActiveTab('imports')}
+              className={`h-6 px-2 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer flex items-center gap-1 ${
+                activeTab === 'imports'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              <span>Imports</span>
+              {totalImportsCount > 0 && (
+                <span className="text-[10px] font-mono tabular-nums opacity-80">
+                  {totalImportsCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'similar'}
+              data-testid="ast-tab-similar"
+              onClick={() => setActiveTab('similar')}
+              className={`h-6 px-2 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer ${
+                activeTab === 'similar'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              Similar
+            </button>
+            {githubMeta && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'issues'}
+                data-testid="ast-tab-issues"
+                onClick={() => setActiveTab('issues')}
+                className={`h-6 px-2 rounded-md text-[11px] font-sans font-medium transition-colors cursor-pointer ${
+                  activeTab === 'issues'
+                    ? 'bg-accent-tint text-accent border border-accent-border'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
+                }`}
+              >
+                Issues
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-ink-muted hover:text-ink text-xs px-2 h-6 rounded hover:bg-elevated border border-subtle cursor-pointer shrink-0 transition-colors"
+          >
+            Close
+          </button>
+        </div>
       </div>
 
       {callNotice && (
         <div
           data-testid="external-call-notice"
+          role="status"
+          aria-live="polite"
           className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-warn-tint border border-warn-border text-warn text-xs"
         >
           <Info size={14} weight="duotone" className="text-warn shrink-0" />
@@ -339,8 +422,11 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
         </div>
       )}
 
-      {/* Class Inheritance: Bases */}
-      {chunk.bases && chunk.bases.length > 0 && (
+      {/* TAB 1: Call Graph, Inheritance & Class Methods */}
+      {activeTab === 'graph' && (
+        <>
+          {/* Class Inheritance: Bases */}
+          {chunk.bases && chunk.bases.length > 0 && (
         <div className="pt-0.5" data-testid="ast-bases-section">
           <div className="text-ink-muted flex items-center gap-1 mb-1">
             <GitFork size={12} weight="duotone" className="text-violet-fg" />
@@ -493,117 +579,136 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
           </div>
         </div>
       )}
+        </>
+      )}
 
-      {/* Used Imports */}
-      {displayedImports.length > 0 && (
-        <div className="pt-0.5" data-testid="ast-imports-section">
-          <div className="flex items-center justify-between mb-1">
-            <div className="text-ink-muted flex items-center gap-1">
-              <Package size={12} weight="duotone" className="text-accent" />
-              <span>
-                {usedImports.length > 0
-                  ? `Used Imports (${usedImports.length}):`
-                  : `File Imports (${unusedFileImports.length}):`}
-              </span>
-              {usedImports.length === 0 && (
-                <span className="text-[11px] text-ink-muted italic ml-1">
-                  (module-level)
+      {/* TAB 2: File & Used Imports */}
+      {activeTab === 'imports' && (
+        displayedImports.length > 0 ? (
+          <div className="pt-0.5" data-testid="ast-imports-section">
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="text-ink-muted flex items-center gap-1">
+                <Package size={12} weight="duotone" className="text-accent" />
+                <span>
+                  {usedImports.length > 0
+                    ? `Used Imports (${usedImports.length}):`
+                    : `File Imports (${unusedFileImports.length}):`}
                 </span>
+                {usedImports.length === 0 && (
+                  <span className="text-[11px] text-ink-muted italic ml-1">
+                    (module-level)
+                  </span>
+                )}
+              </div>
+              {usedImports.length > 0 && unusedFileImports.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="toggle-unused-imports-btn"
+                  onClick={() => setShowAllFileImports((prev) => !prev)}
+                  className="px-1.5 py-0.5 rounded text-[11px] text-accent hover:text-accent-strong hover:underline cursor-pointer"
+                >
+                  {showAllFileImports
+                    ? 'Hide unused file imports'
+                    : `+${unusedFileImports.length} unused in file`}
+                </button>
               )}
             </div>
-            {usedImports.length > 0 && unusedFileImports.length > 0 && (
-              <button
-                type="button"
-                data-testid="toggle-unused-imports-btn"
-                onClick={() => setShowAllFileImports((prev) => !prev)}
-                className="text-[10px] text-accent hover:text-accent-strong hover:underline cursor-pointer"
-              >
-                {showAllFileImports
-                  ? 'Hide unused file imports'
-                  : `+${unusedFileImports.length} unused in file`}
-              </button>
-            )}
+            <div className="flex flex-wrap gap-1">
+              {displayedImports.map((imp, i) => {
+                const isUsed = usedImports.includes(imp);
+                return (
+                  <span
+                    key={`${imp}-${i}`}
+                    data-testid={`import-badge-${imp}`}
+                    className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
+                      isUsed
+                        ? 'bg-canvas text-accent border-subtle'
+                        : 'bg-chrome text-ink-muted border-subtle'
+                    }`}
+                  >
+                    {imp}
+                  </span>
+                );
+              })}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1">
-            {displayedImports.map((imp, i) => {
-              const isUsed = usedImports.includes(imp);
-              return (
-                <span
-                  key={`${imp}-${i}`}
-                  data-testid={`import-badge-${imp}`}
-                  className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
-                    isUsed
-                      ? 'bg-canvas text-accent border-subtle'
-                      : 'bg-chrome text-ink-muted border-subtle'
-                  }`}
-                >
-                  {imp}
-                </span>
-              );
-            })}
+        ) : (
+          <p className="text-[11px] text-ink-muted italic py-1">
+            No imports recorded for this file.
+          </p>
+        )
+      )}
+
+      {/* TAB 3: Semantic Similar Code Recommendations (On-Demand Local Vector Neighbors) */}
+      {activeTab === 'similar' && (
+        <div className="pt-0.5" data-testid="ast-similar-code-section">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-ink-muted flex items-center gap-1">
+              <Sparkle size={12} weight="duotone" className="text-accent" />
+              <span>Semantically similar definitions (local LanceDB vectors)</span>
+            </span>
+            <button
+              type="button"
+              data-testid="load-similar-code-btn"
+              disabled={isLoadingSimilar}
+              onClick={() => void handleLoadSimilarCode()}
+              className="px-2.5 h-6 rounded-md bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-[11px] text-accent font-medium cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 emil-press"
+            >
+              {isLoadingSimilar && <CircleNotch size={11} weight="bold" className="animate-spin" />}
+              <span>
+                {isLoadingSimilar
+                  ? 'Scanning…'
+                  : similarChunks !== null
+                  ? 'Refresh'
+                  : 'Find Similar Code'}
+              </span>
+            </button>
           </div>
+          {similarError && (
+            <p role="alert" className="text-[11px] text-danger">
+              {similarError}
+            </p>
+          )}
+          {similarChunks === null && !isLoadingSimilar && !similarError && (
+            <p className="text-[11px] text-ink-muted">
+              Click <strong className="text-ink-secondary">Find Similar Code</strong> to retrieve vector-similar functions and classes in your local index.
+            </p>
+          )}
+          {similarChunks !== null && !similarError && (
+            similarChunks.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {similarChunks.map((sim) => (
+                  <button
+                    key={sim.id}
+                    type="button"
+                    data-testid={`similar-chunk-${sim.id}`}
+                    onClick={() => onSelectSimilarChunk?.(sim)}
+                    className="px-2 py-1 rounded bg-canvas hover:bg-accent-tint border border-subtle hover:border-accent-border text-[11px] font-mono text-ink-secondary hover:text-accent inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title={`${sim.filePath}:${sim.startLine}-${sim.endLine}`}
+                  >
+                    <span className="truncate max-w-[160px]">{sim.identifier}</span>
+                    <span className="text-[10px] text-ink-muted">{sim.fileName}</span>
+                    {sim.relevanceScore > 0 && (
+                      <span className="text-[10px] text-accent tabular-nums">
+                        {Math.round(sim.relevanceScore * 100)}%
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-ink-muted italic">
+                No closely similar definitions found in the current scope.
+              </p>
+            )
+          )}
         </div>
       )}
 
-      {/* Semantic Similar Code Recommendations (On-Demand Local Vector Neighbors) */}
-      <div className="pt-1.5 border-t border-subtle" data-testid="ast-similar-code-section">
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <span className="text-ink-muted flex items-center gap-1">
-            <Sparkle size={12} weight="duotone" className="text-accent" />
-            <span>Similar Code</span>
-          </span>
-          <button
-            type="button"
-            data-testid="load-similar-code-btn"
-            disabled={isLoadingSimilar}
-            onClick={() => void handleLoadSimilarCode()}
-            className="text-[10.5px] text-accent hover:text-accent-strong hover:underline cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-          >
-            {isLoadingSimilar && <CircleNotch size={11} weight="bold" className="animate-spin" />}
-            <span>
-              {isLoadingSimilar
-                ? 'Scanning…'
-                : similarChunks !== null
-                ? 'Refresh'
-                : 'Find Similar Code'}
-            </span>
-          </button>
-        </div>
-        {similarError && <p className="text-[11px] text-danger">{similarError}</p>}
-        {similarChunks !== null && !similarError && (
-          similarChunks.length > 0 ? (
-            <div className="flex flex-wrap gap-1">
-              {similarChunks.map((sim) => (
-                <button
-                  key={sim.id}
-                  type="button"
-                  data-testid={`similar-chunk-${sim.id}`}
-                  onClick={() => onSelectSimilarChunk?.(sim)}
-                  className="px-2 py-0.5 rounded bg-canvas hover:bg-accent-tint border border-subtle hover:border-accent-border text-[11px] font-mono text-ink-secondary hover:text-accent inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                  title={`${sim.filePath}:${sim.startLine}-${sim.endLine}`}
-                >
-                  <span className="truncate max-w-[160px]">{sim.identifier}</span>
-                  <span className="text-[9.5px] text-ink-muted">{sim.fileName}</span>
-                  {sim.relevanceScore > 0 && (
-                    <span className="text-[9.5px] text-accent tabular-nums">
-                      {Math.round(sim.relevanceScore * 100)}%
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[11px] text-ink-muted italic">
-              No closely similar definitions found in the current scope.
-            </p>
-          )
-        )}
-      </div>
-
-      {/* On-Demand Public GitHub Issues Lookup (Strictly Public Cloned GitHub Repos Only) */}
-      {githubMeta && (
-        <div className="pt-1.5 border-t border-subtle" data-testid="ast-github-issues-section">
-          <div className="flex items-center justify-between gap-2 mb-1">
+      {/* TAB 4: On-Demand Public GitHub Issues Lookup (Strictly Public Cloned GitHub Repos Only) */}
+      {activeTab === 'issues' && githubMeta && (
+        <div className="pt-0.5" data-testid="ast-github-issues-section">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
             <span className="text-ink-muted flex items-center gap-1">
               <MagnifyingGlass size={12} weight="duotone" className="text-warn" />
               <span>GitHub Issues ({githubMeta.full_name})</span>
@@ -613,7 +718,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
               data-testid="load-github-issues-btn"
               disabled={isLoadingIssues}
               onClick={() => void handleLoadGitHubIssues()}
-              className="text-[10.5px] text-accent hover:text-accent-strong hover:underline cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+              className="px-2.5 h-6 rounded-md bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-[11px] text-accent font-medium cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 emil-press"
             >
               {isLoadingIssues && <CircleNotch size={11} weight="bold" className="animate-spin" />}
               <span>
@@ -625,7 +730,16 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
               </span>
             </button>
           </div>
-          {issuesError && <p className="text-[11px] text-danger">{issuesError}</p>}
+          {issuesError && (
+            <p role="alert" className="text-[11px] text-danger">
+              {issuesError}
+            </p>
+          )}
+          {ghIssues === null && !isLoadingIssues && !issuesError && (
+            <p className="text-[11px] text-ink-muted">
+              Search public GitHub issues referencing <code className="text-accent">{chunk.identifier}</code>.
+            </p>
+          )}
           {ghIssues !== null && !issuesError && (
             ghIssues.length > 0 ? (
               <div className="space-y-1">
@@ -640,7 +754,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span
-                        className={`px-1 py-0.2 rounded text-[9px] uppercase font-semibold shrink-0 ${
+                        className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-semibold shrink-0 ${
                           issue.state === 'open'
                             ? 'bg-ok-tint text-ok border border-ok-border'
                             : 'bg-panel text-ink-muted border border-subtle'

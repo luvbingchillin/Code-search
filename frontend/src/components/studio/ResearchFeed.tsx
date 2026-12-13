@@ -79,6 +79,8 @@ export interface ResearchFeedProps {
   activeRepo?: RepositoryItem | null;
   activeGroup?: RepoGroup | null;
   webLLMStatus?: WebLLMLoadingStatus;
+  webLLMProgress?: number;
+  isWebGPUSupported?: boolean;
   selectedModelLabel?: string;
   traceAvailable?: boolean;
   onSelectChunk: (chunkId: string) => void;
@@ -134,10 +136,10 @@ const CodeBlock: React.FC<{ code: string; language?: string }> = React.memo(({
         <button
           type="button"
           onClick={handleCopy}
-          className={`flex items-center gap-1 transition-all px-2 py-0.5 rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-accent cursor-pointer emil-press ${
+          className={`flex items-center gap-1 px-2 py-0.5 rounded border focus:outline-none focus-visible:ring-1 focus-visible:ring-accent cursor-pointer emil-press ${
             copied
-              ? 'text-ok bg-ok-tint border border-ok-border emil-spring-pop'
-              : 'text-ink-secondary hover:text-ink hover:bg-elevated'
+              ? 'text-ok bg-ok-tint border-ok-border'
+              : 'border-transparent text-ink-secondary hover:text-ink hover:bg-elevated'
           }`}
         >
           {copied ? (
@@ -184,10 +186,10 @@ function renderInlineCodeToken(
         type="button"
         data-testid={`inline-symbol-${matchedChunkId}`}
         onClick={() => onSelectChunk?.(matchedChunkId)}
-        className={`bg-accent-tint hover:bg-accent-tint-hover text-accent hover:text-accent-strong border border-accent-border px-1.5 py-0.2 rounded font-mono text-[12px] cursor-pointer transition-colors underline decoration-accent/50 underline-offset-2 ${
+        className={`bg-accent-tint hover:bg-accent-tint-hover text-accent hover:text-accent-strong border border-accent-border px-1.5 py-0.5 rounded font-mono text-[12px] cursor-pointer transition-colors underline decoration-accent/50 underline-offset-2 ${
           isBold ? 'font-semibold' : ''
         }`}
-        title={`Inspect ${cleanSymbol} in Evidence Inspector`}
+        title={`Inspect ${cleanSymbol} in Code panel`}
       >
         {codeText}
       </button>
@@ -196,7 +198,7 @@ function renderInlineCodeToken(
   return (
     <code
       key={key}
-      className={`bg-panel text-accent border border-subtle px-1.5 py-0.2 rounded font-mono text-[12px] ${
+      className={`bg-panel text-accent border border-subtle px-1.5 py-0.5 rounded font-mono text-[12px] ${
         isBold ? 'font-semibold' : ''
       }`}
     >
@@ -370,6 +372,8 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   activeRepo,
   activeGroup,
   webLLMStatus = 'unloaded',
+  webLLMProgress = 0,
+  isWebGPUSupported = true,
   selectedModelLabel = 'Qwen 1.5B',
   traceAvailable = false,
   onSelectChunk,
@@ -428,7 +432,14 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   useEffect(() => {
     if (!isNearBottomRef.current) return;
     if (typeof bottomRef.current?.scrollIntoView === 'function') {
-      bottomRef.current.scrollIntoView({ behavior: 'smooth' });
+      const prefersReducedMotion = Boolean(
+        typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+      );
+      bottomRef.current.scrollIntoView({
+        behavior: streamingTokens || prefersReducedMotion ? 'auto' : 'smooth',
+      });
     }
   }, [messages.length, isBusy, status.state, streamingTokens]);
 
@@ -480,6 +491,8 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
           activeRepo={activeRepo}
           activeGroup={activeGroup}
           webLLMStatus={webLLMStatus}
+          webLLMProgress={webLLMProgress}
+          isWebGPUSupported={isWebGPUSupported}
           selectedModelLabel={selectedModelLabel}
           onSelectPrompt={onSelectPrompt}
           onOpenConnectRepo={onOpenConnectRepo}
@@ -668,7 +681,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                               data-testid={`chunk-citation-${chunkId}`}
                               onClick={() => onSelectChunk(chunkId)}
                               className="group text-left px-3 py-2 rounded-xl bg-panel hover:bg-elevated border border-subtle hover:border-accent-border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press flex items-center justify-between gap-2 min-w-0"
-                              title={`Open ${identLabel} in Evidence Inspector`}
+                              title={`Open ${identLabel} in Code panel`}
                             >
                               <div className="min-w-0">
                                 <div className="font-mono text-xs font-semibold text-accent group-hover:text-accent-strong truncate">
@@ -875,8 +888,8 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 </div>
               ) : (
                 <div className="space-y-2" aria-hidden="true">
-                  <div className="h-2.5 w-3/4 rounded bg-elevated animate-pulse" />
-                  <div className="h-2.5 w-1/2 rounded bg-elevated/70 animate-pulse" />
+                  <div className="h-2.5 w-3/4 rounded bg-elevated" />
+                  <div className="h-2.5 w-1/2 rounded bg-elevated/70" />
                 </div>
               )}
             </div>

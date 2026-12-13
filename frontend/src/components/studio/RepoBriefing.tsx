@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowSquareOut, Code, Compass, FolderPlus, Stack, Star, X } from '@phosphor-icons/react';
+import { ArrowSquareOut, CircleNotch, Code, Compass, FolderPlus, Stack, Star, X } from '@phosphor-icons/react';
 import { RepoGroup, RepositoryItem, SearchMatcherMode, WebLLMLoadingStatus } from '../../types';
 import { LocalEngineIcon, StrataIcon } from '../icons/StudioIcons';
 
@@ -7,6 +7,8 @@ export interface RepoBriefingProps {
   activeRepo?: RepositoryItem | null;
   activeGroup?: RepoGroup | null;
   webLLMStatus: WebLLMLoadingStatus;
+  webLLMProgress?: number;
+  isWebGPUSupported?: boolean;
   selectedModelLabel: string;
   onSelectPrompt: (query: string, options?: { searchMode?: SearchMatcherMode }) => void;
   onOpenConnectRepo: () => void;
@@ -21,6 +23,8 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
   activeRepo,
   activeGroup,
   webLLMStatus,
+  webLLMProgress = 0,
+  isWebGPUSupported = true,
   selectedModelLabel,
   onSelectPrompt,
   onOpenConnectRepo,
@@ -30,6 +34,7 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
   onLoadWebLLM,
   disabled = false,
 }) => {
+  const clampedPct = Math.min(100, Math.max(0, Math.round(webLLMProgress)));
   if (!activeRepo && !activeGroup) {
     return (
       <div
@@ -54,7 +59,7 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
             <span>Connect Repository</span>
           </button>
 
-          {webLLMStatus === 'unloaded' && (
+          {webLLMStatus === 'unloaded' && isWebGPUSupported && (
             <button
               type="button"
               data-testid="briefing-load-slm-btn"
@@ -64,6 +69,16 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
               <LocalEngineIcon size={15} className="text-accent" />
               <span>Load {selectedModelLabel}</span>
             </button>
+          )}
+          {webLLMStatus === 'loading' && (
+            <span
+              data-testid="briefing-loading-slm-pill"
+              role="status"
+              className="px-3.5 h-9 rounded-lg bg-accent-tint border border-accent-border text-accent text-xs font-mono font-medium inline-flex items-center gap-2 tabular-nums"
+            >
+              <CircleNotch size={14} weight="bold" className="animate-spin shrink-0" />
+              <span>Loading {selectedModelLabel} ({clampedPct}%)</span>
+            </span>
           )}
         </div>
       </div>
@@ -96,7 +111,7 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
               onClick={onDisconnectRepo}
               aria-label="Disconnect repository"
               title="Disconnect active repository"
-              className="ml-0.5 text-ink-muted hover:text-ink transition-colors cursor-pointer"
+              className="-mr-1 w-6 h-6 rounded-full flex items-center justify-center text-ink-muted hover:text-ink hover:bg-elevated transition-colors cursor-pointer"
             >
               <X size={12} weight="bold" />
             </button>
@@ -131,7 +146,7 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
 
       {/* Clean Single-Row Quick Actions */}
       <div className="flex flex-wrap items-center gap-2">
-        {webLLMStatus === 'unloaded' && (
+        {webLLMStatus === 'unloaded' && isWebGPUSupported && (
           <button
             type="button"
             data-testid="briefing-load-slm-btn"
@@ -141,6 +156,16 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
             <LocalEngineIcon size={14} className="text-on-solid" />
             <span>Load {selectedModelLabel}</span>
           </button>
+        )}
+        {webLLMStatus === 'loading' && (
+          <span
+            data-testid="briefing-loading-slm-pill"
+            role="status"
+            className="px-3 h-8 rounded-lg bg-accent-tint border border-accent-border text-accent text-xs font-mono font-medium inline-flex items-center gap-1.5 tabular-nums"
+          >
+            <CircleNotch size={13} weight="bold" className="animate-spin shrink-0" />
+            <span>Loading {selectedModelLabel} ({clampedPct}%)</span>
+          </span>
         )}
 
         <button

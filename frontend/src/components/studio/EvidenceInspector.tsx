@@ -160,7 +160,9 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   const [strataGraphData, setStrataGraphData] = useState<StrataGraphData>(() =>
     computeStrataLayout({ nodes: [], edges: [] }, STRATA_VIEW_LAYOUT_OPTIONS)
   );
-  const [strataOfflineError, setStrataOfflineError] = useState<boolean>(false);
+  const [isLoadingStrata, setIsLoadingStrata] = useState<boolean>(false);
+  const [strataErrorKind, setStrataErrorKind] = useState<'offline' | 'http' | null>(null);
+  const [strataErrorDetail, setStrataErrorDetail] = useState<string | null>(null);
   const [strataRetryTick, setStrataRetryTick] = useState<number>(0);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
   const [activeCameraFocus, setActiveCameraFocus] = useState<{
@@ -187,7 +189,9 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   useEffect(() => {
     if (!activeRepoId) {
       setStrataGraphData(computeStrataLayout({ nodes: [], edges: [] }, STRATA_VIEW_LAYOUT_OPTIONS));
-      setStrataOfflineError(false);
+      setIsLoadingStrata(false);
+      setStrataErrorKind(null);
+      setStrataErrorDetail(null);
       return;
     }
 
@@ -201,13 +205,17 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
       const cached = strataGraphCache.get(activeRepoId);
       if (cached) {
         setStrataGraphData(cached);
-        setStrataOfflineError(false);
+        setIsLoadingStrata(false);
+        setStrataErrorKind(null);
+        setStrataErrorDetail(null);
         return;
       }
     }
 
     let isMounted = true;
-    setStrataOfflineError(false);
+    setIsLoadingStrata(true);
+    setStrataErrorKind(null);
+    setStrataErrorDetail(null);
     apiClient
       .getRepoStrataGraph(activeRepoId)
       .then((rawGraph) => {
@@ -217,7 +225,8 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
             strataGraphCache.set(activeRepoId, layouted);
           }
           setStrataGraphData(layouted);
-          setStrataOfflineError(false);
+          setStrataErrorKind(null);
+          setStrataErrorDetail(null);
         }
       })
       .catch((err) => {
@@ -226,8 +235,17 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
           setStrataGraphData(
             computeStrataLayout({ nodes: [], edges: [] }, STRATA_VIEW_LAYOUT_OPTIONS)
           );
-          setStrataOfflineError(true);
+          if (err instanceof ApiHttpError) {
+            setStrataErrorKind('http');
+            setStrataErrorDetail(`HTTP ${err.status}: ${err.detail}`);
+          } else {
+            setStrataErrorKind('offline');
+            setStrataErrorDetail(null);
+          }
         }
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingStrata(false);
       });
 
     return () => {
@@ -894,7 +912,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 data-testid="toggle-full-file-btn"
                 aria-pressed={isFullFileMode}
                 onClick={() => setIsFullFileMode((prev) => !prev)}
-                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors ${
+                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors emil-press ${
                   isFullFileMode
                     ? 'bg-accent-tint text-accent border-accent-border'
                     : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
@@ -912,16 +930,16 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 data-testid="toggle-ast-inspector-btn"
                 aria-expanded={isInspectorRefsOpen}
                 onClick={() => setIsInspectorRefsOpen((prev) => !prev)}
-                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors ${
+                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors emil-press ${
                   isInspectorRefsOpen
                     ? 'bg-accent-tint text-accent border-accent-border'
                     : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
                 }`}
-                title="Inspect callers, outgoing calls, inheritance, and imports"
-                aria-label={`Calls and references${selectedRelationshipCount > 0 ? ` (${selectedRelationshipCount})` : ''}`}
+                title="Inspect call graph, imports, similar code, and GitHub issues"
+                aria-label={`Symbol details, calls, and references${selectedRelationshipCount > 0 ? ` (${selectedRelationshipCount})` : ''}`}
               >
                 <CallGraphIcon size={14} active={isInspectorRefsOpen} className="shrink-0" />
-                <span className="hidden @[560px]:inline whitespace-nowrap">Calls</span>
+                <span className="hidden @[560px]:inline whitespace-nowrap">Details</span>
                 {selectedRelationshipCount > 0 && (
                   <span className="px-1 rounded bg-canvas text-accent font-mono text-[10px] tabular-nums">
                     {selectedRelationshipCount}
@@ -1021,7 +1039,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
             <span
               data-testid="chunk-node-type"
               data-ast-node-type={selectedChunk.astNodeType}
-              className="px-1.5 py-0.2 rounded bg-panel border border-subtle text-ink-secondary text-[10px] shrink-0"
+              className="px-1.5 py-0.5 rounded bg-panel border border-subtle text-ink-secondary text-[10px] shrink-0"
             >
               {formatReadableKind(selectedChunk).shortLabel}
             </span>
@@ -1094,7 +1112,28 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
             </div>
 
             <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-canvas">
-              {strataOfflineError ? (
+              {!activeRepoId && onOpenConnectRepo && strataGraphData.nodes.length === 0 ? (
+                <div
+                  data-testid="strata-empty-no-repo"
+                  className="w-full h-full flex flex-col items-center justify-center bg-canvas text-center p-6 space-y-3"
+                >
+                  <div className="w-12 h-12 rounded-2xl bg-panel border border-subtle flex items-center justify-center text-accent">
+                    <StrataIcon size={24} active />
+                  </div>
+                  <p className="text-sm font-semibold text-ink">No repository connected</p>
+                  <p className="text-xs text-ink-muted max-w-xs leading-relaxed">
+                    Connect a local or GitHub repository to explore its 3D architecture and call-graph Code Map.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="strata-connect-repo-btn"
+                    onClick={onOpenConnectRepo}
+                    className="px-3.5 py-2 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-medium cursor-pointer transition-colors emil-press"
+                  >
+                    Connect Repository
+                  </button>
+                </div>
+              ) : strataErrorKind === 'offline' ? (
                 <div
                   data-testid="strata-backend-offline"
                   className="w-full h-full flex flex-col items-center justify-center bg-canvas text-center p-6 font-mono space-y-3"
@@ -1111,10 +1150,39 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => setStrataRetryTick((t) => t + 1)}
-                    className="px-3.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-sans font-medium cursor-pointer transition-colors"
+                    className="px-3.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-sans font-medium cursor-pointer transition-colors emil-press"
                   >
                     Retry Connection
                   </button>
+                </div>
+              ) : strataErrorKind === 'http' ? (
+                <div
+                  data-testid="strata-http-error"
+                  role="alert"
+                  className="w-full h-full flex flex-col items-center justify-center bg-canvas text-center p-6 space-y-3"
+                >
+                  <p className="text-sm font-semibold text-danger">
+                    Unable to load Code Map
+                  </p>
+                  <p className="text-xs text-ink-muted max-w-md font-mono">
+                    {strataErrorDetail || 'The backend returned an error for this repository.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setStrataRetryTick((t) => t + 1)}
+                    className="px-3.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-medium cursor-pointer transition-colors emil-press"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : isLoadingStrata && strataGraphData.nodes.length === 0 ? (
+                <div
+                  data-testid="strata-loading-state"
+                  role="status"
+                  className="w-full h-full flex items-center justify-center bg-canvas text-ink-muted font-mono text-xs gap-2"
+                >
+                  <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
+                  <span>Loading Code Map...</span>
                 </div>
               ) : (
                 <Suspense
@@ -1141,19 +1209,21 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   data-testid="strata-node-inspector"
                   role="region"
                   aria-label="Code Map Node Details"
-                  className="absolute top-14 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-4.5rem)] overflow-y-auto rounded-xl bg-panel/95 border border-accent-border studio-shadow-popover p-3.5 text-xs font-mono text-ink backdrop-blur-md select-text"
+                  className="absolute top-14 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-4.5rem)] overflow-y-auto rounded-xl bg-panel/95 border border-accent-border studio-shadow-popover p-3.5 text-xs font-mono text-ink backdrop-blur-md select-text emil-card-right"
                 >
                   <div className="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-subtle">
                     <div className="overflow-hidden">
                       <span
-                        className="inline-block mb-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"
-                        style={{
-                          backgroundColor:
-                            inspectedNode.color || STRATA_TIER_COLORS[inspectedNode.tier],
-                          color: '#070a12',
-                        }}
+                        className="inline-flex items-center gap-1.5 mb-1 px-2 py-0.5 rounded bg-canvas border border-subtle text-[10px] font-bold uppercase tracking-wider text-ink"
                       >
-                        Tier {inspectedNode.tier}: {inspectedNode.tierName}
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{
+                            backgroundColor:
+                              inspectedNode.color || STRATA_TIER_COLORS[inspectedNode.tier],
+                          }}
+                        />
+                        <span>Tier {inspectedNode.tier}: {inspectedNode.tierName}</span>
                       </span>
                       <h3 className="font-bold text-sm text-accent truncate font-mono">
                         {inspectedNode.identifier}
@@ -1276,7 +1346,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     type="button"
                     onClick={() => setFullFileError(null)}
                     aria-label="Dismiss full file error"
-                    className="text-warn hover:opacity-80 cursor-pointer shrink-0"
+                    className="w-6 h-6 rounded flex items-center justify-center text-warn hover:bg-elevated/60 cursor-pointer shrink-0"
                   >
                     <X size={12} weight="bold" />
                   </button>
@@ -1313,8 +1383,6 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 classMethods={selectedClassMethods}
                 subclasses={selectedChunkSubclasses}
                 localCallIdentifiers={localCallIdentifiers}
-                canGoBack={navHistory.length > 0}
-                onGoBack={handleNavBack}
                 githubMeta={activeRepo?.github_meta}
                 repoScopeId={activeGroup ? activeGroup.repoIds.join(',') : activeRepoId}
                 onSelectSimilarChunk={(sim) => {

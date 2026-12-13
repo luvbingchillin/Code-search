@@ -40,6 +40,7 @@ export interface ResearchComposerProps {
   webLLMStatus?: WebLLMLoadingStatus;
   selectedModelLabel?: string;
   webLLMProgress?: number;
+  onLoadWebLLM?: () => void;
   activeMode?: InputQueryMode;
   onModeChange?: (mode: InputQueryMode) => void;
   searchMode?: SearchMatcherMode;
@@ -119,6 +120,7 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
   webLLMStatus = 'unloaded',
   selectedModelLabel = 'Qwen 1.5B',
   webLLMProgress = 0,
+  onLoadWebLLM,
   activeMode: controlledMode,
   onModeChange,
   searchMode: controlledSearchMode,
@@ -381,9 +383,9 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
         {isSearchOptionsOpen && effectiveMode === 'search' && !isBusy && (
           <div
             data-testid="search-options-popover"
-            role="dialog"
+            role="region"
             aria-label="Search precision and filter options"
-            className="absolute bottom-full left-0 mb-2 w-full sm:w-[440px] max-w-full p-3 bg-panel border border-strong rounded-xl studio-shadow-popover z-30 space-y-3"
+            className="absolute bottom-full left-0 mb-2 w-full sm:w-[440px] max-w-full p-3 bg-panel border border-strong rounded-xl studio-shadow-popover z-30 space-y-3 emil-popover"
           >
             <div className="flex items-center justify-between pb-2 border-b border-subtle">
               <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
@@ -627,7 +629,7 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                     )}
                   </button>
 
-                  {activeGroup && (
+                  {activeGroup && effectiveScopeMode !== 'all' && (
                     <button
                       type="button"
                       data-testid="composer-active-group-pill"
@@ -643,6 +645,25 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                     </button>
                   )}
                 </>
+              )}
+
+              {effectiveMode === 'chat' && !isSlmReady && !isSlmLoading && (
+                <div
+                  data-testid="general-chat-slm-notice"
+                  className="flex items-center gap-1.5 text-[11px] text-warn"
+                >
+                  <span>Needs local AI model</span>
+                  {onLoadWebLLM && (
+                    <button
+                      type="button"
+                      data-testid="composer-load-slm-btn"
+                      onClick={onLoadWebLLM}
+                      className="px-2 h-6 rounded-md bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent font-mono text-[11px] font-medium cursor-pointer transition-colors emil-press"
+                    >
+                      Load {selectedModelLabel}
+                    </button>
+                  )}
+                </div>
               )}
 
               {isSlmLoading && (
