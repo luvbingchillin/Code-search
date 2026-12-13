@@ -271,7 +271,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                 data-testid={`model-active-badge-${item.modelId}`}
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-ok-tint text-ok border border-ok-border text-[10px] font-mono"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-ok animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-ok" />
                 <span>Loaded</span>
               </span>
             )}
@@ -443,12 +443,12 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop backdrop-blur-xs p-4 emil-backdrop"
     >
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="relative w-full max-w-3xl rounded-2xl bg-panel border border-strong studio-shadow-popover p-5 sm:p-6 text-ink flex flex-col space-y-4 max-h-[90vh] overflow-hidden focus:outline-none"
+        className="relative w-full max-w-3xl rounded-2xl bg-panel border border-strong studio-shadow-popover p-5 sm:p-6 text-ink flex flex-col space-y-4 max-h-[90vh] overflow-hidden focus:outline-none emil-modal"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between pb-3 border-b border-subtle">
@@ -536,8 +536,8 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             </div>
             <div className="w-full h-1.5 rounded-full bg-canvas overflow-hidden border border-subtle">
               <div
-                className="h-full bg-warn-solid transition-all duration-200"
-                style={{ width: `${clampedProgress}%` }}
+                className="w-full h-full bg-warn-solid origin-left transition-transform duration-150 ease-linear"
+                style={{ transform: `scaleX(${clampedProgress / 100})` }}
               />
             </div>
           </div>
@@ -597,7 +597,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
               type="button"
               onClick={() => setActionError(null)}
               aria-label="Dismiss error"
-              className="text-danger hover:opacity-80 cursor-pointer"
+              className="w-6 h-6 rounded flex items-center justify-center text-danger hover:bg-panel/60 cursor-pointer shrink-0"
             >
               <X size={13} weight="bold" />
             </button>

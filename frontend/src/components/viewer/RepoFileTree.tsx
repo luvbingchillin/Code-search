@@ -184,7 +184,7 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
           <FolderSimple size={15} weight="duotone" className="text-accent" />
           <span>Files</span>
           {treeData && (
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-elevated text-ink-muted border border-subtle tabular-nums">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated text-ink-muted border border-subtle tabular-nums">
               {treeData.total_files} files
             </span>
           )}

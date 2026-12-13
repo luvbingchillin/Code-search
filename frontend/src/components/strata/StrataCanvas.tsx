@@ -65,11 +65,13 @@ const COLOR_SOFT_WHITE = new THREE.Color('#f8fafc');
 const COLOR_SLATE_INK = new THREE.Color('#0f172a');
 const COLOR_OUTLINE_MUTED = new THREE.Color('#94a3b8');
 
+// High-contrast WCAG AA+ Light Mode tier hues matching STRATA_TIER_COLORS 1:1
+// (T0: Indigo, T1: Violet, T2: Amber, T3: Emerald)
 const LIGHT_TIER_TEXT_COLORS: Record<number, string> = {
-  3: '#6d28d9',
-  2: '#0369a1',
-  1: '#047857',
-  0: '#b45309',
+  0: '#4338ca',
+  1: '#7e22ce',
+  2: '#b45309',
+  3: '#047857',
 };
 
 function readIsLightTheme(): boolean {
@@ -1168,7 +1170,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (isDraggingRef.current) return;
+      if (e.pointerType !== 'mouse' || isDraggingRef.current) return;
       latestPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
       if (hoverRafRef.current !== null) return;
 
@@ -1212,38 +1214,58 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     setHoveredNodeId(null);
   }, []);
 
+  const transitionCameraTo = useCallback(
+    (endPos: THREE.Vector3, endTarget: THREE.Vector3) => {
+      if (!cameraRef.current || !controlsRef.current) return;
+      const prefersReducedMotion = Boolean(
+        typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+      );
+      if (prefersReducedMotion) {
+        cameraTransitionRef.current = null;
+        cameraRef.current.position.copy(endPos);
+        controlsRef.current.target.copy(endTarget);
+        controlsRef.current.update();
+      } else {
+        cameraTransitionRef.current = {
+          startTime: performance.now(),
+          durationMs: 300,
+          startTarget: controlsRef.current.target.clone(),
+          endTarget,
+          startPos: cameraRef.current.position.clone(),
+          endPos,
+        };
+      }
+      markDirty();
+    },
+    [markDirty]
+  );
+
   const handleResetCamera = useCallback(() => {
     setIsolatedTier(null);
-    if (!cameraRef.current || !controlsRef.current) return;
-    cameraRef.current.position.set(115, 132, 155);
-    controlsRef.current.target.set(0, 45, 0);
-    controlsRef.current.update();
-    markDirty();
-  }, [markDirty]);
+    transitionCameraTo(new THREE.Vector3(115, 132, 155), new THREE.Vector3(0, 45, 0));
+  }, [transitionCameraTo]);
 
   const handleToggleTierIsolation = useCallback(
     (tierNum: number) => {
       setIsolatedTier((prev) => {
         const next = prev === tierNum ? null : tierNum;
-        if (next !== null && cameraRef.current && controlsRef.current) {
+        if (next !== null) {
           const tier = graphData.tiers.find((t) => t.tier === next);
           if (tier) {
             const discR = tier.discRadius ?? 42;
-            cameraTransitionRef.current = {
-              startTime: performance.now(),
-              durationMs: 360,
-              startTarget: controlsRef.current.target.clone(),
-              endTarget: new THREE.Vector3(0, tier.yPosition + 2, 0),
-              startPos: cameraRef.current.position.clone(),
-              endPos: new THREE.Vector3(discR * 1.15 + 22, tier.yPosition + 46, discR * 1.25 + 28),
-            };
+            transitionCameraTo(
+              new THREE.Vector3(discR * 1.15 + 22, tier.yPosition + 46, discR * 1.25 + 28),
+              new THREE.Vector3(0, tier.yPosition + 2, 0)
+            );
           }
         }
         return next;
       });
       markDirty();
     },
-    [graphData.tiers, markDirty]
+    [graphData.tiers, transitionCameraTo, markDirty]
   );
 
   const hasFocusableNodes = useMemo(
@@ -1255,7 +1277,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
   );
 
   const handleFocusCited = useCallback(() => {
-    if (!cameraRef.current || !controlsRef.current) return;
     const targets = graphData.nodes.filter(
       (n) => selectedChunkId === n.id || Boolean(highlightedChunkIds?.has(n.id))
     );
@@ -1273,11 +1294,11 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     cy /= targets.length;
     cz /= targets.length;
 
-    controlsRef.current.target.set(cx, cy + 2, cz);
-    cameraRef.current.position.set(cx + 65, cy + 55, cz + 85);
-    controlsRef.current.update();
-    markDirty();
-  }, [graphData.nodes, selectedChunkId, highlightedChunkIds, markDirty]);
+    transitionCameraTo(
+      new THREE.Vector3(cx + 65, cy + 55, cz + 85),
+      new THREE.Vector3(cx, cy + 2, cz)
+    );
+  }, [graphData.nodes, selectedChunkId, highlightedChunkIds, transitionCameraTo]);
 
   const visibleHeadlessNodes = useMemo(
     () =>
@@ -1299,7 +1320,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         className={`relative w-full h-full flex flex-col items-center justify-center bg-canvas text-ink p-6 select-none ${className}`}
       >
         <div className="flex items-center gap-2 mb-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-accent animate-pulse" />
+          <div className="w-2.5 h-2.5 rounded-full bg-accent" />
           <span className="font-mono text-xs uppercase tracking-wider text-accent font-semibold">
             Code Map Canvas (Headless Mode)
           </span>
@@ -1511,7 +1532,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
             type="button"
             data-testid="strata-focus-cited-btn"
             onClick={handleFocusCited}
-            className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-semibold rounded border border-accent-solid bg-accent-solid text-on-solid hover:bg-accent-solid-hover transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap"
+            className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-semibold rounded border border-accent-solid bg-accent-solid text-on-solid hover:bg-accent-solid-hover transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press"
             title="Frame camera on highlighted/selected nodes"
           >
             Focus Cited
@@ -1520,7 +1541,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         <button
           type="button"
           onClick={handleResetCamera}
-          className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-medium rounded border border-strong bg-panel/95 text-ink hover:border-accent-border hover:text-accent transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap"
+          className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-medium rounded border border-strong bg-panel/95 text-ink hover:border-accent-border hover:text-accent transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press"
           title="Reset 3D Camera & Filters"
         >
           Reset View
@@ -1603,7 +1624,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       <div className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] flex flex-col gap-1 p-2 @[520px]:p-2.5 rounded bg-panel/95 border border-subtle backdrop-blur-sm z-10 pointer-events-auto text-xs font-mono">
         <div className="flex items-center justify-between gap-2 mb-0.5">
           <span className="text-[10px] uppercase tracking-wider text-accent font-semibold">
-            Strata Tiers
+            Code Map Tiers
           </span>
           {isolatedTier !== null && (
             <button

@@ -35,7 +35,7 @@ export const TraceAuditModal: React.FC<TraceAuditModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="NemoIR Workflow Audit Trace"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-backdrop backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-backdrop backdrop-blur-xs emil-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -43,7 +43,7 @@ export const TraceAuditModal: React.FC<TraceAuditModalProps> = ({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl bg-panel border border-strong studio-shadow-popover overflow-hidden focus:outline-none"
+        className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl bg-panel border border-strong studio-shadow-popover overflow-hidden focus:outline-none emil-modal"
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-subtle flex items-center justify-between gap-2 bg-chrome">

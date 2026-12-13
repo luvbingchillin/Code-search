@@ -255,7 +255,8 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
     });
     if (!searchTerm.trim() || matchCount === 0) return;
     if (firstActiveMark && typeof (firstActiveMark as HTMLElement).scrollIntoView === 'function') {
-      (firstActiveMark as HTMLElement).scrollIntoView({ block: 'center', behavior: 'smooth' });
+      // Instant scroll on keyboard match-stepping (Enter/Shift+Enter never animates)
+      (firstActiveMark as HTMLElement).scrollIntoView({ block: 'center', behavior: 'auto' });
     }
   }, [currentMatchIndex, matchCount, searchTerm]);
 
@@ -267,7 +268,15 @@ export const CodeDisplay: React.FC<CodeDisplayProps> = React.memo(({
       `[data-line-number="${targetLine}"]`
     );
     if (targetLineEl && typeof targetLineEl.scrollIntoView === 'function') {
-      targetLineEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const prefersReducedMotion = Boolean(
+        typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+      );
+      targetLineEl.scrollIntoView({
+        block: 'center',
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
     }
   }, [highlightLine, highlightLineNonce, showingFullFile, chunk?.id, chunk?.startLine]);
 
