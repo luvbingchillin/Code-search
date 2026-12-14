@@ -23,6 +23,8 @@ export interface SearchHitCardsProps {
 }
 
 const DEFAULT_VISIBLE_HITS = 6;
+// Non-uniform decaying stagger (Emil design-eng: crisp, <100ms spread, never blocks clicks)
+const CARD_STAGGER_MS = [25, 45, 60, 75, 85, 95] as const;
 
 const MATCH_KIND_STYLE: Record<
   string,
@@ -161,7 +163,7 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
       className="space-y-2.5"
     >
       {/* Telemetry Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted emil-hit-header">
         <div className="flex items-center gap-2">
           <MagnifyingGlass size={14} weight="duotone" className="text-accent shrink-0" />
           <span className="font-medium text-ink tabular-nums">
@@ -211,10 +213,18 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
               ? hit.repoFullName
               : null;
 
+          const isExpandedCard = idx >= DEFAULT_VISIBLE_HITS;
+          const staggerDelayMs = isExpandedCard
+            ? Math.min((idx - DEFAULT_VISIBLE_HITS) * 20, 80)
+            : CARD_STAGGER_MS[idx] ?? 95;
+
           return (
             <article
               key={hit.id}
-              className="rounded-xl bg-panel border border-subtle hover:border-accent-border transition-colors overflow-hidden"
+              style={{ animationDelay: `${staggerDelayMs}ms` }}
+              className={`rounded-xl bg-panel border border-subtle hover:border-accent-border transition-colors overflow-hidden ${
+                isExpandedCard ? 'emil-hit-card-extra' : 'emil-hit-card'
+              }`}
             >
               {/* Card Header Button */}
               <button

@@ -459,6 +459,45 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   }
 }
 
+@keyframes emil-hit-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.emil-hit-header {
+  animation: emil-hit-enter 160ms var(--ease-out) backwards;
+}
+
+.emil-hit-card {
+  animation: emil-hit-enter 180ms var(--ease-out) backwards;
+}
+
+.emil-hit-card-extra {
+  animation: emil-hit-enter 150ms var(--ease-out) backwards;
+}
+
+@keyframes emil-busy-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Holds busy status invisible for the first 120ms so fast Exact/Regex hits don't flash a spinner */
+.emil-busy-reveal {
+  animation: emil-busy-reveal 160ms var(--ease-out) 120ms both;
+}
+
 @keyframes emil-dot-wave {
   0%, 60%, 100% {
     transform: translateY(0);
@@ -488,6 +527,15 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   }
 }
 
+@keyframes reduced-motion-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .emil-press:active:not(:disabled) {
     transform: none;
@@ -505,6 +553,16 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
       opacity: 0;
       transform: none;
     }
+  }
+  .emil-hit-header,
+  .emil-hit-card,
+  .emil-hit-card-extra {
+    animation-name: reduced-motion-fade;
+    animation-duration: 140ms;
+    animation-delay: 0ms !important;
+  }
+  .emil-busy-reveal {
+    animation: reduced-motion-fade 140ms ease 120ms both;
   }
   .emil-dot,
   .animate-spin {
