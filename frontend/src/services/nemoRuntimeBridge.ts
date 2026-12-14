@@ -403,7 +403,7 @@ export function createCodeSeekWorkflowTools(options: {
         const enriched: AstCodeChunk[] = [...state.resolvedChunks];
         let addedCount = 0;
 
-        if (!params.isOverview && state.resolvedChunks.length > 0) {
+        if (!params.isOverview && !params.skipCalleeEnrichment && state.resolvedChunks.length > 0) {
           const focalChunk = state.resolvedChunks[0];
           const focalCalls = focalChunk.calls || [];
           const focalRepoId = focalChunk.repoFullName || params.repoId;

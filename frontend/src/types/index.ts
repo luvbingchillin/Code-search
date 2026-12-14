@@ -187,6 +187,7 @@ export interface ChatMessage {
   thoughts?: string[];
   citedChunks?: string[]; // IDs of AstCodeChunk
   searchHits?: AstCodeChunk[]; // Snapshot of ranked hits + matched lines for SearchHitCards
+  searchQuery?: string; // Original query text for on-demand AI explanation
   searchMatcher?: SearchMatcherMode;
   searchScope?: SearchScopeMode;
   searchGroupName?: string;
@@ -275,6 +276,7 @@ export interface CodeRetrievalWorkflowRunParams {
   searchQuery?: string;
   searchOptions?: NemoSearchOptions;
   isOverview?: boolean;
+  skipCalleeEnrichment?: boolean;
   repoId?: string;
   repoName?: string;
   repoManifest?: string | null;
@@ -396,6 +398,7 @@ export interface UseReActAgentReturn {
   activeChunks: AstCodeChunk[];
   selectedChunkId: string | null;
   streamingTokens?: string;
+  explainingMessageId?: string | null;
   workflowEvents?: readonly WorkflowEvent[];
   timeline?: readonly CoalescedTimelineItem[];
   traceBytes?: Uint8Array | null;
@@ -404,6 +407,7 @@ export interface UseReActAgentReturn {
     query: string,
     options?: { searchMode?: SearchMatcherMode; scopeMode?: SearchScopeMode }
   ) => Promise<void>;
+  explainMessage?: (messageId: string) => Promise<void>;
   cancelQuery: () => void;
   setSelectedChunkId: (id: string) => void;
   setActiveChunks?: (chunks: AstCodeChunk[]) => void;

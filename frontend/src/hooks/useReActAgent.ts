@@ -19,6 +19,7 @@ import { AgentSimulator } from '../services/agentSimulator';
 import { mockAstChunks } from '../services/mockAstData';
 import { parseCommandInput, VALID_SLASH_COMMANDS } from '../utils/commandRouter';
 import {
+  buildSynthesisPrompt,
   condenseCodeSnippet,
   smartDistillAstChunk,
 } from '../utils/astDistillation';
@@ -278,6 +279,10 @@ export function useReActAgent(
   const streamingTokensRef = useRef<string>('');
   streamingTokensRef.current = streamingTokens;
 
+  const [explainingMessageId, setExplainingMessageId] = useState<string | null>(null);
+  const explainingMessageIdRef = useRef<string | null>(null);
+  explainingMessageIdRef.current = explainingMessageId;
+
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowEvent[]>([]);
   const workflowEventsRef = useRef<WorkflowEvent[]>([]);
   workflowEventsRef.current = workflowEvents;
@@ -368,11 +373,14 @@ export function useReActAgent(
       statusRef.current.state === 'Thinking' ||
       statusRef.current.state === 'Searching AST' ||
       statusRef.current.state === 'Synthesizing';
+    const wasExplainingInPlace = Boolean(explainingMessageIdRef.current);
     const partialStream = stripReasoningThinkTags(streamingTokensRef.current).trim();
 
     isCancelledRef.current = true;
     runAbortControllerRef.current?.abort();
     runAbortControllerRef.current = null;
+    explainingMessageIdRef.current = null;
+    setExplainingMessageId(null);
     simulatorRef.current.cancel();
     if (webLLMRef.current && typeof webLLMRef.current.interrupt === 'function') {
       try {
@@ -384,7 +392,7 @@ export function useReActAgent(
     setStreamingTokens('');
     streamingTokensRef.current = '';
 
-    if (wasRunning && !opts?.silent) {
+    if (wasRunning && !wasExplainingInPlace && !opts?.silent) {
       const cancelMsg: ChatMessage = {
         id: `asst-cancel-${Date.now()}`,
         role: 'assistant',
@@ -926,12 +934,18 @@ Please select or connect a repository before querying code definitions.
           currentLLM &&
           typeof currentLLM.generate === 'function' &&
           currentLLM.status === 'ready';
+        const isDirectTextSearch =
+          !isOverview &&
+          (queryOptions?.searchMode === 'exact' || queryOptions?.searchMode === 'regex');
+        const shouldUseSlm = Boolean(hasReadyLLM && !isDirectTextSearch);
 
         let finalResponseText = '';
         let citedChunksList: AstCodeChunk[] = [];
         const executionThoughts: string[] = [
           isOverview
             ? `Classified intent as repository architectural overview for "${activeRepoRef.current?.name || 'active codebase'}".`
+            : isDirectTextSearch
+            ? `Ran strict ${queryOptions?.searchMode} text search for "${effectiveQuery}" (local SLM bypassed by default).`
             : `Analyzed query intent: "${effectiveQuery}".`,
         ];
 
@@ -956,7 +970,7 @@ Please select or connect a repository before querying code definitions.
         setTimeline([]);
 
         const modelBudget = resolveModelTokenBudget(currentLLM?.currentModel, isOverview);
-        const modelAdapter = hasReadyLLM ? createWebLLMModelAdapter(currentLLM!) : undefined;
+        const modelAdapter = shouldUseSlm ? createWebLLMModelAdapter(currentLLM!) : undefined;
         let rawAnswerOutput = '';
         let streamedBuffer = '';
         let synthesizedStageRan = false;
@@ -989,6 +1003,7 @@ Please select or connect a repository before querying code definitions.
           searchQuery: effectiveSearchTerm,
           searchOptions: buildSearchOptions(),
           isOverview,
+          skipCalleeEnrichment: isDirectTextSearch,
           repoId: activeRepoRef.current?.id,
           repoName: activeRepoRef.current?.name || currentGroup?.name,
           repoManifest: currentGroup
@@ -1103,8 +1118,10 @@ Please select or connect a repository before querying code definitions.
                   ...statusRef.current,
                   state: 'Synthesizing',
                   elapsedMs: Date.now() - startTime,
-                  currentStepMessage: hasReadyLLM
+                  currentStepMessage: shouldUseSlm
                     ? `Synthesizing answer via WebLLM (${activeLabel})...`
+                    : isDirectTextSearch
+                    ? `Formatting ${queryOptions?.searchMode} matches...`
                     : 'Formatting AST summary via NemoIR deterministic adapter...',
                   activeChunkCount: citedChunksList.length,
                 };
@@ -1146,7 +1163,7 @@ Please select or connect a repository before querying code definitions.
                 rawAnswerOutput || extractAnswerPreview(streamedBuffer) || streamedBuffer
               );
         flushStreamingTokens(effectiveAnswer, true);
-        if (!hasReadyLLM && citedChunksList.length > 0 && isWebLLMLoadingNow) {
+        if (!shouldUseSlm && !isDirectTextSearch && citedChunksList.length > 0 && isWebLLMLoadingNow) {
           const pct = Math.min(100, Math.max(0, Math.round(webLLMRef.current?.progress || 0)));
           finalResponseText =
             effectiveAnswer +
@@ -1161,7 +1178,7 @@ Please select or connect a repository before querying code definitions.
 
         const totalElapsedMs = Date.now() - startTime;
         const tokensCount = finalResponseText.split(/\s+/).filter(Boolean).length;
-        const usedSlmSynthesis = hasReadyLLM && synthesizedStageRan && citedChunksList.length > 0;
+        const usedSlmSynthesis = shouldUseSlm && synthesizedStageRan && citedChunksList.length > 0;
         const resolvedMode: ChatMessage['synthesisMode'] =
           citedChunksList.length === 0 || !synthesizedStageRan
             ? 'no-match'
@@ -1172,7 +1189,7 @@ Please select or connect a repository before querying code definitions.
         const groundedCitedIds = filterGroundedCitations(
           finalResponseText,
           citedChunksList,
-          currentLLM
+          shouldUseSlm ? currentLLM : undefined
         );
         if (citedChunksList.length > 0) {
           executionThoughts.push(
@@ -1191,6 +1208,7 @@ Please select or connect a repository before querying code definitions.
           modelLabel,
           citedChunks: groundedCitedIds,
           searchHits: citedChunksList.length > 0 ? citedChunksList.slice(0, 15) : undefined,
+          searchQuery: effectiveQuery,
           searchMatcher: isOverview ? 'hybrid' : queryOptions?.searchMode ?? 'hybrid',
           searchScope: isAllReposQuery ? 'all' : currentGroup ? 'group' : 'active',
           searchGroupName: !isAllReposQuery && currentGroup ? currentGroup.name : undefined,
@@ -1296,6 +1314,144 @@ Please select or connect a repository before querying code definitions.
     []
   );
 
+  const explainMessage = useCallback(async (messageId: string) => {
+    const targetMsg = messagesRef.current.find((m) => m.id === messageId);
+    const hits = targetMsg?.searchHits;
+    if (!targetMsg || !hits || hits.length === 0) return;
+
+    const currentLLM = webLLMRef.current;
+    if (!currentLLM || typeof currentLLM.generate !== 'function' || currentLLM.status !== 'ready') {
+      return;
+    }
+
+    isCancelledRef.current = false;
+    explainingMessageIdRef.current = messageId;
+    setExplainingMessageId(messageId);
+    flushStreamingTokens('', true);
+
+    const startTime = Date.now();
+    const modelLabel = getSlmShortLabel(currentLLM.currentModel);
+    const queryLabel =
+      targetMsg.searchQuery?.trim() ||
+      (() => {
+        const idx = messagesRef.current.findIndex((m) => m.id === messageId);
+        for (let i = idx - 1; i >= 0; i--) {
+          if (messagesRef.current[i].role === 'user') {
+            return messagesRef.current[i].content.replace(/^\/(?:search|ask)\s+/i, '').trim();
+          }
+        }
+        return hits[0]?.identifier || 'matched code';
+      })();
+
+    const synthStatus: AgentStatus = {
+      ...statusRef.current,
+      state: 'Synthesizing',
+      elapsedMs: 0,
+      currentStepMessage: `Explaining ${hits.length} matched definitions via ${modelLabel}...`,
+      activeChunkCount: hits.length,
+    };
+    statusRef.current = synthStatus;
+    setAgentStatus(synthStatus);
+
+    try {
+      const budget = resolveModelTokenBudget(currentLLM.currentModel, false);
+      const { prompt } = buildSynthesisPrompt({
+        query: `Explain the ${targetMsg.searchMatcher || 'exact'} code search matches for: ${queryLabel}`,
+        chunks: hits,
+        isOverview: false,
+        manifest: activeRepoRef.current?.manifest ?? null,
+        maxPromptTokens: budget.maxPromptTokens,
+        focalMaxChars: budget.focalMaxChars,
+        maxCandidateChunks: budget.maxCandidateChunks,
+      });
+
+      const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+        {
+          role: 'system',
+          content:
+            'You are CodeSeek AI, an expert software architect. Explain the supplied matched code definitions clearly and concisely in Markdown. Reference concrete symbols, file paths, and line ranges from the matches.',
+        },
+        {
+          role: 'user',
+          content: prompt,
+        },
+      ];
+
+      let streamedText = '';
+      const rawOut = await currentLLM.generate(
+        chatMessages,
+        (_chunk, accumulated) => {
+          if (isCancelledRef.current) return;
+          streamedText = accumulated;
+          flushStreamingTokens(stripReasoningThinkTags(accumulated));
+        },
+        {
+          maxTokens: budget.maxOutputTokens,
+          temperature: 0.15,
+        }
+      );
+
+      if (isCancelledRef.current) return;
+
+      const cleanedAnswer = stripReasoningThinkTags(rawOut || streamedText).trim();
+      const elapsedMs = Date.now() - startTime;
+      const groundedIds = filterGroundedCitations(cleanedAnswer, hits, currentLLM);
+      const nextThoughts = [
+        ...(targetMsg.thoughts ?? []),
+        `Explained ${hits.length} ${targetMsg.searchMatcher || 'direct'} matches in-place via ${modelLabel}.`,
+      ];
+
+      const updatedMsgs = messagesRef.current.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              content: cleanedAnswer || m.content,
+              synthesisMode: 'slm' as const,
+              modelLabel,
+              citedChunks: groundedIds,
+              thoughts: nextThoughts,
+              metrics: {
+                latencyMs: elapsedMs,
+                tokensGenerated: cleanedAnswer.split(/\s+/).filter(Boolean).length,
+                astNodesSearched: hits.length,
+              },
+            }
+          : m
+      );
+      messagesRef.current = updatedMsgs;
+      setMessages(updatedMsgs);
+
+      const doneStatus: AgentStatus = {
+        ...statusRef.current,
+        state: 'Complete',
+        elapsedMs,
+        currentStepMessage: `Explained ${hits.length} matches in ${(elapsedMs / 1000).toFixed(1)}s`,
+        activeChunkCount: hits.length,
+      };
+      statusRef.current = doneStatus;
+      setAgentStatus(doneStatus);
+    } catch (err: any) {
+      const isCancelled =
+        isCancelledRef.current ||
+        err?.name === 'AbortError' ||
+        String(err?.message || '').toLowerCase().includes('cancel');
+      const errStatus: AgentStatus = {
+        ...statusRef.current,
+        state: isCancelled ? 'Idle' : 'Error',
+        currentStepMessage: isCancelled
+          ? 'Explanation cancelled by user'
+          : String(err?.message || 'Failed to explain matches'),
+        error: isCancelled ? undefined : String(err?.message || 'Failed to explain matches'),
+      };
+      statusRef.current = errStatus;
+      setAgentStatus(errStatus);
+    } finally {
+      explainingMessageIdRef.current = null;
+      setExplainingMessageId(null);
+      flushStreamingTokens('', true);
+    }
+  }, [flushStreamingTokens]);
+
   return {
     get agentStatus() {
       return statusRef.current;
@@ -1312,6 +1468,9 @@ Please select or connect a repository before querying code definitions.
     get streamingTokens() {
       return streamingTokensRef.current;
     },
+    get explainingMessageId() {
+      return explainingMessageIdRef.current;
+    },
     get workflowEvents() {
       return workflowEventsRef.current;
     },
@@ -1323,6 +1482,7 @@ Please select or connect a repository before querying code definitions.
     },
     exportTrace,
     submitQuery,
+    explainMessage,
     cancelQuery,
     setSelectedChunkId,
     setActiveChunks,

@@ -306,16 +306,27 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
     }
   }, [input]);
 
+  const scopeTargetLabel =
+    effectiveScopeMode === 'all'
+      ? 'all indexed repositories'
+      : activeGroup
+      ? `${activeGroup.name} group`
+      : activeRepoName || 'repository';
+
   const placeholderText =
     effectiveMode === 'chat'
       ? 'Ask General Chat (local AI model, no repo lookup)...'
+      : !(effectiveScopeMode === 'all' || activeGroup || hasActiveRepo || activeRepoName)
+      ? 'Connect a repository to search code, or switch to General mode...'
+      : effectiveSearchMode === 'exact'
+      ? `Exact text match in ${scopeTargetLabel} (direct search, no AI)...`
+      : effectiveSearchMode === 'regex'
+      ? `Regex pattern in ${scopeTargetLabel} (direct search, no AI)...`
       : effectiveScopeMode === 'all'
       ? 'Search across all indexed repositories (type / for commands)...'
       : activeGroup
       ? `Search ${activeGroup.name} group (type / for commands)...`
-      : hasActiveRepo || activeRepoName
-      ? `Search ${activeRepoName || 'repository'} (type / for commands)...`
-      : 'Connect a repository to search code, or switch to General mode...';
+      : `Search ${activeRepoName || 'repository'} (type / for commands)...`;
 
   const hasNonDefaultSearchOptions =
     effectiveSearchMode !== 'hybrid' || effectiveScopeMode === 'all' || Boolean(activeGroup);
@@ -410,8 +421,8 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                   {effectiveSearchMode === 'hybrid'
                     ? 'Keyword + AST + Semantic'
                     : effectiveSearchMode === 'exact'
-                    ? 'Literal string match'
-                    : 'Regular expression'}
+                    ? 'Literal text · Direct (No AI)'
+                    : 'Regex pattern · Direct (No AI)'}
                 </span>
               </div>
               <div

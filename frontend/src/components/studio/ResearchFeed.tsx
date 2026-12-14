@@ -76,6 +76,7 @@ export interface ResearchFeedProps {
   chunkCacheById?: Record<string, AstCodeChunk>;
   status: AgentStatus;
   streamingTokens?: string;
+  explainingMessageId?: string | null;
   activeRepo?: RepositoryItem | null;
   activeGroup?: RepoGroup | null;
   webLLMStatus?: WebLLMLoadingStatus;
@@ -86,6 +87,7 @@ export interface ResearchFeedProps {
   onSelectChunk: (chunkId: string) => void;
   onSelectChunkLine?: (chunkId: string, lineNumber?: number) => void;
   onSelectPrompt: (query: string, options?: { searchMode?: SearchMatcherMode }) => void;
+  onExplainMessage?: (messageId: string) => void;
   onCancel?: () => void;
   onOpenConnectRepo: () => void;
   onDisconnectRepo?: () => void;
@@ -369,6 +371,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   chunkCacheById,
   status,
   streamingTokens,
+  explainingMessageId = null,
   activeRepo,
   activeGroup,
   webLLMStatus = 'unloaded',
@@ -379,6 +382,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   onSelectChunk,
   onSelectChunkLine,
   onSelectPrompt,
+  onExplainMessage,
   onCancel,
   onOpenConnectRepo,
   onDisconnectRepo,
@@ -456,9 +460,10 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   const lastUpgradeEligibleId = useMemo(() => {
     for (let i = visibleMessages.length - 1; i >= 0; i--) {
       const m = visibleMessages[i];
+      const isDirectMatcher = m.searchMatcher === 'exact' || m.searchMatcher === 'regex';
       if (
         m.role === 'assistant' &&
-        (m.synthesisMode === 'ast-search' ||
+        ((m.synthesisMode === 'ast-search' && !isDirectMatcher) ||
           m.synthesisMode === 'no-match' ||
           (m.synthesisMode === 'chat' && !m.modelLabel))
       ) {
@@ -557,6 +562,9 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
               msg.synthesisMode === 'ast-search' ||
               msg.synthesisMode === 'chat' ||
               msg.synthesisMode === 'no-match';
+            const isDirectMatcher =
+              msg.searchMatcher === 'exact' || msg.searchMatcher === 'regex';
+            const isExplainingThisMsg = explainingMessageId === msg.id;
 
             return (
               <article
@@ -572,16 +580,38 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                       className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent-tint border border-accent-border text-accent font-mono text-[10px]"
                     >
                       <LocalEngineIcon size={12} active className="shrink-0" />
-                      <span>{msg.modelLabel ? `${msg.modelLabel} · Codebase RAG` : 'Codebase RAG'}</span>
+                      <span>
+                        {isDirectMatcher
+                          ? `${msg.modelLabel ? `${msg.modelLabel} · ` : ''}${
+                              msg.searchMatcher === 'exact' ? 'Exact' : 'Regex'
+                            } Match Explained`
+                          : msg.modelLabel
+                          ? `${msg.modelLabel} · Codebase RAG`
+                          : 'Codebase RAG'}
+                      </span>
                     </span>
                   )}
                   {msg.synthesisMode === 'ast-search' && (
                     <span
                       data-testid="message-mode-badge"
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-panel border border-subtle text-ink-secondary font-mono text-[10px]"
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-mono text-[10px] ${
+                        isDirectMatcher
+                          ? 'bg-warn-tint border-warn-border text-warn'
+                          : 'bg-panel border-subtle text-ink-secondary'
+                      }`}
                     >
-                      <MagnifyingGlass size={12} weight="duotone" className="text-accent shrink-0" />
-                      <span>Codebase AST · No SLM</span>
+                      <MagnifyingGlass
+                        size={12}
+                        weight="duotone"
+                        className={isDirectMatcher ? 'text-warn shrink-0' : 'text-accent shrink-0'}
+                      />
+                      <span>
+                        {msg.searchMatcher === 'exact'
+                          ? 'Exact Match · Direct Search'
+                          : msg.searchMatcher === 'regex'
+                          ? 'Regex Match · Direct Search'
+                          : 'Codebase AST · No SLM'}
+                      </span>
                     </span>
                   )}
                   {msg.synthesisMode === 'chat' && (
@@ -637,10 +667,10 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                   </div>
                 )}
 
-                {/* Ranked Search Hit Cards */}
+                {/* Ranked Search Hit Cards (kept on top for AST Search and Direct Exact/Regex even after Explain) */}
                 {msg.searchHits &&
                   msg.searchHits.length > 0 &&
-                  msg.synthesisMode === 'ast-search' && (
+                  (msg.synthesisMode === 'ast-search' || isDirectMatcher) && (
                     <SearchHitCards
                       hits={msg.searchHits}
                       matcher={msg.searchMatcher}
@@ -648,6 +678,88 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                       groupName={msg.searchGroupName}
                       onSelectHit={handleSelectHit}
                     />
+                  )}
+
+                {/* In-Place Live AI Explanation Stream (anchored directly below SearchHitCards where user clicked) */}
+                {isExplainingThisMsg && (
+                  <div
+                    data-testid="inline-explain-stream"
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-xl bg-panel border border-accent-border p-3.5 space-y-2.5 emil-hit-header"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1" aria-hidden="true">
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent emil-dot" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent emil-dot emil-dot-2" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent emil-dot emil-dot-3" />
+                        </div>
+                        <span className="text-xs font-medium text-accent truncate">
+                          Explaining {msg.searchHits?.length ?? 0} matches with {selectedModelLabel}…
+                        </span>
+                      </div>
+                      {onCancel && (
+                        <button
+                          type="button"
+                          onClick={onCancel}
+                          className="px-2 py-0.5 rounded-md bg-danger-tint hover:bg-danger-solid text-danger hover:text-on-solid border border-danger-border text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0 transition-colors emil-press"
+                        >
+                          <Stop size={11} weight="fill" />
+                          <span>Stop</span>
+                        </button>
+                      )}
+                    </div>
+                    {liveStreamPreview && (
+                      <div className="pt-2 border-t border-subtle">
+                        <MarkdownAnswerContent
+                          content={liveStreamPreview}
+                          symbolMap={symbolMap}
+                          onSelectChunk={onSelectChunk}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* On-Demand AI Explanation Action Strip for Direct Exact / Regex Results */}
+                {isDirectMatcher &&
+                  msg.synthesisMode === 'ast-search' &&
+                  msg.searchHits &&
+                  msg.searchHits.length > 0 &&
+                  !isExplainingThisMsg && (
+                    <div
+                      data-testid="direct-search-explain-bar"
+                      className="px-3 py-2 rounded-xl bg-panel border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted emil-hit-header"
+                    >
+                      <span>
+                        {webLLMStatus === 'loading'
+                          ? `Direct ${msg.searchMatcher} match · Loading ${selectedModelLabel} (${Math.min(100, Math.max(0, Math.round(webLLMProgress ?? 0)))}%)…`
+                          : `Direct ${msg.searchMatcher} search · AI bypassed`}
+                      </span>
+                      {webLLMStatus === 'ready' && onExplainMessage ? (
+                        <button
+                          type="button"
+                          data-testid="explain-matches-btn"
+                          disabled={isBusy}
+                          onClick={() => onExplainMessage(msg.id)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent hover:text-accent-strong font-mono text-[11px] cursor-pointer disabled:opacity-50 transition-colors emil-press"
+                        >
+                          <LocalEngineIcon size={13} active className="shrink-0" />
+                          <span>Explain matches with AI</span>
+                        </button>
+                      ) : webLLMStatus === 'unloaded' && isWebGPUSupported && onLoadWebLLM ? (
+                        <button
+                          type="button"
+                          data-testid="explain-load-slm-btn"
+                          onClick={onLoadWebLLM}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas hover:bg-elevated border border-subtle hover:border-accent-border text-ink-secondary hover:text-accent font-mono text-[11px] cursor-pointer transition-colors emil-press"
+                        >
+                          <LocalEngineIcon size={13} className="shrink-0" />
+                          <span>Load {selectedModelLabel} to explain</span>
+                        </button>
+                      ) : null}
+                    </div>
                   )}
 
                 {/* Source Evidence Cards */}
@@ -710,22 +822,41 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                 {msg.synthesisMode === 'ast-search' &&
                 msg.searchHits &&
                 msg.searchHits.length > 0 ? (
-                  <details
-                    data-testid="ast-summary-details"
-                    className="rounded-xl bg-panel border border-subtle px-3 py-2 text-xs"
+                  !isDirectMatcher ? (
+                    <details
+                      data-testid="ast-summary-details"
+                      className="rounded-xl bg-panel border border-subtle px-3 py-2 text-xs"
+                    >
+                      <summary className="cursor-pointer text-ink-muted hover:text-ink select-none flex items-center justify-between list-none">
+                        <span>Text summary</span>
+                        <CaretDown size={13} weight="bold" className="disclosure-chevron text-ink-muted transition-transform duration-150" />
+                      </summary>
+                      <div className="mt-2 pt-2 border-t border-subtle">
+                        <MarkdownAnswerContent
+                          content={msg.content}
+                          symbolMap={symbolMap}
+                          onSelectChunk={onSelectChunk}
+                        />
+                      </div>
+                    </details>
+                  ) : null
+                ) : isDirectMatcher && msg.synthesisMode === 'slm' && msg.searchHits && msg.searchHits.length > 0 ? (
+                  <div
+                    data-testid="direct-search-ai-explanation"
+                    className="rounded-xl bg-panel border border-accent-border/70 p-3.5 space-y-2 emil-hit-header"
                   >
-                    <summary className="cursor-pointer text-ink-muted hover:text-ink select-none flex items-center justify-between list-none">
-                      <span>Text summary</span>
-                      <CaretDown size={13} weight="bold" className="disclosure-chevron text-ink-muted transition-transform duration-150" />
-                    </summary>
-                    <div className="mt-2 pt-2 border-t border-subtle">
-                      <MarkdownAnswerContent
-                        content={msg.content}
-                        symbolMap={symbolMap}
-                        onSelectChunk={onSelectChunk}
-                      />
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-accent pb-2 border-b border-subtle">
+                      <LocalEngineIcon size={13} active className="shrink-0" />
+                      <span>
+                        AI Explanation{msg.modelLabel ? ` · ${msg.modelLabel}` : ''}
+                      </span>
                     </div>
-                  </details>
+                    <MarkdownAnswerContent
+                      content={msg.content}
+                      symbolMap={symbolMap}
+                      onSelectChunk={onSelectChunk}
+                    />
+                  </div>
                 ) : (
                   <MarkdownAnswerContent
                     content={msg.content}
@@ -734,10 +865,11 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                   />
                 )}
 
-                {/* Supporting Ranked Search Hit Cards for SLM RAG */}
+                {/* Supporting Ranked Search Hit Cards for Hybrid SLM RAG */}
                 {msg.searchHits &&
                   msg.searchHits.length > 0 &&
-                  msg.synthesisMode !== 'ast-search' && (
+                  msg.synthesisMode !== 'ast-search' &&
+                  !isDirectMatcher && (
                     <SearchHitCards
                       hits={msg.searchHits}
                       matcher={msg.searchMatcher}
@@ -843,13 +975,14 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
             );
           })}
 
-          {/* Inline In-Flight Progress Indicator */}
-          {isBusy && (
+          {/* Inline In-Flight Progress Indicator (120ms CSS reveal debounce prevents sub-100ms Exact/Regex flash) */}
+          {isBusy && !explainingMessageId && (
             <div
               data-testid="studio-progress-status"
               role="status"
               aria-live="polite"
-              className="rounded-xl bg-panel border border-accent-border p-4 space-y-3"
+              style={liveStreamPreview ? { animationDelay: '0ms' } : undefined}
+              className="rounded-xl bg-panel border border-accent-border p-4 space-y-3 emil-busy-reveal"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
