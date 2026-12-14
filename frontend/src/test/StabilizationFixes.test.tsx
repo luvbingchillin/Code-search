@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, renderHook, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StudioShell } from '../components/studio/StudioShell';
 import { ResearchFeed } from '../components/studio/ResearchFeed';
@@ -10,6 +10,7 @@ import { ModelManagerModal } from '../components/model/ModelManagerModal';
 import { ConnectRepoModal } from '../components/repo/ConnectRepoModal';
 import { EvidenceInspector } from '../components/studio/EvidenceInspector';
 import { apiClient, ApiHttpError } from '../services/apiClient';
+import { useReActAgent } from '../hooks/useReActAgent';
 import { AstCodeChunk, ChatMessage, UseWebLLMReturn } from '../types';
 
 const sampleChunk: AstCodeChunk = {
@@ -537,5 +538,219 @@ describe('Application Flows & UX Stabilization Suite', () => {
     await user.click(await screen.findByTestId('disconnect-repo-btn-requests'));
     expect(onDisconnectRepo).toHaveBeenCalledTimes(1);
     expect(onCloseModal).toHaveBeenCalledTimes(1);
+  });
+
+  it('bypasses a ready SLM in Exact/Regex modes, keeps Hybrid AI-enabled, and explains matches in-place on demand', async () => {
+    const generateMock = vi.fn().mockResolvedValue('In-place explanation of `Session.send` in `sessions.py`.');
+    const readyLLM = makeWebLLM({
+      status: 'ready',
+      generate: generateMock,
+      generateStream: generateMock,
+    });
+    const searchMock = vi.fn().mockResolvedValue([sampleChunk]);
+    const lookupMock = vi.fn().mockResolvedValue([]);
+
+    const { result } = renderHook(() =>
+      useReActAgent({
+        webLLM: readyLLM,
+        nemoIR: {
+          wasmStatus: 'ready',
+          isReady: true,
+          initNemo: vi.fn(),
+          searchAstChunks: searchMock,
+          lookupEntity: lookupMock,
+          executeWorkflow: vi.fn(),
+        },
+        activeRepo: {
+          id: 'requests',
+          name: 'psf/requests',
+          path: 'fixtures/requests',
+          chunksCount: 10,
+          filesCount: 2,
+        },
+      })
+    );
+
+    // 1. Exact mode bypasses SLM & callee enrichment even though SLM is ready
+    await act(async () => {
+      await result.current.submitQuery('/search Session.send', { searchMode: 'exact' });
+    });
+
+    expect(generateMock).not.toHaveBeenCalled();
+    expect(lookupMock).not.toHaveBeenCalled();
+    const exactMsg = result.current.messages.find((m) => m.role === 'assistant' && m.searchMatcher === 'exact');
+    expect(exactMsg).toBeDefined();
+    expect(exactMsg?.synthesisMode).toBe('ast-search');
+    expect(exactMsg?.searchQuery).toBe('Session.send');
+    expect(exactMsg?.searchHits?.length).toBe(1);
+
+    // 2. Clicking Explain explains in-place using existing searchHits (no extra search call)
+    const searchCallsBeforeExplain = searchMock.mock.calls.length;
+    await act(async () => {
+      await result.current.explainMessage?.(exactMsg!.id);
+    });
+
+    expect(searchMock.mock.calls.length).toBe(searchCallsBeforeExplain);
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    const explainedMsg = result.current.messages.find((m) => m.id === exactMsg!.id);
+    expect(explainedMsg?.synthesisMode).toBe('slm');
+    expect(explainedMsg?.content).toContain('In-place explanation');
+    expect(explainedMsg?.searchHits?.length).toBe(1);
+
+    // 3. Hybrid mode with inline "exact" quotes still invokes the SLM
+    await act(async () => {
+      await result.current.submitQuery('/search how does "Session.send" work', { searchMode: 'hybrid' });
+    });
+    expect(generateMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders Direct Search badge, Explain action, staggered hit cards, and direct-mode composer copy', async () => {
+    const user = userEvent.setup();
+    const onExplainMessage = vi.fn();
+    const onLoadWebLLM = vi.fn();
+
+    const directMsg = {
+      id: 'asst-exact-1',
+      role: 'assistant' as const,
+      content: 'Matched Session.send',
+      timestamp: '10:00',
+      reActState: 'Complete' as const,
+      synthesisMode: 'ast-search' as const,
+      searchMatcher: 'exact' as const,
+      searchQuery: 'Session.send',
+      searchHits: [sampleChunk],
+      citedChunks: [sampleChunk.id],
+    };
+
+    const { rerender } = render(
+      <ResearchFeed
+        messages={[
+          { id: 'u-1', role: 'user', content: '/search Session.send', timestamp: '10:00' },
+          directMsg,
+        ]}
+        chunks={[sampleChunk]}
+        status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 42, activeChunkCount: 1 }}
+        webLLMStatus="ready"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onExplainMessage={onExplainMessage}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('message-mode-badge')).toHaveTextContent('Exact Match · Direct Search');
+    expect(screen.queryByTestId('ast-summary-details')).not.toBeInTheDocument();
+    expect(screen.getByTestId('search-hit-card-0').closest('article')).toHaveClass('emil-hit-card');
+
+    await user.click(screen.getByTestId('explain-matches-btn'));
+    expect(onExplainMessage).toHaveBeenCalledWith('asst-exact-1');
+
+    // While streaming explanation, inline-explain-stream renders BELOW search-hit-cards
+    rerender(
+      <ResearchFeed
+        messages={[
+          { id: 'u-1', role: 'user', content: '/search Session.send', timestamp: '10:00' },
+          directMsg,
+        ]}
+        chunks={[sampleChunk]}
+        status={{ state: 'Synthesizing', currentStepMessage: 'Explaining...', elapsedMs: 100, activeChunkCount: 1 }}
+        explainingMessageId="asst-exact-1"
+        streamingTokens="Explaining `Session.send`..."
+        webLLMStatus="ready"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onExplainMessage={onExplainMessage}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    const hitCardsDuringStream = screen.getByTestId('search-hit-cards');
+    const streamPanel = screen.getByTestId('inline-explain-stream');
+    expect(
+      hitCardsDuringStream.compareDocumentPosition(streamPanel) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Once explained, AI explanation stays BELOW search-hit-cards (no scroll-back jump)
+    rerender(
+      <ResearchFeed
+        messages={[
+          { id: 'u-1', role: 'user', content: '/search Session.send', timestamp: '10:00' },
+          {
+            ...directMsg,
+            synthesisMode: 'slm',
+            modelLabel: 'Qwen 1.5B',
+            content: 'Explained `Session.send` behavior.',
+          },
+        ]}
+        chunks={[sampleChunk]}
+        status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 300, activeChunkCount: 1 }}
+        webLLMStatus="ready"
+        selectedModelLabel="Qwen 1.5B"
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    const hitCardsAfterExplain = screen.getAllByTestId('search-hit-cards');
+    expect(hitCardsAfterExplain).toHaveLength(1);
+    const explainCard = screen.getByTestId('direct-search-ai-explanation');
+    expect(
+      hitCardsAfterExplain[0].compareDocumentPosition(explainCard) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Unloaded SLM shows Load button in direct-search-explain-bar without duplicate upgrade bar
+    rerender(
+      <ResearchFeed
+        messages={[
+          { id: 'u-1', role: 'user', content: '/search Session.send', timestamp: '10:00' },
+          directMsg,
+        ]}
+        chunks={[sampleChunk]}
+        status={{ state: 'Complete', currentStepMessage: 'Done', elapsedMs: 42, activeChunkCount: 1 }}
+        webLLMStatus="unloaded"
+        isWebGPUSupported={true}
+        selectedModelLabel="Qwen 1.5B"
+        onSelectChunk={vi.fn()}
+        onSelectPrompt={vi.fn()}
+        onLoadWebLLM={onLoadWebLLM}
+        onOpenConnectRepo={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onOpenAtlas={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId('ast-search-upgrade-bar')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('explain-load-slm-btn'));
+    expect(onLoadWebLLM).toHaveBeenCalledTimes(1);
+
+    // ResearchComposer clarifies Direct (No AI) in Options and placeholder
+    render(
+      <ResearchComposer
+        status={{ state: 'Idle', currentStepMessage: 'Ready', elapsedMs: 0, activeChunkCount: 1 }}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        activeRepoName="psf/requests"
+        hasActiveRepo={true}
+      />
+    );
+    await user.click(screen.getByTestId('search-options-toggle-btn'));
+    await user.click(screen.getByTestId('matcher-pill-exact'));
+    expect(screen.getByText('Literal text · Direct (No AI)')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-input-textarea')).toHaveAttribute(
+      'placeholder',
+      'Exact text match in psf/requests (direct search, no AI)...'
+    );
+    await user.click(screen.getByTestId('matcher-pill-regex'));
+    expect(screen.getByText('Regex pattern · Direct (No AI)')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-input-textarea')).toHaveAttribute(
+      'placeholder',
+      'Regex pattern in psf/requests (direct search, no AI)...'
+    );
   });
 });
