@@ -193,6 +193,82 @@ class LanceDBVectorStore(BaseVectorStore):
         self._repo_where_cache.clear()
         return max(0, before_count - len(self._table))
 
+    def delete_by_repo_files(self, repo_id: str, file_paths: List[str]) -> int:
+        """Delete stored chunks matching specific relative file paths in a repository."""
+        self._ensure_initialized()
+        if not repo_id or not file_paths or len(self._table) == 0:
+            return 0
+        where_repo = self._build_repo_where(repo_id)
+        if not where_repo:
+            return 0
+        before_count = len(self._table)
+        norm_paths = sorted({fp.replace("\\", "/") for fp in file_paths if fp})
+        for i in range(0, len(norm_paths), 50):
+            batch = norm_paths[i : i + 50]
+            in_clause = ", ".join("'" + p.replace("'", "''") + "'" for p in batch)
+            try:
+                self._table.delete(f"({where_repo}) AND filePath IN ({in_clause})")
+            except Exception:
+                pass
+        self._repo_where_cache.clear()
+        return max(0, before_count - len(self._table))
+
+    def get_snapshot_version(self) -> Optional[int]:
+        """Return the current LanceDB table MVCC version for rollback."""
+        self._ensure_initialized()
+        try:
+            return int(self._table.version)
+        except Exception:
+            return None
+
+    def restore_snapshot(self, version: int) -> bool:
+        """Restore the LanceDB table to a previously recorded MVCC version."""
+        self._ensure_initialized()
+        try:
+            self._table.restore(version)
+            self._repo_where_cache.clear()
+            return True
+        except Exception:
+            return False
+
+    def replace_repo_chunks(
+        self,
+        repo_id: str,
+        chunks: List[AstCodeChunk],
+        embeddings: np.ndarray,
+    ) -> None:
+        """Replace all chunks for a repository with LanceDB MVCC rollback on failure."""
+        self._ensure_initialized()
+        prev_version = self.get_snapshot_version()
+        try:
+            self.delete_by_repo(repo_id)
+            if chunks:
+                self.add_chunks(chunks, embeddings, deduplicate=False)
+        except Exception:
+            if prev_version is not None:
+                self.restore_snapshot(prev_version)
+            raise
+
+    def apply_repo_file_delta(
+        self,
+        repo_id: str,
+        stale_files: List[str],
+        new_chunks: List[AstCodeChunk],
+        new_embeddings: np.ndarray,
+    ) -> None:
+        """Apply per-file deletes and upserts with LanceDB MVCC rollback on failure."""
+        self._ensure_initialized()
+        prev_version = self.get_snapshot_version()
+        try:
+            if stale_files:
+                self.delete_by_repo_files(repo_id, stale_files)
+            if new_chunks:
+                self.add_chunks(new_chunks, new_embeddings, deduplicate=True)
+        except Exception:
+            if prev_version is not None:
+                self.restore_snapshot(prev_version)
+            raise
+
     def list_by_repo(
         self,
         repo_id: str,

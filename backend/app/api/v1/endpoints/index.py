@@ -190,34 +190,42 @@ def trigger_indexing(
         repo_id = base_repo_id
 
     start_time = time.perf_counter()
-    _set_progress(request.job_id, "scanning", f"Scanning source files in {repo_name}…", 0, 0, 10)
+    _set_progress(request.job_id, "scanning", f"Hashing & scanning source files in {repo_name}…", 0, 0, 10)
     if request.include_all_languages:
         files = ingestion_service.scanner.find_repository_files(str(src_path))
-        extracted: List[AstCodeChunk] = []
-        for idx, file_path in enumerate(files, start=1):
-            extracted.extend(ingestion_service.scanner.scan_repository_file(file_path, repo_root=str(src_path)))
-            if idx == len(files) or idx % 20 == 0:
-                _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(files):,} files…", idx, len(files), 10 + int((idx / max(1, len(files))) * 10))
     else:
         files = ingestion_service.scanner.find_python_files(str(src_path))
-        extracted = []
-        for idx, file_path in enumerate(files, start=1):
-            extracted.extend(ingestion_service.scanner.scan_file(file_path, repo_root=str(src_path)))
-            if idx == len(files) or idx % 20 == 0:
-                _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(files):,} files…", idx, len(files), 10 + int((idx / max(1, len(files))) * 10))
 
-    _set_progress(request.job_id, "embedding", f"Embedding 0 / {len(extracted):,} definitions…", 0, len(extracted), 20)
-    chunks_count = ingestion_service.ingest_chunks(
-        extracted,
+    def _scan_cb(done: int, total_f: int) -> None:
+        _set_progress(
+            request.job_id,
+            "scanning",
+            f"Parsed {done:,} / {total_f:,} changed files…",
+            done,
+            total_f,
+            10 + int((done / max(1, total_f)) * 10),
+        )
+
+    sync_result = ingestion_service.ingest_repository_incremental(
         repo_id=repo_id,
-        replace_repo=True,
+        root_dir=src_path,
+        files=files,
+        include_all_languages=request.include_all_languages,
         progress_callback=_make_embed_progress_cb(request.job_id, 20, 95),
+        scan_progress_callback=_scan_cb,
     )
+    chunks_count = int(sync_result["total_chunks"])
     elapsed = time.perf_counter() - start_time
     _set_progress(request.job_id, "finalizing", "Saving repository manifest…", chunks_count, chunks_count, 97)
 
     # Auto-generate structural manifest for custom repositories (preserve curated manifests for seeds)
-    manifest_text = SEED_MANIFESTS.get(repo_id) or generate_structural_manifest(repo_name, extracted)
+    if repo_id in SEED_MANIFESTS:
+        manifest_text = SEED_MANIFESTS[repo_id]
+    elif sync_result["mode"] == "full":
+        manifest_text = generate_structural_manifest(repo_name, sync_result["extracted_chunks"])
+    else:
+        all_repo_chunks = ingestion_service.vector_store.list_by_repo(repo_id, limit=5000, include_code=False)
+        manifest_text = generate_structural_manifest(repo_name, all_repo_chunks or sync_result["extracted_chunks"])
 
     # Record indexed repository in registry
     repo_registry.record_indexed_repository(
@@ -231,7 +239,12 @@ def trigger_indexing(
     # Invalidate cached 3D strata graph for this repository
     from app.api.v1.endpoints.repos import invalidate_strata_cache
     invalidate_strata_cache(repo_id)
-    _set_progress(request.job_id, "done", f"Indexed {chunks_count:,} definitions", chunks_count, chunks_count, 100)
+    done_msg = (
+        f"Up to date ({chunks_count:,} definitions, 0 changed files)"
+        if sync_result["mode"] == "unchanged"
+        else f"Indexed {chunks_count:,} definitions"
+    )
+    _set_progress(request.job_id, "done", done_msg, chunks_count, chunks_count, 100)
 
     return IndexResponse(
         indexed_files=len(files),
@@ -308,24 +321,38 @@ def trigger_upload_indexing(
         )
 
     start_time = time.perf_counter()
-    _set_progress(request.job_id, "scanning", f"Scanning {len(valid_files):,} uploaded files…", 0, len(valid_files), 12)
-    extracted: List[AstCodeChunk] = []
-    for idx, file_path in enumerate(sorted(valid_files), start=1):
-        extracted.extend(ingestion_service.scanner.scan_repository_file(str(file_path), repo_root=str(upload_dir)))
-        if idx == len(valid_files) or idx % 20 == 0:
-            _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(valid_files):,} files…", idx, len(valid_files), 12 + int((idx / max(1, len(valid_files))) * 10))
+    _set_progress(request.job_id, "scanning", f"Hashing & scanning {len(valid_files):,} uploaded files…", 0, len(valid_files), 12)
 
-    _set_progress(request.job_id, "embedding", f"Embedding 0 / {len(extracted):,} definitions…", 0, len(extracted), 22)
-    chunks_count = ingestion_service.ingest_chunks(
-        extracted,
+    def _upload_scan_cb(done: int, total_f: int) -> None:
+        _set_progress(
+            request.job_id,
+            "scanning",
+            f"Parsed {done:,} / {total_f:,} files…",
+            done,
+            total_f,
+            12 + int((done / max(1, total_f)) * 10),
+        )
+
+    sync_result = ingestion_service.ingest_repository_incremental(
         repo_id=repo_id,
-        replace_repo=True,
+        root_dir=upload_dir,
+        files=sorted(valid_files),
+        include_all_languages=True,
         progress_callback=_make_embed_progress_cb(request.job_id, 22, 95),
+        scan_progress_callback=_upload_scan_cb,
     )
+    chunks_count = int(sync_result["total_chunks"])
     elapsed = time.perf_counter() - start_time
     _set_progress(request.job_id, "finalizing", "Saving repository manifest…", chunks_count, chunks_count, 97)
 
-    manifest_text = generate_structural_manifest(repo_name, extracted)
+    if sync_result["mode"] == "full":
+        manifest_chunks = sync_result["extracted_chunks"]
+    else:
+        manifest_chunks = (
+            ingestion_service.vector_store.list_by_repo(repo_id, limit=5000, include_code=False)
+            or sync_result["extracted_chunks"]
+        )
+    manifest_text = generate_structural_manifest(repo_name, manifest_chunks)
     repo_path_str = f"data/uploaded_repos/{repo_id}"
 
     repo_registry.record_indexed_repository(
@@ -367,7 +394,16 @@ def trigger_github_indexing(
         _force_rmtree(clone_dir)
     clone_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    cmd = ["git", "clone", "--depth", "1", "--single-branch"]
+    cmd = [
+        "git",
+        "-c", "core.hooksPath=",
+        "-c", "core.symlinks=false",
+        "-c", "protocol.file.allow=never",
+        "clone",
+        "--depth", "1",
+        "--single-branch",
+        "--no-recurse-submodules",
+    ]
     if request.branch and re.match(r"^[A-Za-z0-9._/-]+$", request.branch.strip()):
         cmd.extend(["--branch", request.branch.strip()])
     cmd.extend([clone_url, str(clone_dir)])
@@ -407,14 +443,29 @@ def trigger_github_indexing(
         )
 
     files = ingestion_service.scanner.find_repository_files(str(clone_dir))
-    _set_progress(request.job_id, "scanning", f"Parsing {len(files):,} files in {owner}/{repo_name}…", 0, len(files), 15)
-    extracted: List[AstCodeChunk] = []
-    for idx, fpath in enumerate(files, start=1):
-        extracted.extend(ingestion_service.scanner.scan_repository_file(fpath, repo_root=str(clone_dir)))
-        if idx == len(files) or idx % 20 == 0:
-            _set_progress(request.job_id, "scanning", f"Parsed {idx:,} / {len(files):,} files…", idx, len(files), 15 + int((idx / max(1, len(files))) * 10))
+    _set_progress(request.job_id, "scanning", f"Hashing & parsing {len(files):,} files in {owner}/{repo_name}…", 0, len(files), 15)
 
-    if not extracted:
+    def _gh_scan_cb(done: int, total_f: int) -> None:
+        _set_progress(
+            request.job_id,
+            "scanning",
+            f"Parsed {done:,} / {total_f:,} files…",
+            done,
+            total_f,
+            15 + int((done / max(1, total_f)) * 10),
+        )
+
+    sync_result = ingestion_service.ingest_repository_incremental(
+        repo_id=repo_id,
+        root_dir=clone_dir,
+        files=files,
+        include_all_languages=True,
+        progress_callback=_make_embed_progress_cb(request.job_id, 25, 94),
+        scan_progress_callback=_gh_scan_cb,
+    )
+    chunks_count = int(sync_result["total_chunks"])
+
+    if chunks_count == 0:
         _force_rmtree(clone_dir)
         _set_progress(request.job_id, "error", f"No supported files found in {owner}/{repo_name}", 0, 0, 0)
         raise HTTPException(
@@ -422,13 +473,6 @@ def trigger_github_indexing(
             detail=f"No supported source or documentation files found in {owner}/{repo_name}.",
         )
 
-    _set_progress(request.job_id, "embedding", f"Embedding 0 / {len(extracted):,} definitions…", 0, len(extracted), 25)
-    chunks_count = ingestion_service.ingest_chunks(
-        extracted,
-        repo_id=repo_id,
-        replace_repo=True,
-        progress_callback=_make_embed_progress_cb(request.job_id, 25, 94),
-    )
     elapsed = time.perf_counter() - start_time
     _set_progress(request.job_id, "finalizing", "Saving manifest & GitHub metadata…", chunks_count, chunks_count, 96)
 
@@ -474,7 +518,14 @@ def trigger_github_indexing(
             }
         )
 
-    structural_manifest = generate_structural_manifest(display_name, extracted)
+    if sync_result["mode"] == "full":
+        gh_manifest_chunks = sync_result["extracted_chunks"]
+    else:
+        gh_manifest_chunks = (
+            ingestion_service.vector_store.list_by_repo(repo_id, limit=5000, include_code=False)
+            or sync_result["extracted_chunks"]
+        )
+    structural_manifest = generate_structural_manifest(display_name, gh_manifest_chunks)
     header_notes: List[str] = []
     if gh_meta and gh_meta.description:
         header_notes.append(f"{display_name}: {gh_meta.description}")

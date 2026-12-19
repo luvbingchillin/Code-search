@@ -91,6 +91,42 @@ class BaseVectorStore(ABC):
         """Delete all stored chunks belonging to the given repository ID."""
         return 0
 
+    def delete_by_repo_files(self, repo_id: str, file_paths: List[str]) -> int:
+        """Delete stored chunks belonging to specific relative file paths in a repository."""
+        return 0
+
+    def get_snapshot_version(self) -> Optional[int]:
+        """Return a store-native snapshot version token if rollback is supported."""
+        return None
+
+    def restore_snapshot(self, version: int) -> bool:
+        """Restore the store to a previously captured snapshot version token."""
+        return False
+
+    def replace_repo_chunks(
+        self,
+        repo_id: str,
+        chunks: List[AstCodeChunk],
+        embeddings: np.ndarray,
+    ) -> None:
+        """Replace all chunks for a repository atomically (or with rollback on failure)."""
+        self.delete_by_repo(repo_id)
+        if chunks:
+            self.add_chunks(chunks, embeddings)
+
+    def apply_repo_file_delta(
+        self,
+        repo_id: str,
+        stale_files: List[str],
+        new_chunks: List[AstCodeChunk],
+        new_embeddings: np.ndarray,
+    ) -> None:
+        """Delete stale file chunks and insert updated chunks for a repository."""
+        if stale_files:
+            self.delete_by_repo_files(repo_id, stale_files)
+        if new_chunks:
+            self.add_chunks(new_chunks, new_embeddings)
+
     def list_by_repo(
         self,
         repo_id: str,

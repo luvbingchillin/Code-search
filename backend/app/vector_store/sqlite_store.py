@@ -109,13 +109,11 @@ class SQLiteVectorStore(BaseVectorStore):
 
         return "LOWER(repoFullName) = LOWER(?)", [clean]
 
-    def add_chunks(self, chunks: List[AstCodeChunk], embeddings: np.ndarray) -> None:
-        """Store AST chunks with their embedding vectors as BLOBs."""
-        if not chunks:
-            return
-
-        self._ensure_initialized()
-
+    def _build_chunk_rows(
+        self,
+        chunks: List[AstCodeChunk],
+        embeddings: np.ndarray,
+    ) -> List[tuple]:
         rows = []
         for chunk, emb in zip(chunks, embeddings):
             vec_bytes = np.asarray(emb, dtype=np.float32).tobytes()
@@ -140,16 +138,26 @@ class SQLiteVectorStore(BaseVectorStore):
                 json.dumps(chunk.bases or []),
                 vec_bytes,
             ))
+        return rows
 
-        sql = f"""
+    def _insert_sql(self) -> str:
+        return f"""
             INSERT OR REPLACE INTO {self.table_name} (
                 id, filePath, fileName, astNodeType, identifier, startLine, endLine, code,
                 relevanceScore, docstring, parameters, decorators, language, repoFullName,
                 summary, imports, calls, bases, vector
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
+
+    def add_chunks(self, chunks: List[AstCodeChunk], embeddings: np.ndarray) -> None:
+        """Store AST chunks with their embedding vectors as BLOBs."""
+        if not chunks:
+            return
+
+        self._ensure_initialized()
+        rows = self._build_chunk_rows(chunks, embeddings)
         with self.conn:
-            self.conn.executemany(sql, rows)
+            self.conn.executemany(self._insert_sql(), rows)
 
     def delete_by_repo(self, repo_id: str) -> int:
         """Delete all stored chunks belonging to the given repository ID."""
@@ -161,6 +169,96 @@ class SQLiteVectorStore(BaseVectorStore):
         with self.conn:
             self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
         return max(0, before - self.count())
+
+    def delete_by_repo_files(self, repo_id: str, file_paths: List[str]) -> int:
+        """Delete stored chunks matching specific relative file paths in a repository."""
+        self._ensure_initialized()
+        if not repo_id or not file_paths:
+            return 0
+        clause, params = self._build_repo_sql(repo_id)
+        if not clause:
+            return 0
+        norm_paths = sorted({fp.replace("\\", "/") for fp in file_paths if fp})
+        if not norm_paths:
+            return 0
+        before = self.count()
+        with self.conn:
+            for i in range(0, len(norm_paths), 200):
+                batch = norm_paths[i : i + 200]
+                placeholders = ", ".join("?" for _ in batch)
+                self.conn.execute(
+                    f"DELETE FROM {self.table_name} WHERE ({clause}) AND filePath IN ({placeholders})",
+                    (*params, *batch),
+                )
+        return max(0, before - self.count())
+
+    def export_repo_rows(self, repo_id: str) -> List[tuple]:
+        """Snapshot raw DB rows for a repo so failed dual-store commits can roll back."""
+        self._ensure_initialized()
+        clause, params = self._build_repo_sql(repo_id)
+        if not clause:
+            return []
+        cols = (
+            "id, filePath, fileName, astNodeType, identifier, startLine, endLine, code, "
+            "relevanceScore, docstring, parameters, decorators, language, repoFullName, "
+            "summary, imports, calls, bases, vector"
+        )
+        cur = self.conn.execute(
+            f"SELECT {cols} FROM {self.table_name} WHERE {clause}",
+            tuple(params),
+        )
+        return [tuple(row) for row in cur.fetchall()]
+
+    def restore_repo_rows(self, repo_id: str, backup_rows: List[tuple]) -> None:
+        """Atomically restore previously snapshotted rows for a repository."""
+        self._ensure_initialized()
+        clause, params = self._build_repo_sql(repo_id)
+        if not clause:
+            return
+        with self.conn:
+            self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
+            if backup_rows:
+                self.conn.executemany(self._insert_sql(), backup_rows)
+
+    def replace_repo_chunks(
+        self,
+        repo_id: str,
+        chunks: List[AstCodeChunk],
+        embeddings: np.ndarray,
+    ) -> None:
+        """Atomically replace all chunks for a repository inside a single SQLite transaction."""
+        self._ensure_initialized()
+        clause, params = self._build_repo_sql(repo_id)
+        rows = self._build_chunk_rows(chunks, embeddings) if chunks else []
+        with self.conn:
+            if clause:
+                self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
+            if rows:
+                self.conn.executemany(self._insert_sql(), rows)
+
+    def apply_repo_file_delta(
+        self,
+        repo_id: str,
+        stale_files: List[str],
+        new_chunks: List[AstCodeChunk],
+        new_embeddings: np.ndarray,
+    ) -> None:
+        """Atomically apply per-file deletions and upserts inside one SQLite transaction."""
+        self._ensure_initialized()
+        clause, params = self._build_repo_sql(repo_id)
+        norm_paths = sorted({fp.replace("\\", "/") for fp in stale_files if fp})
+        rows = self._build_chunk_rows(new_chunks, new_embeddings) if new_chunks else []
+        with self.conn:
+            if clause and norm_paths:
+                for i in range(0, len(norm_paths), 200):
+                    batch = norm_paths[i : i + 200]
+                    placeholders = ", ".join("?" for _ in batch)
+                    self.conn.execute(
+                        f"DELETE FROM {self.table_name} WHERE ({clause}) AND filePath IN ({placeholders})",
+                        (*params, *batch),
+                    )
+            if rows:
+                self.conn.executemany(self._insert_sql(), rows)
 
     def list_by_repo(
         self,

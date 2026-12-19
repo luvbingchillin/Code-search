@@ -145,6 +145,14 @@ class SQLiteFTSIndex:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_fts_chunks_lang ON fts_chunks (language);"
             )
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS repo_file_hashes (
+                    repo_id TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    PRIMARY KEY (repo_id, file_path)
+                );
+            """)
 
             try:
                 conn.execute("""
@@ -190,87 +198,201 @@ class SQLiteFTSIndex:
         except Exception:
             pass
 
+    def _insert_chunk_payloads_unlocked(
+        self,
+        conn: sqlite3.Connection,
+        chunks: Sequence[AstCodeChunk],
+    ) -> None:
+        if not chunks:
+            return
+        ids = [c.id for c in chunks]
+        for i in range(0, len(ids), 200):
+            batch_ids = ids[i : i + 200]
+            placeholders = ", ".join("?" for _ in batch_ids)
+            conn.execute(f"DELETE FROM fts_chunks WHERE id IN ({placeholders})", tuple(batch_ids))
+            if self._fts5_available:
+                conn.execute(
+                    f"DELETE FROM fts_chunks_idx WHERE chunk_id IN ({placeholders})",
+                    tuple(batch_ids),
+                )
+
+        row_payloads = []
+        fts_payloads = []
+        for c in chunks:
+            split_toks = normalize_code_tokens(
+                " ".join([
+                    c.identifier or "",
+                    c.filePath or "",
+                    (c.docstring or "")[:400],
+                    c.code or "",
+                ])
+            )
+            repo_name = c.repoFullName or "local"
+            lang = (c.language or "python").lower()
+            row_payloads.append((
+                c.id,
+                c.filePath,
+                c.fileName,
+                c.astNodeType,
+                c.identifier,
+                int(c.startLine),
+                int(c.endLine),
+                c.code or "",
+                c.docstring,
+                json.dumps(c.parameters or []),
+                json.dumps(c.decorators or []),
+                lang,
+                repo_name,
+                c.summary,
+                json.dumps(c.imports or []),
+                json.dumps(c.calls or []),
+                json.dumps(c.bases or []),
+                split_toks,
+            ))
+            if self._fts5_available:
+                fts_payloads.append((
+                    c.id,
+                    repo_name,
+                    c.filePath,
+                    c.identifier,
+                    c.docstring or "",
+                    c.code or "",
+                    split_toks,
+                ))
+
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO fts_chunks (
+                id, filePath, fileName, astNodeType, identifier,
+                startLine, endLine, code, docstring, parameters,
+                decorators, language, repoFullName, summary, imports,
+                calls, bases, splitTokens
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            row_payloads,
+        )
+        if self._fts5_available and fts_payloads:
+            conn.executemany(
+                """
+                INSERT INTO fts_chunks_idx (
+                    chunk_id, repoFullName, filePath, identifier, docstring, code, splitTokens
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                fts_payloads,
+            )
+
+    def _set_file_hashes_unlocked(
+        self,
+        conn: sqlite3.Connection,
+        repo_id: str,
+        file_hashes: dict[str, str],
+    ) -> None:
+        clean = repo_id.strip().lower()
+        conn.execute("DELETE FROM repo_file_hashes WHERE LOWER(repo_id) = ?", (clean,))
+        if file_hashes:
+            conn.executemany(
+                "INSERT OR REPLACE INTO repo_file_hashes (repo_id, file_path, sha256) VALUES (?, ?, ?)",
+                [(clean, fp.replace("\\", "/"), sha) for fp, sha in file_hashes.items()],
+            )
+
+    def get_repo_file_hashes(self, repo_id: str) -> dict[str, str]:
+        if not repo_id or not repo_id.strip():
+            return {}
+        conn = self._ensure_initialized()
+        clean = repo_id.strip().lower()
+        with self._lock:
+            rows = conn.execute(
+                "SELECT file_path, sha256 FROM repo_file_hashes WHERE LOWER(repo_id) = ?",
+                (clean,),
+            ).fetchall()
+        return {str(r["file_path"]): str(r["sha256"]) for r in rows}
+
     def upsert_chunks(self, chunks: Sequence[AstCodeChunk]) -> None:
         if not chunks:
             return
         conn = self._ensure_initialized()
         with self._lock:
-            ids = [c.id for c in chunks]
-            for i in range(0, len(ids), 200):
-                batch_ids = ids[i : i + 200]
-                placeholders = ", ".join("?" for _ in batch_ids)
-                conn.execute(f"DELETE FROM fts_chunks WHERE id IN ({placeholders})", tuple(batch_ids))
+            try:
+                self._insert_chunk_payloads_unlocked(conn, chunks)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def replace_repo_chunks(
+        self,
+        repo_id: str,
+        chunks: Sequence[AstCodeChunk],
+        file_hashes: Optional[dict[str, str]] = None,
+    ) -> None:
+        """Atomically replace all FTS5 rows (and optional file hashes) for a repository."""
+        if not repo_id or not repo_id.strip():
+            return
+        conn = self._ensure_initialized()
+        clean = repo_id.strip().lower()
+        with self._lock:
+            try:
+                if clean in ("requests", "psf/requests"):
+                    where = "LOWER(repoFullName) IN ('requests', 'psf/requests') OR (LOWER(repoFullName) = 'local' AND LOWER(filePath) NOT LIKE '%sample_codebase%')"
+                    params: Tuple[object, ...] = ()
+                else:
+                    where = "LOWER(repoFullName) = ?"
+                    params = (clean,)
+                conn.execute(f"DELETE FROM fts_chunks WHERE {where}", params)
                 if self._fts5_available:
                     conn.execute(
-                        f"DELETE FROM fts_chunks_idx WHERE chunk_id IN ({placeholders})",
-                        tuple(batch_ids),
+                        "DELETE FROM fts_chunks_idx WHERE chunk_id NOT IN (SELECT id FROM fts_chunks)"
                     )
+                if chunks:
+                    self._insert_chunk_payloads_unlocked(conn, chunks)
+                if file_hashes is not None:
+                    self._set_file_hashes_unlocked(conn, repo_id, file_hashes)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
-            row_payloads = []
-            fts_payloads = []
-            for c in chunks:
-                split_toks = normalize_code_tokens(
-                    " ".join([
-                        c.identifier or "",
-                        c.filePath or "",
-                        (c.docstring or "")[:400],
-                        c.code or "",
-                    ])
-                )
-                repo_name = c.repoFullName or "local"
-                lang = (c.language or "python").lower()
-                row_payloads.append((
-                    c.id,
-                    c.filePath,
-                    c.fileName,
-                    c.astNodeType,
-                    c.identifier,
-                    int(c.startLine),
-                    int(c.endLine),
-                    c.code or "",
-                    c.docstring,
-                    json.dumps(c.parameters or []),
-                    json.dumps(c.decorators or []),
-                    lang,
-                    repo_name,
-                    c.summary,
-                    json.dumps(c.imports or []),
-                    json.dumps(c.calls or []),
-                    json.dumps(c.bases or []),
-                    split_toks,
-                ))
-                if self._fts5_available:
-                    fts_payloads.append((
-                        c.id,
-                        repo_name,
-                        c.filePath,
-                        c.identifier,
-                        c.docstring or "",
-                        c.code or "",
-                        split_toks,
-                    ))
-
-            conn.executemany(
-                """
-                INSERT OR REPLACE INTO fts_chunks (
-                    id, filePath, fileName, astNodeType, identifier,
-                    startLine, endLine, code, docstring, parameters,
-                    decorators, language, repoFullName, summary, imports,
-                    calls, bases, splitTokens
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                row_payloads,
-            )
-            if self._fts5_available and fts_payloads:
-                conn.executemany(
-                    """
-                    INSERT INTO fts_chunks_idx (
-                        chunk_id, repoFullName, filePath, identifier, docstring, code, splitTokens
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    fts_payloads,
-                )
-            conn.commit()
+    def apply_repo_file_delta(
+        self,
+        repo_id: str,
+        stale_files: Sequence[str],
+        updated_chunks: Sequence[AstCodeChunk],
+        file_hashes: Optional[dict[str, str]] = None,
+    ) -> None:
+        """Atomically delete stale file rows, upsert changed chunks, and persist file hashes."""
+        if not repo_id or not repo_id.strip():
+            return
+        conn = self._ensure_initialized()
+        clean = repo_id.strip().lower()
+        norm_stale = sorted({fp.replace("\\", "/") for fp in stale_files if fp})
+        with self._lock:
+            try:
+                if norm_stale:
+                    if clean in ("requests", "psf/requests"):
+                        repo_where = "(LOWER(repoFullName) IN ('requests', 'psf/requests') OR (LOWER(repoFullName) = 'local' AND LOWER(filePath) NOT LIKE '%sample_codebase%'))"
+                        repo_params: Tuple[object, ...] = ()
+                    else:
+                        repo_where = "LOWER(repoFullName) = ?"
+                        repo_params = (clean,)
+                    for i in range(0, len(norm_stale), 200):
+                        batch = norm_stale[i : i + 200]
+                        placeholders = ", ".join("?" for _ in batch)
+                        conn.execute(
+                            f"DELETE FROM fts_chunks WHERE {repo_where} AND filePath IN ({placeholders})",
+                            (*repo_params, *batch),
+                        )
+                    if self._fts5_available:
+                        conn.execute(
+                            "DELETE FROM fts_chunks_idx WHERE chunk_id NOT IN (SELECT id FROM fts_chunks)"
+                        )
+                if updated_chunks:
+                    self._insert_chunk_payloads_unlocked(conn, updated_chunks)
+                if file_hashes is not None:
+                    self._set_file_hashes_unlocked(conn, repo_id, file_hashes)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
     def delete_by_repo(self, repo_id: str) -> None:
         if not repo_id or not repo_id.strip():
@@ -285,6 +407,7 @@ class SQLiteFTSIndex:
                 where = "LOWER(repoFullName) = ?"
                 params = (clean,)
             conn.execute(f"DELETE FROM fts_chunks WHERE {where}", params)
+            conn.execute("DELETE FROM repo_file_hashes WHERE LOWER(repo_id) = ?", (clean,))
             if self._fts5_available:
                 conn.execute(
                     f"DELETE FROM fts_chunks_idx WHERE chunk_id NOT IN (SELECT id FROM fts_chunks)"
