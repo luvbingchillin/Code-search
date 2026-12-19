@@ -222,6 +222,19 @@ class CodebaseScanner:
                 return True
         return False
 
+    def _is_safe_path(self, candidate: Path, root_path: Path) -> bool:
+        """Reject symlinks and paths that resolve outside the repository root."""
+        try:
+            if candidate.is_symlink():
+                logger.warning("Skipping symlink outside security boundary: %s", candidate)
+                return False
+            resolved = candidate.resolve()
+            resolved.relative_to(root_path)
+            return True
+        except (OSError, ValueError):
+            logger.warning("Skipping path escaping repository root: %s", candidate)
+            return False
+
     def find_python_files(self, root_dir: str) -> List[str]:
         """Find all non-excluded Python files in a directory hierarchy.
 
@@ -231,7 +244,11 @@ class CodebaseScanner:
         Returns:
             Sorted list of absolute paths to discovered Python files.
         """
-        root_path = Path(root_dir).resolve()
+        raw_root = Path(root_dir)
+        if raw_root.is_symlink():
+            logger.warning("Refusing to scan symlinked root path: %s", root_dir)
+            return []
+        root_path = raw_root.resolve()
         if not root_path.exists():
             logger.warning(f"Root directory does not exist: {root_dir}")
             return []
@@ -242,19 +259,25 @@ class CodebaseScanner:
             return []
 
         discovered: List[str] = []
-        for dirpath, dirnames, filenames in os.walk(str(root_path)):
-            # Filter directories in-place to avoid descending into excluded dirs
-            dirnames[:] = [
-                d
-                for d in dirnames
-                if not self.is_excluded(os.path.relpath(os.path.join(dirpath, d), str(root_path)), d)
-            ]
+        for dirpath, dirnames, filenames in os.walk(str(root_path), followlinks=False):
+            # Filter directories in-place to avoid descending into excluded or symlinked dirs
+            safe_dirs: List[str] = []
+            for d in dirnames:
+                dir_candidate = Path(dirpath) / d
+                if not self._is_safe_path(dir_candidate, root_path):
+                    continue
+                if not self.is_excluded(os.path.relpath(str(dir_candidate), str(root_path)), d):
+                    safe_dirs.append(d)
+            dirnames[:] = safe_dirs
 
             for filename in filenames:
                 if filename.endswith(".py"):
-                    rel_file = os.path.relpath(os.path.join(dirpath, filename), str(root_path))
+                    full = Path(dirpath) / filename
+                    if not self._is_safe_path(full, root_path):
+                        continue
+                    rel_file = os.path.relpath(str(full), str(root_path))
                     if not self.is_excluded(rel_file, filename):
-                        discovered.append(os.path.normpath(os.path.join(dirpath, filename)))
+                        discovered.append(os.path.normpath(str(full)))
 
         discovered.sort()
         return discovered
@@ -269,7 +292,10 @@ class CodebaseScanner:
         Returns:
             List of AstCodeChunk objects extracted from the file.
         """
+        candidate = Path(file_path)
         effective_root = repo_root or os.path.dirname(os.path.abspath(file_path))
+        if not self._is_safe_path(candidate, Path(effective_root).resolve()):
+            return []
         try:
             return self.extractor.parse_file(file_path=file_path, repo_root=effective_root)
         except Exception as e:
@@ -307,7 +333,11 @@ class CodebaseScanner:
 
     def find_repository_files(self, root_dir: str) -> List[str]:
         """Discover all supported Python and multi-language source/doc files in a repository."""
-        root_path = Path(root_dir).resolve()
+        raw_root = Path(root_dir)
+        if raw_root.is_symlink():
+            logger.warning("Refusing to scan symlinked repository root: %s", root_dir)
+            return []
+        root_path = raw_root.resolve()
         if not root_path.exists():
             logger.warning(f"Root directory does not exist: {root_dir}")
             return []
@@ -319,15 +349,20 @@ class CodebaseScanner:
             return []
 
         discovered: List[str] = []
-        for dirpath, dirnames, filenames in os.walk(str(root_path)):
-            dirnames[:] = [
-                d
-                for d in dirnames
-                if not self.is_excluded(os.path.relpath(os.path.join(dirpath, d), str(root_path)), d)
-            ]
+        for dirpath, dirnames, filenames in os.walk(str(root_path), followlinks=False):
+            safe_dirs: List[str] = []
+            for d in dirnames:
+                dir_candidate = Path(dirpath) / d
+                if not self._is_safe_path(dir_candidate, root_path):
+                    continue
+                if not self.is_excluded(os.path.relpath(str(dir_candidate), str(root_path)), d):
+                    safe_dirs.append(d)
+            dirnames[:] = safe_dirs
 
             for filename in filenames:
                 full = Path(dirpath) / filename
+                if not self._is_safe_path(full, root_path):
+                    continue
                 lang = self._detect_language(full)
                 if not lang:
                     continue
@@ -450,6 +485,8 @@ class CodebaseScanner:
         """Parse a Python file via Tree-sitter AST or chunk another supported OSS file by semantic blocks."""
         p = Path(file_path)
         effective_root = repo_root or os.path.dirname(os.path.abspath(file_path))
+        if not self._is_safe_path(p, Path(effective_root).resolve()):
+            return []
         lang = self._detect_language(p)
         if not lang:
             return []

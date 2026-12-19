@@ -458,8 +458,15 @@ def get_repository_file_content(
     if repo_prefix and norm_rel.lower().startswith(repo_prefix.lower() + "/"):
         norm_rel = norm_rel[len(repo_prefix) + 1 :]
 
+    raw_target = repo_dir / norm_rel
+    if raw_target.is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Access denied: symbolic links cannot be viewed",
+        )
+
     try:
-        target_file = (repo_dir / norm_rel).resolve()
+        target_file = raw_target.resolve()
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
