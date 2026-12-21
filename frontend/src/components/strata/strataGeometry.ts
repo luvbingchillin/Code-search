@@ -78,6 +78,39 @@ function mergeColoredParts(parts: GeometryPartSpec[]): THREE.BufferGeometry {
 }
 
 /**
+ * Creates a 3-part stepped architectural tower for File/Module nodes (y ∈ [0, 1]).
+ * Wide district foundation plinth + crisp chamfered octagonal core + gleaming crown.
+ */
+export function createModuleTowerGeometry(): THREE.BufferGeometry {
+  return mergeColoredParts([
+    {
+      // District foundation plinth (y: 0.00 -> 0.14)
+      geometry: new THREE.CylinderGeometry(2.65, 2.85, 0.14, 8),
+      yOffset: 0.07,
+      sideBrightness: 0.56,
+      topBrightness: 0.8,
+      bottomBrightness: 0.45,
+    },
+    {
+      // Architectural main tower body (y: 0.14 -> 0.88)
+      geometry: new THREE.CylinderGeometry(2.22, 2.38, 0.74, 8),
+      yOffset: 0.51,
+      sideBrightness: 0.94,
+      topBrightness: 1.02,
+      bottomBrightness: 0.7,
+    },
+    {
+      // Stepped bevel crown cap (y: 0.88 -> 1.00)
+      geometry: new THREE.CylinderGeometry(2.42, 2.52, 0.12, 8),
+      yOffset: 0.94,
+      sideBrightness: 1.12,
+      topBrightness: 1.34,
+      bottomBrightness: 0.78,
+    },
+  ]);
+}
+
+/**
  * Creates a 3-part stepped square monolith for ClassDef symbols (y ∈ [0, 1]).
  * Base plinth anchors onto the module pad, recessed shaft carries tier hue,
  * and wide beveled crown gleams on top for strong 3-value architectural contrast.
@@ -142,6 +175,36 @@ export function createFunctionPillarGeometry(): THREE.BufferGeometry {
       bottomBrightness: 0.78,
     },
   ]);
+}
+
+/**
+ * Creates a compact directional arrowhead cone pointing along +Y for instanced 3D edge arrows.
+ */
+export function createArrowConeGeometry(): THREE.BufferGeometry {
+  const cone = new THREE.ConeGeometry(0.68, 2.0, 8);
+  cone.computeVertexNormals();
+  return cone;
+}
+
+/**
+ * Creates a unit cylindrical segment along +Y (y ∈ [-0.5, 0.5]) for volumetric weighted edge tubes
+ * that remain legible at real thickness even on Windows/ANGLE WebGL (where gl.lineWidth === 1).
+ */
+export function createEdgeTubeSegmentGeometry(): THREE.BufferGeometry {
+  const cyl = new THREE.CylinderGeometry(0.1, 0.1, 1.0, 6, 1, true);
+  cyl.computeVertexNormals();
+  return cyl;
+}
+
+/**
+ * Creates a flat base selection halo ring resting slightly above y=0 so hover/selection
+ * highlights buildings without distorting their LOC-encoded height.
+ */
+export function createSelectionHaloGeometry(): THREE.BufferGeometry {
+  const ring = new THREE.RingGeometry(2.85, 3.55, 36);
+  ring.rotateX(-Math.PI / 2);
+  ring.translate(0, 0.08, 0);
+  return ring;
 }
 
 /**

@@ -565,3 +565,175 @@ class TestStrataGraphBuilder:
         assert tiers_by_id[c_entry.id] == 3
         assert tiers_by_id[c_leaf_a.id] == 0
         assert tiers_by_id[c_leaf_b.id] == 0
+
+
+class TestTopologicalSccAndModules:
+    """Tests for Tarjan SCC cycle detection, topological layering, and module aggregation."""
+
+    def test_four_layer_neutral_dag_populates_all_four_tiers_without_keywords(self):
+        """A 4-level dependency chain with neutral filenames must map cleanly onto Tiers 3 -> 2 -> 1 -> 0."""
+        chunks = [
+            AstCodeChunk(
+                id="alpha.py:start:1",
+                filePath="alpha.py",
+                fileName="alpha.py",
+                astNodeType="FunctionDef",
+                identifier="start",
+                startLine=1,
+                endLine=10,
+                code="def start():\n    mid_a()",
+                calls=["mid_a"],
+            ),
+            AstCodeChunk(
+                id="beta.py:mid_a:1",
+                filePath="beta.py",
+                fileName="beta.py",
+                astNodeType="FunctionDef",
+                identifier="mid_a",
+                startLine=1,
+                endLine=10,
+                code="def mid_a():\n    mid_b()",
+                calls=["mid_b"],
+            ),
+            AstCodeChunk(
+                id="gamma.py:mid_b:1",
+                filePath="gamma.py",
+                fileName="gamma.py",
+                astNodeType="FunctionDef",
+                identifier="mid_b",
+                startLine=1,
+                endLine=10,
+                code="def mid_b():\n    leaf_op()",
+                calls=["leaf_op"],
+            ),
+            AstCodeChunk(
+                id="delta.py:leaf_op:1",
+                filePath="delta.py",
+                fileName="delta.py",
+                astNodeType="FunctionDef",
+                identifier="leaf_op",
+                startLine=1,
+                endLine=10,
+                code="def leaf_op():\n    return 42",
+                calls=[],
+            ),
+        ]
+
+        graph = build_strata_graph(chunks, repo_id="neutral_dag")
+        assert graph.layeringMethod == "topological_scc"
+        assert len(graph.modules) == 4
+        assert len(graph.moduleEdges) == 3
+        assert len(graph.cycles) == 0
+
+        mod_tiers = {m.id: m.tier for m in graph.modules}
+        assert mod_tiers == {
+            "alpha.py": 3,
+            "beta.py": 2,
+            "gamma.py": 1,
+            "delta.py": 0,
+        }
+        assert all(e.direction == "downward" for e in graph.moduleEdges)
+
+    def test_tarjan_scc_detects_circular_module_dependency(self):
+        """Mutual calls between mod_a.py and mod_b.py must be flagged as an SCC cycle."""
+        chunks = [
+            AstCodeChunk(
+                id="entry.py:run:1",
+                filePath="entry.py",
+                fileName="entry.py",
+                astNodeType="FunctionDef",
+                identifier="run",
+                startLine=1,
+                endLine=8,
+                code="def run():\n    fn_a()",
+                calls=["fn_a"],
+            ),
+            AstCodeChunk(
+                id="mod_a.py:fn_a:1",
+                filePath="mod_a.py",
+                fileName="mod_a.py",
+                astNodeType="FunctionDef",
+                identifier="fn_a",
+                startLine=1,
+                endLine=8,
+                code="def fn_a():\n    fn_b()",
+                calls=["fn_b"],
+            ),
+            AstCodeChunk(
+                id="mod_b.py:fn_b:1",
+                filePath="mod_b.py",
+                fileName="mod_b.py",
+                astNodeType="FunctionDef",
+                identifier="fn_b",
+                startLine=1,
+                endLine=8,
+                code="def fn_b():\n    fn_a()\n    leaf_z()",
+                calls=["fn_a", "leaf_z"],
+            ),
+            AstCodeChunk(
+                id="leaf.py:leaf_z:1",
+                filePath="leaf.py",
+                fileName="leaf.py",
+                astNodeType="FunctionDef",
+                identifier="leaf_z",
+                startLine=1,
+                endLine=5,
+                code="def leaf_z():\n    pass",
+                calls=[],
+            ),
+        ]
+
+        graph = build_strata_graph(chunks, repo_id="cycle_repo")
+        assert len(graph.cycles) == 1
+        assert set(graph.cycles[0].members) == {"mod_a.py", "mod_b.py"}
+        assert graph.cycles[0].edgeCount == 2
+
+        mod_map = {m.id: m for m in graph.modules}
+        assert mod_map["mod_a.py"].inCycle is True
+        assert mod_map["mod_b.py"].inCycle is True
+        assert mod_map["entry.py"].inCycle is False
+        assert mod_map["leaf.py"].inCycle is False
+        # Condensation DAG preserves strict ordering: entry > {mod_a, mod_b} > leaf
+        assert mod_map["entry.py"].tier == 3
+        assert mod_map["leaf.py"].tier == 0
+        assert mod_map["mod_a.py"].tier == mod_map["mod_b.py"].tier
+
+        cycle_edges = [e for e in graph.moduleEdges if e.isCycleEdge]
+        assert len(cycle_edges) == 2
+
+    def test_module_edges_include_resolved_imports_and_weights(self):
+        """File-level imports create weighted module edges even without direct call strings."""
+        chunks = [
+            AstCodeChunk(
+                id="pkg/orchestrator.py:run_job:1",
+                filePath="pkg/orchestrator.py",
+                fileName="orchestrator.py",
+                astNodeType="FunctionDef",
+                identifier="run_job",
+                startLine=1,
+                endLine=10,
+                code="def run_job():\n    pass",
+                imports=["pkg.primitives"],
+                calls=[],
+            ),
+            AstCodeChunk(
+                id="pkg/primitives.py:Token:1",
+                filePath="pkg/primitives.py",
+                fileName="primitives.py",
+                astNodeType="ClassDef",
+                identifier="Token",
+                startLine=1,
+                endLine=10,
+                code="class Token:\n    pass",
+                imports=[],
+                calls=[],
+            ),
+        ]
+
+        graph = build_strata_graph(chunks, repo_id="import_repo")
+        assert len(graph.moduleEdges) == 1
+        edge = graph.moduleEdges[0]
+        assert edge.source == "pkg/orchestrator.py"
+        assert edge.target == "pkg/primitives.py"
+        assert edge.importCount == 1
+        assert edge.weight >= 1

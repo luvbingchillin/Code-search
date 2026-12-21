@@ -11,6 +11,7 @@ import { getMockStrataGraph } from '../services/mockStrataData';
 describe('Performance & Hardware Optimization Regressions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
   it('defers 3D Strata graph fetch until switching out of plain Source view', async () => {
@@ -41,7 +42,7 @@ describe('Performance & Hardware Optimization Regressions', () => {
     expect(strataSpy).not.toHaveBeenCalled();
 
     await user.click(screen.getByTestId('view-mode-strata-btn'));
-    expect(await screen.findByTestId('strata-canvas')).toBeInTheDocument();
+    expect(await screen.findByTestId('architecture-flow-canvas')).toBeInTheDocument();
     expect(strataSpy).toHaveBeenCalledTimes(1);
     expect(strataSpy).toHaveBeenCalledWith('requests');
   });

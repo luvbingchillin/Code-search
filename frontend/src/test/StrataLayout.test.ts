@@ -263,7 +263,7 @@ describe('StrataLayout Engine (Pure TypeScript, Zero WebGL)', () => {
       expect(result.tiers[1].nodeCount).toBe(2);
       expect(result.tiers[2].nodeCount).toBe(2);
       expect(result.tiers[3].nodeCount).toBe(2);
-      expect(DEFAULT_STRATA_TIERS[3].name).toBe('Entrypoints & Interfaces');
+      expect(DEFAULT_STRATA_TIERS[3].name).toBe('Entrypoints');
     });
   });
 

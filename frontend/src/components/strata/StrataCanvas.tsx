@@ -2,28 +2,38 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  StrataBounds,
   StrataGraphData,
   StrataModuleCluster,
+  StrataModuleLayoutNode,
   StrataNode,
   STRATA_TIER_COLORS,
 } from '../../services/strata/strataLayout';
 import {
+  createArrowConeGeometry,
   createClassMonolithGeometry,
+  createEdgeTubeSegmentGeometry,
   createFunctionPillarGeometry,
+  createModuleTowerGeometry,
+  createSelectionHaloGeometry,
   extractLocalOutlineSegments,
 } from './strataGeometry';
 
 export type StrataEdgeMode = 'focused' | 'cross-tier' | 'all';
+export type StrataGranularity = 'modules' | 'symbols';
+export type StrataProjection = 'perspective' | 'ortho';
 
 export interface StrataCanvasProps {
   graphData: StrataGraphData;
   highlightedChunkIds?: Set<string>;
   selectedChunkId?: string | null;
   onSelectNode?: (chunkId: string) => void;
+  onClearSelection?: () => void;
   focusTargetId?: string | null;
   focusNonce?: number;
   className?: string;
   showTierPlanes?: boolean;
+  defaultGranularity?: StrataGranularity;
 }
 
 /**
@@ -46,6 +56,55 @@ export function isWebGLAvailable(): boolean {
   }
 }
 
+/**
+ * Computes an auto-fitted 3/4 architectural camera pose from active 3D scene bounds.
+ */
+export function computeFittedCameraPose(bounds: StrataBounds): {
+  target: [number, number, number];
+  position: [number, number, number];
+  radius: number;
+} {
+  const cx = (bounds.minX + bounds.maxX) * 0.5;
+  const cy = (bounds.minY + bounds.maxY) * 0.5;
+  const cz = (bounds.minZ + bounds.maxZ) * 0.5;
+  const dx = Math.max(28, bounds.maxX - bounds.minX);
+  const dy = Math.max(60, bounds.maxY - bounds.minY);
+  const dz = Math.max(28, bounds.maxZ - bounds.minZ);
+  const radius = Math.max(48, 0.68 * Math.hypot(dx, dy, dz));
+  return {
+    target: [cx, cy + 4, cz],
+    position: [cx + radius * 1.95, cy + radius * 1.25, cz + radius * 2.15],
+    radius,
+  };
+}
+
+/**
+ * Honest visual metric mapping: building height strictly encodes LOC and footprint
+ * strictly encodes coupling degree (never distorted on hover or selection).
+ */
+export function computeBuildingDimensions(
+  node: Pick<StrataNode, 'astNodeType' | 'heightScale' | 'footprintScale'>
+): { widthScale: number; heightScale: number } {
+  const isClass = node.astNodeType === 'ClassDef';
+  const baseHeight = isClass
+    ? Math.max(2.4, (node.heightScale ?? 1.5) * 1.75)
+    : Math.max(1.3, (node.heightScale ?? 1.1) * 1.45);
+  const baseWidth = isClass ? (node.footprintScale ?? 1.0) * 1.08 : (node.footprintScale ?? 1.0);
+  return {
+    widthScale: baseWidth,
+    heightScale: baseHeight,
+  };
+}
+
+export function computeModuleBuildingDimensions(
+  mod: Pick<StrataModuleLayoutNode, 'heightScale' | 'footprintScale'>
+): { widthScale: number; heightScale: number } {
+  return {
+    widthScale: Math.max(1.0, mod.footprintScale ?? 1.0),
+    heightScale: Math.max(2.6, (mod.heightScale ?? 2.0) * 1.85),
+  };
+}
+
 interface LandmarkTarget {
   id: string;
   text: string;
@@ -57,16 +116,32 @@ interface LandmarkTarget {
   wz: number;
 }
 
+interface HoverPayload {
+  kind: 'module' | 'symbol';
+  id: string;
+  title: string;
+  subtitle: string;
+  tier: number;
+  color: string;
+  metaLeft: string;
+  metaRight: string;
+  inCycle?: boolean;
+}
+
 const PROJ_VEC = new THREE.Vector3();
+const UP_VEC = new THREE.Vector3(0, 1, 0);
+const SEG_DIR = new THREE.Vector3();
+const SEG_MID = new THREE.Vector3();
+const SEG_QUAT = new THREE.Quaternion();
 const COLOR_DIM_TARGET_DARK = new THREE.Color('#475569');
 const COLOR_DIM_TARGET_LIGHT = new THREE.Color('#cbd5e1');
-const COLOR_WHITE = new THREE.Color('#ffffff');
 const COLOR_SOFT_WHITE = new THREE.Color('#f8fafc');
 const COLOR_SLATE_INK = new THREE.Color('#0f172a');
-const COLOR_OUTLINE_MUTED = new THREE.Color('#94a3b8');
+
+const MAX_ARROW_INSTANCES = 600;
+const MAX_TUBE_SEGMENTS = 1200;
 
 // High-contrast WCAG AA+ Light Mode tier hues matching STRATA_TIER_COLORS 1:1
-// (T0: Indigo, T1: Violet, T2: Amber, T3: Emerald)
 const LIGHT_TIER_TEXT_COLORS: Record<number, string> = {
   0: '#4338ca',
   1: '#7e22ce',
@@ -85,36 +160,17 @@ function detectDefaultEcoMode(): boolean {
   return Boolean((mem && mem <= 4) || (cores && cores <= 4));
 }
 
-function computeBuildingDimensions(
-  node: StrataNode,
-  isSelected: boolean,
-  isHighlighted: boolean,
-  isOneHopNeighbor: boolean
-): { widthScale: number; heightScale: number } {
-  const isClass = node.astNodeType === 'ClassDef';
-  const baseHeight = isClass
-    ? Math.max(2.4, (node.heightScale ?? 1.5) * 1.75)
-    : Math.max(1.3, (node.heightScale ?? 1.1) * 1.45);
-  const baseWidth = isClass ? (node.footprintScale ?? 1.0) * 1.08 : (node.footprintScale ?? 1.0);
-
-  const widthBoost = isSelected ? 1.24 : isHighlighted ? 1.12 : isOneHopNeighbor ? 1.06 : 1.0;
-  const heightBoost = isSelected ? 1.18 : isHighlighted ? 1.08 : isOneHopNeighbor ? 1.04 : 1.0;
-
-  return {
-    widthScale: baseWidth * widthBoost,
-    heightScale: baseHeight * heightBoost,
-  };
-}
-
 export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
   graphData,
   highlightedChunkIds,
   selectedChunkId,
   onSelectNode,
+  onClearSelection,
   focusTargetId,
   focusNonce,
   className = '',
   showTierPlanes = true,
+  defaultGranularity = 'modules',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -122,26 +178,28 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
   const [hasWebGL, setHasWebGL] = useState<boolean>(() => isWebGLAvailable());
   const [isLightTheme, setIsLightTheme] = useState<boolean>(() => readIsLightTheme());
   const [isContextLost, setIsContextLost] = useState<boolean>(false);
-  const [hoveredNode, setHoveredNode] = useState<StrataNode | null>(null);
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredPayload, setHoveredPayload] = useState<HoverPayload | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [landmarkTargets, setLandmarkTargets] = useState<LandmarkTarget[]>([]);
 
   // Interactive visual controls
-  const [edgeMode, setEdgeMode] = useState<StrataEdgeMode>('focused');
+  const [granularity, setGranularity] = useState<StrataGranularity>(defaultGranularity);
+  const [projection, setProjection] = useState<StrataProjection>('perspective');
+  const [edgeMode, setEdgeMode] = useState<StrataEdgeMode>('cross-tier');
   const [showLandmarks, setShowLandmarks] = useState<boolean>(true);
   const [dimUnfocused, setDimUnfocused] = useState<boolean>(true);
   const [isolatedTier, setIsolatedTier] = useState<number | null>(null);
   const [ecoMode, setEcoMode] = useState<boolean>(detectDefaultEcoMode);
 
-  // Refs for latest projection inputs without re-creating markDirty (0 React re-renders during orbit)
-  const labelTargetsRef = useRef<StrataNode[]>([]);
+  // Refs synced for 0-React-rerender render loop
+  const labelTargetsRef = useRef<Array<{ id: string; label: string; x: number; y: number; z: number; clickId: string }>>([]);
   const landmarkTargetsRef = useRef<LandmarkTarget[]>([]);
   const showLandmarksRef = useRef<boolean>(showLandmarks);
   showLandmarksRef.current = showLandmarks;
-  const selectedIdRef = useRef<string | null | undefined>(selectedChunkId);
-  selectedIdRef.current = selectedChunkId;
   const ecoModeRef = useRef<boolean>(ecoMode);
   ecoModeRef.current = ecoMode;
+  const granularityRef = useRef<StrataGranularity>(granularity);
+  granularityRef.current = granularity;
   const nodeHeightMapRef = useRef<Map<string, number>>(new Map());
   const labelElRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const landmarkElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -152,19 +210,28 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
   const hoverRafRef = useRef<number | null>(null);
   const latestPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
 
-  // References for Three.js engine objects
+  // Three.js scene objects
   const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const perspectiveCamRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const orthoCamRef = useRef<THREE.OrthographicCamera | null>(null);
+  const activeCamRef = useRef<THREE.PerspectiveCamera | THREE.OrthographicCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+
+  const moduleInstancedMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const classInstancedMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const funcInstancedMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const selectionHaloMeshRef = useRef<THREE.Mesh | null>(null);
   const nodeEdgesLineRef = useRef<THREE.LineSegments | null>(null);
+  const moduleOutlineLocalRef = useRef<Float32Array>(new Float32Array(0));
   const classOutlineLocalRef = useRef<Float32Array>(new Float32Array(0));
   const funcOutlineLocalRef = useRef<Float32Array>(new Float32Array(0));
   const maxOutlineSegmentsRef = useRef<number>(0);
+
   const edgesLineRef = useRef<THREE.LineSegments | null>(null);
   const maxEdgeSegmentsRef = useRef<number>(0);
+  const arrowConesMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const activeTubesMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const tierHelpersRef = useRef<THREE.Group | null>(null);
 
   // Demand-driven dirty-flag render loop state
@@ -179,72 +246,139 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     endPos: THREE.Vector3;
   } | null>(null);
 
-  // Split nodes cleanly into ClassDef architectural towers vs Function/Method hexagonal pillars
-  const { classNodes, funcNodes, classIndexById, funcIndexById } = useMemo(() => {
+  const activeBounds = granularity === 'modules' ? graphData.moduleBounds : graphData.bounds;
+  const fittedPose = useMemo(() => computeFittedCameraPose(activeBounds), [activeBounds]);
+
+  // Split symbol nodes into ClassDef vs Function/Method
+  const { classNodes, funcNodes } = useMemo(() => {
     const classes: StrataNode[] = [];
     const funcs: StrataNode[] = [];
-    const cMap = new Map<string, number>();
-    const fMap = new Map<string, number>();
-
     for (const node of graphData.nodes) {
-      if (node.astNodeType === 'ClassDef') {
-        cMap.set(node.id, classes.length);
-        classes.push(node);
-      } else {
-        fMap.set(node.id, funcs.length);
-        funcs.push(node);
-      }
+      if (node.astNodeType === 'ClassDef') classes.push(node);
+      else funcs.push(node);
     }
-
-    return { classNodes: classes, funcNodes: funcs, classIndexById: cMap, funcIndexById: fMap };
+    return { classNodes: classes, funcNodes: funcs };
   }, [graphData.nodes]);
 
   const classNodesRef = useRef<StrataNode[]>(classNodes);
   classNodesRef.current = classNodes;
   const funcNodesRef = useRef<StrataNode[]>(funcNodes);
   funcNodesRef.current = funcNodes;
+  const modulesRef = useRef<StrataModuleLayoutNode[]>(graphData.modules);
+  modulesRef.current = graphData.modules;
 
-  // Pre-index nodes and edges once per graph update for O(degree) focused edge lookups
-  const { nodeLookup, edgeAdjacency } = useMemo(() => {
+  // Pre-indexed lookups for both symbols and modules
+  const {
+    nodeLookup,
+    edgeAdjacency,
+    moduleLookup,
+    moduleEdgeAdjacency,
+    moduleIdBySymbolId,
+    citedModuleIds,
+  } = useMemo(() => {
     const nMap = new Map<string, StrataNode>();
+    const mBySym = new Map<string, string>();
     for (const node of graphData.nodes) {
       nMap.set(node.id, node);
+      const mId = (node.moduleId || node.filePath || 'module').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'module';
+      mBySym.set(node.id, mId);
     }
+
     const adj = new Map<string, number[]>();
     graphData.edges.forEach((edge, idx) => {
-      let sList = adj.get(edge.source);
-      if (!sList) {
-        sList = [];
-        adj.set(edge.source, sList);
-      }
-      sList.push(idx);
+      const s = adj.get(edge.source) ?? [];
+      s.push(idx);
+      adj.set(edge.source, s);
       if (edge.target !== edge.source) {
-        let tList = adj.get(edge.target);
-        if (!tList) {
-          tList = [];
-          adj.set(edge.target, tList);
-        }
-        tList.push(idx);
+        const t = adj.get(edge.target) ?? [];
+        t.push(idx);
+        adj.set(edge.target, t);
       }
     });
-    return { nodeLookup: nMap, edgeAdjacency: adj };
-  }, [graphData.nodes, graphData.edges]);
 
-  // Pinned label pins (max 12) kept static in React state; 3D->2D coordinates update via DOM transform
+    const mMap = new Map<string, StrataModuleLayoutNode>();
+    for (const mod of graphData.modules) {
+      mMap.set(mod.id, mod);
+    }
+
+    const mAdj = new Map<string, number[]>();
+    graphData.moduleEdges.forEach((edge, idx) => {
+      const s = mAdj.get(edge.source) ?? [];
+      s.push(idx);
+      mAdj.set(edge.source, s);
+      if (edge.target !== edge.source) {
+        const t = mAdj.get(edge.target) ?? [];
+        t.push(idx);
+        mAdj.set(edge.target, t);
+      }
+    });
+
+    const citedMods = new Set<string>();
+    if (highlightedChunkIds) {
+      for (const cid of highlightedChunkIds) {
+        const mId = mBySym.get(cid);
+        if (mId) citedMods.add(mId);
+      }
+    }
+
+    return {
+      nodeLookup: nMap,
+      edgeAdjacency: adj,
+      moduleLookup: mMap,
+      moduleEdgeAdjacency: mAdj,
+      moduleIdBySymbolId: mBySym,
+      citedModuleIds: citedMods,
+    };
+  }, [graphData.nodes, graphData.edges, graphData.modules, graphData.moduleEdges, highlightedChunkIds]);
+
+  const selectedModuleId = useMemo(
+    () => (selectedChunkId ? moduleIdBySymbolId.get(selectedChunkId) ?? null : null),
+    [selectedChunkId, moduleIdBySymbolId]
+  );
+
+  // Pinned labels (cited/selected symbols or modules)
   const pinnedLabels = useMemo(() => {
-    const list: StrataNode[] = [];
-    for (const node of graphData.nodes) {
-      if (selectedChunkId === node.id || highlightedChunkIds?.has(node.id)) {
-        list.push(node);
-        if (list.length >= 12) break;
+    const list: Array<{ id: string; label: string; x: number; y: number; z: number; clickId: string; isSelected: boolean }> = [];
+    if (granularity === 'modules') {
+      for (const mod of graphData.modules) {
+        const isSel = selectedModuleId === mod.id;
+        const isCited = citedModuleIds.has(mod.id);
+        if (isSel || isCited) {
+          const clickId = mod.symbolIds.find((s) => highlightedChunkIds?.has(s)) || mod.symbolIds[0] || mod.id;
+          list.push({
+            id: mod.id,
+            label: mod.label,
+            x: mod.x,
+            y: mod.y,
+            z: mod.z,
+            clickId,
+            isSelected: isSel,
+          });
+          if (list.length >= 14) break;
+        }
+      }
+    } else {
+      for (const node of graphData.nodes) {
+        if (selectedChunkId === node.id || highlightedChunkIds?.has(node.id)) {
+          list.push({
+            id: node.id,
+            label: node.identifier,
+            x: node.x,
+            y: node.y,
+            z: node.z,
+            clickId: node.id,
+            isSelected: selectedChunkId === node.id,
+          });
+          if (list.length >= 12) break;
+        }
       }
     }
     return list;
-  }, [graphData.nodes, selectedChunkId, highlightedChunkIds]);
+  }, [granularity, graphData.modules, graphData.nodes, selectedModuleId, selectedChunkId, citedModuleIds, highlightedChunkIds]);
 
   labelTargetsRef.current = pinnedLabels;
 
-  // Build resting landmark anchors (Tier floor badges + Top module island labels)
+  // Build resting landmark anchors (Tier floor badges + Top module towers/islands)
   useEffect(() => {
     const targets: LandmarkTarget[] = [];
     if (!showLandmarks) {
@@ -254,13 +388,17 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     }
 
     for (const tier of graphData.tiers) {
-      if (tier.nodeCount === 0) continue;
+      const countInMode = granularity === 'modules' ? (tier.moduleCount ?? 0) : tier.nodeCount;
+      if (countInMode === 0) continue;
       if (isolatedTier !== null && isolatedTier !== tier.tier) continue;
-      const discR = tier.discRadius ?? 38;
+      const discR =
+        granularity === 'modules'
+          ? (tier.moduleDiscRadius ?? 24)
+          : (tier.discRadius ?? 38);
       targets.push({
         id: `tier-badge-${tier.tier}`,
         text: `T${tier.tier} · ${tier.name.split(' ')[0]}`,
-        subtext: `${tier.nodeCount}`,
+        subtext: `${countInMode}`,
         kind: 'tier',
         color: tier.color,
         wx: -(discR + 2),
@@ -269,49 +407,81 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       });
     }
 
-    const moduleClusters: Array<StrataModuleCluster & { tierColor: string; yPos: number }> = [];
-    for (const tier of graphData.tiers) {
-      if (isolatedTier !== null && isolatedTier !== tier.tier) continue;
-      for (const cluster of tier.clusters ?? []) {
-        if (cluster.nodeCount >= 2) {
-          moduleClusters.push({
-            ...cluster,
-            tierColor: tier.color,
-            yPos: tier.yPosition,
-          });
+    if (granularity === 'modules') {
+      const rankedMods = graphData.modules
+        .filter((m) => (isolatedTier === null || m.tier === isolatedTier) && !pinnedLabels.some((p) => p.id === m.id))
+        .sort((a, b) => b.degree - a.degree || b.symbolCount - a.symbolCount || a.id.localeCompare(b.id));
+      for (let i = 0; i < Math.min(16, rankedMods.length); i++) {
+        const m = rankedMods[i];
+        const { heightScale } = computeModuleBuildingDimensions(m);
+        targets.push({
+          id: `module-tower-${m.id}`,
+          text: m.label,
+          subtext: `${m.symbolCount}`,
+          kind: 'module',
+          color: m.color,
+          wx: m.x,
+          wy: m.y + heightScale + 1.1,
+          wz: m.z,
+        });
+      }
+    } else {
+      const moduleClusters: Array<StrataModuleCluster & { tierColor: string; yPos: number }> = [];
+      for (const tier of graphData.tiers) {
+        if (isolatedTier !== null && isolatedTier !== tier.tier) continue;
+        for (const cluster of tier.clusters ?? []) {
+          if (cluster.nodeCount >= 2) {
+            moduleClusters.push({ ...cluster, tierColor: tier.color, yPos: tier.yPosition });
+          }
         }
       }
-    }
-    moduleClusters.sort((a, b) => b.nodeCount - a.nodeCount);
-    for (let i = 0; i < Math.min(8, moduleClusters.length); i++) {
-      const c = moduleClusters[i];
-      targets.push({
-        id: `module-badge-${c.id}`,
-        text: c.label,
-        subtext: `${c.nodeCount}`,
-        kind: 'module',
-        color: c.tierColor,
-        wx: c.centerX,
-        wy: c.yPos + 0.6,
-        wz: c.centerZ + c.radius + 1.0,
-      });
+      moduleClusters.sort((a, b) => b.nodeCount - a.nodeCount);
+      for (let i = 0; i < Math.min(10, moduleClusters.length); i++) {
+        const c = moduleClusters[i];
+        targets.push({
+          id: `module-badge-${c.id}`,
+          text: c.label,
+          subtext: `${c.nodeCount}`,
+          kind: 'module',
+          color: c.tierColor,
+          wx: c.centerX,
+          wy: c.yPos + 0.6,
+          wz: c.centerZ + c.radius + 1.0,
+        });
+      }
     }
 
     landmarkTargetsRef.current = targets;
     setLandmarkTargets(targets);
-  }, [graphData.tiers, isolatedTier, showLandmarks]);
+  }, [graphData.tiers, graphData.modules, granularity, isolatedTier, showLandmarks, pinnedLabels]);
+
+  const syncOrthoFrustum = useCallback((width: number, height: number) => {
+    const ortho = orthoCamRef.current;
+    const persp = perspectiveCamRef.current;
+    const controls = controlsRef.current;
+    if (!ortho || !persp || !controls || width <= 0 || height <= 0) return;
+    const aspect = width / height;
+    const dist = Math.max(20, persp.position.distanceTo(controls.target));
+    const halfH = dist * Math.tan(THREE.MathUtils.degToRad(persp.fov) * 0.5);
+    ortho.left = -halfH * aspect;
+    ortho.right = halfH * aspect;
+    ortho.top = halfH;
+    ortho.bottom = -halfH;
+    ortho.near = -1500;
+    ortho.far = 3500;
+    ortho.updateProjectionMatrix();
+  }, []);
 
   /**
-   * Schedules a render frame if marked dirty.
-   * Runs at 0 FPS when idle to maximize battery and edge GPU efficiency.
+   * Demand-driven render frame scheduler (0 FPS when idle).
    */
   const markDirty = useCallback(() => {
     isDirtyRef.current = true;
     if (rafIdRef.current === null) {
       rafIdRef.current = requestAnimationFrame(() => {
         rafIdRef.current = null;
-
-        if (rendererRef.current && sceneRef.current && cameraRef.current) {
+        const cam = activeCamRef.current;
+        if (rendererRef.current && sceneRef.current && cam) {
           let isTransitioning = false;
           const transition = cameraTransitionRef.current;
           if (transition && controlsRef.current) {
@@ -319,13 +489,17 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
             const rawT = transition.durationMs <= 0 ? 1 : Math.min(1, elapsed / transition.durationMs);
             const easedT = 1 - Math.pow(1 - rawT, 3);
             controlsRef.current.target.lerpVectors(transition.startTarget, transition.endTarget, easedT);
-            cameraRef.current.position.lerpVectors(transition.startPos, transition.endPos, easedT);
-            isDirtyRef.current = true;
-            if (rawT >= 1) {
-              cameraTransitionRef.current = null;
-            } else {
-              isTransitioning = true;
+            cam.position.lerpVectors(transition.startPos, transition.endPos, easedT);
+            // Keep inactive camera synced during transitions
+            if (perspectiveCamRef.current && cam !== perspectiveCamRef.current) {
+              perspectiveCamRef.current.position.copy(cam.position);
             }
+            if (orthoCamRef.current && cam !== orthoCamRef.current) {
+              orthoCamRef.current.position.copy(cam.position);
+            }
+            isDirtyRef.current = true;
+            if (rawT >= 1) cameraTransitionRef.current = null;
+            else isTransitioning = true;
           }
 
           let stillMoving = false;
@@ -334,7 +508,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           }
 
           if (isDirtyRef.current || stillMoving || isTransitioning) {
-            rendererRef.current.render(sceneRef.current, cameraRef.current);
+            rendererRef.current.render(sceneRef.current, cam);
             isDirtyRef.current = false;
 
             const container = containerRef.current;
@@ -342,19 +516,24 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               const w = container.clientWidth || 800;
               const h = container.clientHeight || 600;
 
-              // 1. Project active/selected node pins directly onto DOM transforms (0 React re-renders)
+              const placedRects: Array<[number, number, number, number]> = [];
+              const overlapsPlaced = (x0: number, y0: number, x1: number, y1: number) =>
+                placedRects.some(([ax0, ay0, ax1, ay1]) => x0 < ax1 && x1 > ax0 && y0 < ay1 && y1 > ay0);
+
               const targets = labelTargetsRef.current;
               for (let i = 0; i < targets.length; i++) {
-                const node = targets[i];
-                const el = labelElRefs.current.get(node.id);
+                const t = targets[i];
+                const el = labelElRefs.current.get(t.id);
                 if (!el) continue;
-                const topOffset = (nodeHeightMapRef.current.get(node.id) ?? 2.2) + 0.9;
-                PROJ_VEC.set(node.x, node.y + topOffset, node.z);
-                PROJ_VEC.project(cameraRef.current);
+                const topOffset = (nodeHeightMapRef.current.get(t.id) ?? 2.4) + 1.0;
+                PROJ_VEC.set(t.x, t.y + topOffset, t.z);
+                PROJ_VEC.project(cam);
                 if (PROJ_VEC.z >= -1 && PROJ_VEC.z <= 1) {
                   const sx = Math.round((PROJ_VEC.x * 0.5 + 0.5) * w);
                   const sy = Math.round((-PROJ_VEC.y * 0.5 + 0.5) * h);
                   if (sx >= 16 && sx <= w - 16 && sy >= 16 && sy <= h - 16) {
+                    const lw = Math.max(64, t.label.length * 7 + 18);
+                    placedRects.push([sx - lw / 2 - 4, sy - 26, sx + lw / 2 + 4, sy + 2]);
                     el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
                     el.style.opacity = '1';
                     el.style.pointerEvents = 'auto';
@@ -365,7 +544,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
                 el.style.pointerEvents = 'none';
               }
 
-              // 2. Project resting Tier Floor & Module Island landmarks directly onto DOM transforms
               const landmarks = landmarkTargetsRef.current;
               if (showLandmarksRef.current && landmarks.length > 0) {
                 for (let i = 0; i < landmarks.length; i++) {
@@ -373,14 +551,24 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
                   const el = landmarkElRefs.current.get(lm.id);
                   if (!el) continue;
                   PROJ_VEC.set(lm.wx, lm.wy, lm.wz);
-                  PROJ_VEC.project(cameraRef.current);
+                  PROJ_VEC.project(cam);
                   if (PROJ_VEC.z >= -1 && PROJ_VEC.z <= 1) {
                     const sx = Math.round((PROJ_VEC.x * 0.5 + 0.5) * w);
                     const sy = Math.round((-PROJ_VEC.y * 0.5 + 0.5) * h);
                     if (sx >= 24 && sx <= w - 24 && sy >= 24 && sy <= h - 24) {
-                      el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -50%)`;
-                      el.style.opacity = '1';
-                      continue;
+                      const estW = Math.max(58, (lm.text.length + (lm.subtext?.length ?? 0) + 3) * 6.4);
+                      const estH = lm.kind === 'tier' ? 22 : 19;
+                      const rx0 = sx - estW / 2 - 4;
+                      const ry0 = sy - estH / 2 - 3;
+                      const rx1 = sx + estW / 2 + 4;
+                      const ry1 = sy + estH / 2 + 3;
+                      // Always show Tier badges; cull colliding resting module labels for crisp readability
+                      if (lm.kind === 'tier' || !overlapsPlaced(rx0, ry0, rx1, ry1)) {
+                        placedRects.push([rx0, ry0, rx1, ry1]);
+                        el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -50%)`;
+                        el.style.opacity = '1';
+                        continue;
+                      }
                     }
                   }
                   el.style.opacity = '0';
@@ -397,7 +585,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     }
   }, []);
 
-  // 1. Initialize Three.js scene, camera, renderer, lights, and controls
+  // 1. Initialize Three.js scene, dual cameras (Perspective + Orthographic), lights, and controls
   useEffect(() => {
     if (!hasWebGL) return;
     const canvas = canvasRef.current;
@@ -448,16 +636,33 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       });
     }
 
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.5, 3000);
-    camera.position.set(115, 132, 155);
-    cameraRef.current = camera;
+    const initPose = computeFittedCameraPose(graphData.moduleBounds);
+    const perspCam = new THREE.PerspectiveCamera(45, width / height, 0.5, 3500);
+    perspCam.position.set(...initPose.position);
+    perspectiveCamRef.current = perspCam;
 
-    const controls = new OrbitControls(camera, renderer.domElement);
+    const aspect = width / height;
+    const halfH = initPose.radius * 1.15;
+    const orthoCam = new THREE.OrthographicCamera(
+      -halfH * aspect,
+      halfH * aspect,
+      halfH,
+      -halfH,
+      -1500,
+      3500
+    );
+    orthoCam.position.set(...initPose.position);
+    orthoCamRef.current = orthoCam;
+    activeCamRef.current = perspCam;
+
+    const controls = new OrbitControls(perspCam, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.maxDistance = 850;
-    controls.minDistance = 14;
-    controls.target.set(0, 45, 0);
+    controls.maxDistance = 1200;
+    controls.minDistance = 12;
+    controls.target.set(...initPose.target);
+    controls.update();
+
     const cancelCameraTransition = () => {
       cameraTransitionRef.current = null;
       isDraggingRef.current = true;
@@ -471,17 +676,12 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     controls.addEventListener('change', markDirty);
     controlsRef.current = controls;
 
-    // 3-point architectural studio lighting for crisp 3-value face separation
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.28);
-    scene.add(ambientLight);
-
-    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x0b1120, 0.58);
-    scene.add(hemiLight);
-
+    // 3-point studio lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.28));
+    scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x0b1120, 0.58));
     const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.65);
     dirLight1.position.set(75, 150, 85);
     scene.add(dirLight1);
-
     const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.62);
     rimLight.position.set(-85, 45, -75);
     scene.add(rimLight);
@@ -490,14 +690,53 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     scene.add(tierGroup);
     tierHelpersRef.current = tierGroup;
 
+    // Base selection halo ring (honest non-distorting selection indicator)
+    const haloGeom = createSelectionHaloGeometry();
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#38bdf8'),
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const haloMesh = new THREE.Mesh(haloGeom, haloMat);
+    haloMesh.visible = false;
+    scene.add(haloMesh);
+    selectionHaloMeshRef.current = haloMesh;
+
+    // Instanced directional arrow cones
+    const arrowGeom = createArrowConeGeometry();
+    const arrowMat = new THREE.MeshBasicMaterial({ vertexColors: false });
+    const arrowMesh = new THREE.InstancedMesh(arrowGeom, arrowMat, MAX_ARROW_INSTANCES);
+    arrowMesh.setColorAt(0, COLOR_SOFT_WHITE);
+    arrowMesh.count = 0;
+    arrowMesh.frustumCulled = false;
+    scene.add(arrowMesh);
+    arrowConesMeshRef.current = arrowMesh;
+
+    // Instanced volumetric edge tubes for weighted/active paths
+    const tubeGeom = createEdgeTubeSegmentGeometry();
+    const tubeMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const tubeMesh = new THREE.InstancedMesh(tubeGeom, tubeMat, MAX_TUBE_SEGMENTS);
+    tubeMesh.setColorAt(0, COLOR_SOFT_WHITE);
+    tubeMesh.count = 0;
+    tubeMesh.frustumCulled = false;
+    scene.add(tubeMesh);
+    activeTubesMeshRef.current = tubeMesh;
+
     const resizeObserver = new ResizeObserver((entries) => {
       canvasRectRef.current = null;
       for (const entry of entries) {
-        const { width: newWidth, height: newHeight } = entry.contentRect;
-        if (newWidth > 0 && newHeight > 0) {
-          camera.aspect = newWidth / newHeight;
-          camera.updateProjectionMatrix();
-          renderer.setSize(newWidth, newHeight, false);
+        const { width: newW, height: newH } = entry.contentRect;
+        if (newW > 0 && newH > 0) {
+          perspCam.aspect = newW / newH;
+          perspCam.updateProjectionMatrix();
+          syncOrthoFrustum(newW, newH);
+          renderer.setSize(newW, newH, false);
           markDirty();
         }
       }
@@ -517,12 +756,10 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         rafIdRef.current = null;
       }
     };
-
     const handleContextRestored = () => {
       setIsContextLost(false);
       markDirty();
     };
-
     canvas.addEventListener('webglcontextlost', handleContextLost, false);
     canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
@@ -546,16 +783,100 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       controls.removeEventListener('end', handleControlsEnd);
       controls.removeEventListener('change', markDirty);
       controls.dispose();
+      haloGeom.dispose();
+      haloMat.dispose();
+      arrowGeom.dispose();
+      arrowMat.dispose();
+      tubeGeom.dispose();
+      tubeMat.dispose();
       renderer.dispose();
       scene.clear();
       rendererRef.current = null;
       sceneRef.current = null;
-      cameraRef.current = null;
+      perspectiveCamRef.current = null;
+      orthoCamRef.current = null;
+      activeCamRef.current = null;
       controlsRef.current = null;
+      selectionHaloMeshRef.current = null;
+      arrowConesMeshRef.current = null;
+      activeTubesMeshRef.current = null;
     };
-  }, [hasWebGL, markDirty]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasWebGL, markDirty, syncOrthoFrustum]);
 
-  // Apply adaptive DPR / outline visibility immediately when Eco Mode toggles
+  // Switch seamlessly between Perspective (3D) and Orthographic (Iso) cameras
+  useEffect(() => {
+    const persp = perspectiveCamRef.current;
+    const ortho = orthoCamRef.current;
+    const controls = controlsRef.current;
+    const container = containerRef.current;
+    if (!persp || !ortho || !controls) return;
+
+    const prevCam = activeCamRef.current;
+    const nextCam = projection === 'ortho' ? ortho : persp;
+    if (prevCam && prevCam !== nextCam) {
+      nextCam.position.copy(prevCam.position);
+      nextCam.quaternion.copy(prevCam.quaternion);
+      if (projection === 'ortho' && container) {
+        ortho.zoom = 1;
+        syncOrthoFrustum(container.clientWidth || 800, container.clientHeight || 600);
+      } else {
+        persp.updateProjectionMatrix();
+      }
+      controls.object = nextCam;
+      controls.update();
+    }
+    activeCamRef.current = nextCam;
+    markDirty();
+  }, [projection, syncOrthoFrustum, markDirty]);
+
+  // Auto-fit camera cleanly whenever graph bounds or granularity changes
+  const transitionCameraTo = useCallback(
+    (endPos: THREE.Vector3, endTarget: THREE.Vector3, instant = false) => {
+      const cam = activeCamRef.current;
+      const controls = controlsRef.current;
+      if (!cam || !controls) return;
+      const prefersReducedMotion = Boolean(
+        typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+      );
+      if (instant || prefersReducedMotion) {
+        cameraTransitionRef.current = null;
+        cam.position.copy(endPos);
+        if (perspectiveCamRef.current) perspectiveCamRef.current.position.copy(endPos);
+        if (orthoCamRef.current) orthoCamRef.current.position.copy(endPos);
+        controls.target.copy(endTarget);
+        controls.update();
+        if (projection === 'ortho' && containerRef.current) {
+          syncOrthoFrustum(containerRef.current.clientWidth || 800, containerRef.current.clientHeight || 600);
+        }
+      } else {
+        cameraTransitionRef.current = {
+          startTime: performance.now(),
+          durationMs: 320,
+          startTarget: controls.target.clone(),
+          endTarget,
+          startPos: cam.position.clone(),
+          endPos,
+        };
+      }
+      markDirty();
+    },
+    [markDirty, projection, syncOrthoFrustum]
+  );
+
+  useEffect(() => {
+    if (!hasWebGL) return;
+    transitionCameraTo(
+      new THREE.Vector3(...fittedPose.position),
+      new THREE.Vector3(...fittedPose.target),
+      true
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasWebGL, graphData, granularity]);
+
+  // Apply adaptive DPR / outline visibility on Eco Mode toggle
   useEffect(() => {
     const renderer = rendererRef.current;
     if (renderer) {
@@ -567,27 +888,19 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     markDirty();
   }, [ecoMode, markDirty]);
 
-  // Snap newly mounted label/landmark DOM overlays onto projected 2D coordinates
   useEffect(() => {
-    if (hasWebGL) {
-      markDirty();
-    }
+    if (hasWebGL) markDirty();
   }, [hasWebGL, pinnedLabels, landmarkTargets, markDirty]);
 
-  // 2. Build Fitted Tier Reference Discs & File/Module Island Baseplates
+  // 2. Build Fitted Tier Floor Discs (& Symbol Island Baseplates in Symbols mode)
   useEffect(() => {
     if (!hasWebGL || !sceneRef.current || !tierHelpersRef.current) return;
     const tierGroup = tierHelpersRef.current;
-
-    // Dispose prior child geometries/materials cleanly
     tierGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
         obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
-        }
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
       }
     });
     tierGroup.clear();
@@ -600,29 +913,30 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     for (const tier of graphData.tiers) {
       const isDimmedByFilter = isolatedTier !== null && isolatedTier !== tier.tier;
       const isFocusedTier = isolatedTier === tier.tier;
-      const tierRadius = tier.discRadius ?? 38;
+      const tierRadius =
+        granularity === 'modules'
+          ? (tier.moduleDiscRadius ?? 24)
+          : (tier.discRadius ?? 38);
       const tierColor = new THREE.Color(tier.color || STRATA_TIER_COLORS[tier.tier]);
 
-      // Subtle fitted floor disc
       const discGeom = new THREE.CircleGeometry(tierRadius, 56);
       discGeom.rotateX(-Math.PI / 2);
       const discMat = new THREE.MeshBasicMaterial({
         color: tierColor,
         transparent: true,
-        opacity: isDimmedByFilter ? 0.012 : isFocusedTier ? 0.075 : 0.035,
+        opacity: isDimmedByFilter ? 0.01 : isFocusedTier ? 0.075 : 0.032,
         depthWrite: false,
       });
       const discMesh = new THREE.Mesh(discGeom, discMat);
       discMesh.position.set(0, tier.yPosition - 0.15, 0);
       tierGroup.add(discMesh);
 
-      // Crisp architectural floor perimeter ring
       const ringGeom = new THREE.RingGeometry(Math.max(0.5, tierRadius - 0.35), tierRadius, 64);
       ringGeom.rotateX(-Math.PI / 2);
       const ringMat = new THREE.MeshBasicMaterial({
         color: tierColor,
         transparent: true,
-        opacity: isDimmedByFilter ? 0.08 : isFocusedTier ? 0.5 : 0.28,
+        opacity: isDimmedByFilter ? 0.08 : isFocusedTier ? 0.52 : 0.28,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -630,56 +944,44 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       ringMesh.position.set(0, tier.yPosition - 0.1, 0);
       tierGroup.add(ringMesh);
 
-      // File / Module Island pads on the floor disc (theme-aware contrast)
-      for (const cluster of tier.clusters ?? []) {
-        if (cluster.nodeCount < 2) continue;
-        const padGeom = new THREE.CircleGeometry(cluster.radius, 32);
-        padGeom.rotateX(-Math.PI / 2);
-        const padMat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color(isLightTheme ? '#dce4ef' : '#0a101d'),
-          transparent: true,
-          opacity: isDimmedByFilter ? 0.14 : isLightTheme ? 0.78 : 0.72,
-          depthWrite: false,
-        });
-        const padMesh = new THREE.Mesh(padGeom, padMat);
-        padMesh.position.set(cluster.centerX, tier.yPosition - 0.06, cluster.centerZ);
-        tierGroup.add(padMesh);
-
-        const borderGeom = new THREE.RingGeometry(Math.max(0.2, cluster.radius - 0.24), cluster.radius, 36);
-        borderGeom.rotateX(-Math.PI / 2);
-        const borderMat = new THREE.MeshBasicMaterial({
-          color: isFocusedTier ? tierColor : new THREE.Color(isLightTheme ? '#94a3b8' : '#334155'),
-          transparent: true,
-          opacity: isDimmedByFilter ? 0.12 : 0.65,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        });
-        const borderMesh = new THREE.Mesh(borderGeom, borderMat);
-        borderMesh.position.set(cluster.centerX, tier.yPosition - 0.04, cluster.centerZ);
-        tierGroup.add(borderMesh);
+      if (granularity === 'symbols') {
+        for (const cluster of tier.clusters ?? []) {
+          if (cluster.nodeCount < 2) continue;
+          const padGeom = new THREE.CircleGeometry(cluster.radius, 32);
+          padGeom.rotateX(-Math.PI / 2);
+          const padMat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(isLightTheme ? '#dce4ef' : '#0a101d'),
+            transparent: true,
+            opacity: isDimmedByFilter ? 0.14 : isLightTheme ? 0.78 : 0.72,
+            depthWrite: false,
+          });
+          const padMesh = new THREE.Mesh(padGeom, padMat);
+          padMesh.position.set(cluster.centerX, tier.yPosition - 0.06, cluster.centerZ);
+          tierGroup.add(padMesh);
+        }
       }
     }
 
     markDirty();
-  }, [hasWebGL, graphData.tiers, isolatedTier, showTierPlanes, isLightTheme, markDirty]);
+  }, [hasWebGL, graphData.tiers, granularity, isolatedTier, showTierPlanes, isLightTheme, markDirty]);
 
-  // 3. Build Dual Semantic Stepped InstancedMeshes, Outline Cage & Curved Edge Pool
+  // 3. Build InstancedMeshes for active Granularity + Outline Pool + Edge Pool
   useEffect(() => {
     if (!hasWebGL || !sceneRef.current) return;
     const scene = sceneRef.current;
 
-    if (classInstancedMeshRef.current) {
-      scene.remove(classInstancedMeshRef.current);
-      classInstancedMeshRef.current.geometry.dispose();
-      (classInstancedMeshRef.current.material as THREE.Material).dispose();
-      classInstancedMeshRef.current = null;
-    }
-    if (funcInstancedMeshRef.current) {
-      scene.remove(funcInstancedMeshRef.current);
-      funcInstancedMeshRef.current.geometry.dispose();
-      (funcInstancedMeshRef.current.material as THREE.Material).dispose();
-      funcInstancedMeshRef.current = null;
-    }
+    const disposeMesh = (ref: React.MutableRefObject<THREE.InstancedMesh | null>) => {
+      if (ref.current) {
+        scene.remove(ref.current);
+        ref.current.geometry.dispose();
+        (ref.current.material as THREE.Material).dispose();
+        ref.current = null;
+      }
+    };
+    disposeMesh(moduleInstancedMeshRef);
+    disposeMesh(classInstancedMeshRef);
+    disposeMesh(funcInstancedMeshRef);
+
     if (nodeEdgesLineRef.current) {
       scene.remove(nodeEdgesLineRef.current);
       nodeEdgesLineRef.current.geometry.dispose();
@@ -693,62 +995,71 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       edgesLineRef.current = null;
     }
 
+    moduleOutlineLocalRef.current = new Float32Array(0);
     classOutlineLocalRef.current = new Float32Array(0);
     funcOutlineLocalRef.current = new Float32Array(0);
 
-    if (classNodes.length > 0) {
-      // Classes: 3-part stepped square architectural monoliths (y ∈ [0, 1])
-      const classGeom = createClassMonolithGeometry();
-      classOutlineLocalRef.current = extractLocalOutlineSegments(classGeom, 24);
-      const classMat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.42,
-        metalness: 0.04,
-        flatShading: true,
-      });
-      const classMesh = new THREE.InstancedMesh(classGeom, classMat, classNodes.length);
-      scene.add(classMesh);
-      classInstancedMeshRef.current = classMesh;
+    let totalOutlineSegs = 0;
+
+    if (granularity === 'modules') {
+      if (graphData.modules.length > 0) {
+        const modGeom = createModuleTowerGeometry();
+        moduleOutlineLocalRef.current = extractLocalOutlineSegments(modGeom, 24);
+        const modMat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.4,
+          metalness: 0.05,
+          flatShading: true,
+        });
+        const modMesh = new THREE.InstancedMesh(modGeom, modMat, graphData.modules.length);
+        modMesh.frustumCulled = false;
+        scene.add(modMesh);
+        moduleInstancedMeshRef.current = modMesh;
+        totalOutlineSegs = graphData.modules.length * (moduleOutlineLocalRef.current.length / 6);
+      }
+    } else {
+      if (classNodes.length > 0) {
+        const classGeom = createClassMonolithGeometry();
+        classOutlineLocalRef.current = extractLocalOutlineSegments(classGeom, 24);
+        const classMat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.42,
+          metalness: 0.04,
+          flatShading: true,
+        });
+        const classMesh = new THREE.InstancedMesh(classGeom, classMat, classNodes.length);
+        classMesh.frustumCulled = false;
+        scene.add(classMesh);
+        classInstancedMeshRef.current = classMesh;
+        totalOutlineSegs += classNodes.length * (classOutlineLocalRef.current.length / 6);
+      }
+      if (funcNodes.length > 0) {
+        const funcGeom = createFunctionPillarGeometry();
+        funcOutlineLocalRef.current = extractLocalOutlineSegments(funcGeom, 24);
+        const funcMat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.44,
+          metalness: 0.04,
+          flatShading: true,
+        });
+        const funcMesh = new THREE.InstancedMesh(funcGeom, funcMat, funcNodes.length);
+        funcMesh.frustumCulled = false;
+        scene.add(funcMesh);
+        funcInstancedMeshRef.current = funcMesh;
+        totalOutlineSegs += funcNodes.length * (funcOutlineLocalRef.current.length / 6);
+      }
     }
 
-    if (funcNodes.length > 0) {
-      // Functions / Methods: 3-part stepped hexagonal columns (y ∈ [0, 1])
-      const funcGeom = createFunctionPillarGeometry();
-      funcOutlineLocalRef.current = extractLocalOutlineSegments(funcGeom, 24);
-      const funcMat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.44,
-        metalness: 0.04,
-        flatShading: true,
-      });
-      const funcMesh = new THREE.InstancedMesh(funcGeom, funcMat, funcNodes.length);
-      scene.add(funcMesh);
-      funcInstancedMeshRef.current = funcMesh;
-    }
-
-    // Batched CAD wireframe outlines across all blocks for sharp figure separation
-    const classSegsPerNode = classOutlineLocalRef.current.length / 6;
-    const funcSegsPerNode = funcOutlineLocalRef.current.length / 6;
-    const totalOutlineSegs =
-      classNodes.length * classSegsPerNode + funcNodes.length * funcSegsPerNode;
     maxOutlineSegmentsRef.current = totalOutlineSegs;
-
     if (totalOutlineSegs > 0) {
-      const outlinePositions = new Float32Array(totalOutlineSegs * 2 * 3);
-      const outlineColors = new Float32Array(totalOutlineSegs * 2 * 3);
       const outlineGeom = new THREE.BufferGeometry();
-      const outPosAttr = new THREE.BufferAttribute(outlinePositions, 3);
-      const outColAttr = new THREE.BufferAttribute(outlineColors, 3);
-      outPosAttr.setUsage(THREE.DynamicDrawUsage);
-      outColAttr.setUsage(THREE.DynamicDrawUsage);
-      outlineGeom.setAttribute('position', outPosAttr);
-      outlineGeom.setAttribute('color', outColAttr);
+      outlineGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalOutlineSegs * 6), 3));
+      outlineGeom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(totalOutlineSegs * 6), 3));
       outlineGeom.setDrawRange(0, 0);
-
       const outlineMat = new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.72,
         depthWrite: false,
       });
       const outlineLines = new THREE.LineSegments(outlineGeom, outlineMat);
@@ -758,176 +1069,264 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       nodeEdgesLineRef.current = outlineLines;
     }
 
-    // Preallocate LineSegments geometry for multi-segment curved arcs
+    const activeEdgeList = granularity === 'modules' ? graphData.moduleEdges : graphData.edges;
     let totalSegments = 0;
-    for (const edge of graphData.edges) {
+    for (const edge of activeEdgeList) {
       totalSegments += Math.max(1, (edge.points?.length ?? 2) - 1);
     }
     maxEdgeSegmentsRef.current = totalSegments;
 
     if (totalSegments > 0) {
-      const positions = new Float32Array(totalSegments * 2 * 3);
-      const colors = new Float32Array(totalSegments * 2 * 3);
-      const edgeGeometry = new THREE.BufferGeometry();
-      const posAttr = new THREE.BufferAttribute(positions, 3);
-      const colAttr = new THREE.BufferAttribute(colors, 3);
+      const edgeGeom = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(new Float32Array(totalSegments * 6), 3);
+      const colAttr = new THREE.BufferAttribute(new Float32Array(totalSegments * 6), 3);
       posAttr.setUsage(THREE.DynamicDrawUsage);
       colAttr.setUsage(THREE.DynamicDrawUsage);
-      edgeGeometry.setAttribute('position', posAttr);
-      edgeGeometry.setAttribute('color', colAttr);
-      edgeGeometry.setDrawRange(0, 0);
+      edgeGeom.setAttribute('position', posAttr);
+      edgeGeom.setAttribute('color', colAttr);
+      edgeGeom.setDrawRange(0, 0);
 
-      const edgeMaterial = new THREE.LineBasicMaterial({
+      const edgeMat = new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.78,
         depthWrite: false,
       });
-
-      const edgesLine = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+      const edgesLine = new THREE.LineSegments(edgeGeom, edgeMat);
       edgesLine.frustumCulled = false;
       scene.add(edgesLine);
       edgesLineRef.current = edgesLine;
     }
 
     markDirty();
-  }, [hasWebGL, classNodes, funcNodes, graphData.edges, markDirty]);
+  }, [hasWebGL, granularity, graphData.modules, graphData.moduleEdges, classNodes, funcNodes, graphData.edges, markDirty]);
 
-  // 4. Dynamic Building Heights, 1-Hop Illumination & Curved Directional Edge Filtering
+  // 3b. Build static CAD wireframe outlines ONLY when graph, granularity, tier filter, or theme changes (ZERO hover churn!)
+  useEffect(() => {
+    if (!hasWebGL || !nodeEdgesLineRef.current || ecoMode) return;
+    const outPosAttr = nodeEdgesLineRef.current.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const outColAttr = nodeEdgesLineRef.current.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const outPosArr = outPosAttr.array as Float32Array;
+    const outColArr = outColAttr.array as Float32Array;
+    const outlineColor = new THREE.Color();
+    const maxSegs = maxOutlineSegmentsRef.current;
+    let cursor = 0;
+
+    const stamp = (
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      tierHex: string,
+      localOutline: Float32Array
+    ) => {
+      outlineColor.set(tierHex).lerp(isLightTheme ? COLOR_SLATE_INK : COLOR_SOFT_WHITE, 0.36);
+      for (let k = 0; k < localOutline.length && cursor < maxSegs; k += 6) {
+        const b = cursor * 6;
+        outPosArr[b] = localOutline[k] * w + x;
+        outPosArr[b + 1] = localOutline[k + 1] * h + y;
+        outPosArr[b + 2] = localOutline[k + 2] * w + z;
+        outPosArr[b + 3] = localOutline[k + 3] * w + x;
+        outPosArr[b + 4] = localOutline[k + 4] * h + y;
+        outPosArr[b + 5] = localOutline[k + 5] * w + z;
+
+        outColArr[b] = outlineColor.r;
+        outColArr[b + 1] = outlineColor.g;
+        outColArr[b + 2] = outlineColor.b;
+        outColArr[b + 3] = outlineColor.r;
+        outColArr[b + 4] = outlineColor.g;
+        outColArr[b + 5] = outlineColor.b;
+        cursor++;
+      }
+    };
+
+    if (granularity === 'modules') {
+      const local = moduleOutlineLocalRef.current;
+      for (const mod of graphData.modules) {
+        if (isolatedTier !== null && mod.tier !== isolatedTier) continue;
+        const { widthScale, heightScale } = computeModuleBuildingDimensions(mod);
+        stamp(mod.x, mod.y, mod.z, widthScale, heightScale, mod.color || STRATA_TIER_COLORS[mod.tier], local);
+      }
+    } else {
+      for (const node of classNodes) {
+        if (isolatedTier !== null && node.tier !== isolatedTier) continue;
+        const { widthScale, heightScale } = computeBuildingDimensions(node);
+        stamp(node.x, node.y, node.z, widthScale, heightScale, node.color || STRATA_TIER_COLORS[node.tier], classOutlineLocalRef.current);
+      }
+      for (const node of funcNodes) {
+        if (isolatedTier !== null && node.tier !== isolatedTier) continue;
+        const { widthScale, heightScale } = computeBuildingDimensions(node);
+        stamp(node.x, node.y, node.z, widthScale, heightScale, node.color || STRATA_TIER_COLORS[node.tier], funcOutlineLocalRef.current);
+      }
+    }
+
+    nodeEdgesLineRef.current.geometry.setDrawRange(0, cursor * 2);
+    outPosAttr.needsUpdate = true;
+    outColAttr.needsUpdate = true;
+    markDirty();
+  }, [hasWebGL, granularity, graphData.modules, classNodes, funcNodes, isolatedTier, ecoMode, isLightTheme, markDirty]);
+
+  // 4. Honest Building Transforms, Base Selection Halo, Volumetric Weighted Tubes & Directional Arrow Cones
   useEffect(() => {
     if (!hasWebGL) return;
 
-    const focusNodeId = selectedChunkId || hoveredNodeId || null;
-    const callerNeighborIds = new Set<string>();
-    const calleeNeighborIds = new Set<string>();
+    const dummy = new THREE.Object3D();
+    const tempColor = new THREE.Color();
+    const nextHeightMap = new Map<string, number>();
 
-    if (focusNodeId) {
-      const adjIndices = edgeAdjacency.get(focusNodeId);
-      if (adjIndices) {
-        for (let idx = 0; idx < adjIndices.length; idx++) {
-          const edge = graphData.edges[adjIndices[idx]];
-          if (edge.target === focusNodeId) callerNeighborIds.add(edge.source);
-          if (edge.source === focusNodeId) calleeNeighborIds.add(edge.target);
+    const isModuleView = granularity === 'modules';
+    const focusId = isModuleView
+      ? hoveredId || selectedModuleId || null
+      : hoveredId || selectedChunkId || null;
+
+    const callerNeighbors = new Set<string>();
+    const calleeNeighbors = new Set<string>();
+
+    if (focusId) {
+      if (isModuleView) {
+        const idxs = moduleEdgeAdjacency.get(focusId) ?? [];
+        for (const idx of idxs) {
+          const e = graphData.moduleEdges[idx];
+          if (e.target === focusId) callerNeighbors.add(e.source);
+          if (e.source === focusId) calleeNeighbors.add(e.target);
+        }
+      } else {
+        const idxs = edgeAdjacency.get(focusId) ?? [];
+        for (const idx of idxs) {
+          const e = graphData.edges[idx];
+          if (e.target === focusId) callerNeighbors.add(e.source);
+          if (e.source === focusId) calleeNeighbors.add(e.target);
         }
       }
     }
 
-    const hasHighlights = Boolean(highlightedChunkIds && highlightedChunkIds.size > 0);
-    const hasSelection = Boolean(selectedChunkId);
-    const hasFilterContext = hasHighlights || hasSelection || Boolean(hoveredNodeId);
+    const hasHighlights = isModuleView
+      ? citedModuleIds.size > 0
+      : Boolean(highlightedChunkIds && highlightedChunkIds.size > 0);
+    const hasFilterContext = hasHighlights || Boolean(focusId);
 
-    const dummy = new THREE.Object3D();
-    const tempColor = new THREE.Color();
-    const outlineColor = new THREE.Color();
-    const nextHeightMap = new Map<string, number>();
+    // Track selected/hovered position for the non-distorting base halo ring
+    let haloTarget: { x: number; y: number; z: number; scale: number; color: string } | null = null;
 
-    const drawOutlines = !ecoMode;
-    const outPosAttr = nodeEdgesLineRef.current
-      ? (nodeEdgesLineRef.current.geometry.getAttribute('position') as THREE.BufferAttribute)
-      : null;
-    const outColAttr = nodeEdgesLineRef.current
-      ? (nodeEdgesLineRef.current.geometry.getAttribute('color') as THREE.BufferAttribute)
-      : null;
-    const outPosArr = drawOutlines && outPosAttr ? (outPosAttr.array as Float32Array) : null;
-    const outColArr = drawOutlines && outColAttr ? (outColAttr.array as Float32Array) : null;
-    let outlineSegCursor = 0;
-    const maxOutlineSegs = maxOutlineSegmentsRef.current;
+    if (isModuleView && moduleInstancedMeshRef.current) {
+      const mesh = moduleInstancedMeshRef.current;
+      for (let i = 0; i < graphData.modules.length; i++) {
+        const mod = graphData.modules[i];
+        const isSelected = selectedModuleId === mod.id;
+        const isHovered = hoveredId === mod.id;
+        const isCited = citedModuleIds.has(mod.id);
+        const isOneHop = callerNeighbors.has(mod.id) || calleeNeighbors.has(mod.id);
+        const matchesTier = isolatedTier === null || mod.tier === isolatedTier;
+        const tierHex = mod.color || STRATA_TIER_COLORS[mod.tier] || '#818cf8';
 
-    const updateBatch = (
-      nodes: StrataNode[],
-      mesh: THREE.InstancedMesh | null,
-      localOutline: Float32Array
-    ) => {
-      if (!mesh) return;
-      for (let i = 0; i < nodes.length; i++) {
-        const node = nodes[i];
-        const isSelected = selectedChunkId === node.id;
-        const isHovered = hoveredNodeId === node.id;
-        const isHighlighted = highlightedChunkIds?.has(node.id) ?? false;
-        const isOneHop = callerNeighborIds.has(node.id) || calleeNeighborIds.has(node.id);
-        const matchesTier = isolatedTier === null || node.tier === isolatedTier;
-        const tierHex = node.color || STRATA_TIER_COLORS[node.tier] || '#818cf8';
-
-        const { widthScale, heightScale } = computeBuildingDimensions(
-          node,
-          isSelected || isHovered,
-          isHighlighted,
-          isOneHop
-        );
-        const finalH = matchesTier ? heightScale : Math.max(0.45, heightScale * 0.45);
+        const { widthScale, heightScale } = computeModuleBuildingDimensions(mod);
+        const finalH = matchesTier ? heightScale : Math.max(0.55, heightScale * 0.42);
         const finalW = matchesTier ? widthScale : widthScale * 0.72;
-        nextHeightMap.set(node.id, finalH);
+        nextHeightMap.set(mod.id, finalH);
 
-        // Stepped monoliths & pillars have y ∈ [0, 1], so node.y sits flush on the tier disc
-        dummy.position.set(node.x, node.y, node.z);
+        dummy.position.set(mod.x, mod.y, mod.z);
         dummy.scale.set(finalW, finalH, finalW);
+        dummy.rotation.set(0, 0, 0);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
 
-        if (!matchesTier && !isSelected && !isHighlighted) {
+        if (!matchesTier && !isSelected && !isCited) {
           tempColor.set(isLightTheme ? '#cbd5e1' : '#1e293b');
-          outlineColor.set(isLightTheme ? '#94a3b8' : '#334155');
         } else if (isSelected) {
           tempColor.set(isLightTheme ? '#0f172a' : '#ffffff');
-          outlineColor.set(isLightTheme ? '#0284c7' : '#38bdf8');
-        } else if (isHovered && !hasSelection) {
+          haloTarget = { x: mod.x, y: mod.y, z: mod.z, scale: finalW, color: isLightTheme ? '#0284c7' : '#38bdf8' };
+        } else if (isHovered) {
           tempColor.set(isLightTheme ? '#1e293b' : '#f8fafc');
-          outlineColor.set(isLightTheme ? '#0369a1' : '#ffffff');
-        } else if (isHighlighted) {
+          if (!haloTarget) {
+            haloTarget = { x: mod.x, y: mod.y, z: mod.z, scale: finalW, color: isLightTheme ? '#0284c7' : '#38bdf8' };
+          }
+        } else if (isCited) {
           tempColor.set(isLightTheme ? '#0284c7' : '#38bdf8');
-          outlineColor.set(isLightTheme ? '#075985' : '#bae6fd');
         } else if (isOneHop) {
           tempColor.set(tierHex);
-          if (drawOutlines) outlineColor.set(tierHex).lerp(isLightTheme ? COLOR_SLATE_INK : COLOR_WHITE, 0.4);
         } else if (dimUnfocused && hasFilterContext) {
-          tempColor.set(tierHex).lerp(isLightTheme ? COLOR_DIM_TARGET_LIGHT : COLOR_DIM_TARGET_DARK, 0.64);
-          if (drawOutlines) outlineColor.set(tierHex).lerp(COLOR_OUTLINE_MUTED, 0.55);
+          tempColor.set(tierHex).lerp(isLightTheme ? COLOR_DIM_TARGET_LIGHT : COLOR_DIM_TARGET_DARK, 0.65);
         } else {
           tempColor.set(tierHex);
-          if (drawOutlines) outlineColor.set(tierHex).lerp(isLightTheme ? COLOR_SLATE_INK : COLOR_SOFT_WHITE, 0.4);
         }
-
         mesh.setColorAt(i, tempColor);
-
-        // Stamp crisp wireframe outline edges for every building silhouette
-        if (outPosArr && outColArr && localOutline.length > 0 && matchesTier) {
-          for (let k = 0; k < localOutline.length && outlineSegCursor < maxOutlineSegs; k += 6) {
-            const baseIdx = outlineSegCursor * 6;
-            outPosArr[baseIdx] = localOutline[k] * finalW + node.x;
-            outPosArr[baseIdx + 1] = localOutline[k + 1] * finalH + node.y;
-            outPosArr[baseIdx + 2] = localOutline[k + 2] * finalW + node.z;
-
-            outPosArr[baseIdx + 3] = localOutline[k + 3] * finalW + node.x;
-            outPosArr[baseIdx + 4] = localOutline[k + 4] * finalH + node.y;
-            outPosArr[baseIdx + 5] = localOutline[k + 5] * finalW + node.z;
-
-            outColArr[baseIdx] = outlineColor.r;
-            outColArr[baseIdx + 1] = outlineColor.g;
-            outColArr[baseIdx + 2] = outlineColor.b;
-            outColArr[baseIdx + 3] = outlineColor.r;
-            outColArr[baseIdx + 4] = outlineColor.g;
-            outColArr[baseIdx + 5] = outlineColor.b;
-
-            outlineSegCursor++;
-          }
-        }
       }
-
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
-    };
+    } else {
+      const updateSymbolBatch = (nodes: StrataNode[], mesh: THREE.InstancedMesh | null) => {
+        if (!mesh) return;
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
+          const isSelected = selectedChunkId === node.id;
+          const isHovered = hoveredId === node.id;
+          const isCited = highlightedChunkIds?.has(node.id) ?? false;
+          const isOneHop = callerNeighbors.has(node.id) || calleeNeighbors.has(node.id);
+          const matchesTier = isolatedTier === null || node.tier === isolatedTier;
+          const tierHex = node.color || STRATA_TIER_COLORS[node.tier] || '#818cf8';
 
-    updateBatch(classNodes, classInstancedMeshRef.current, classOutlineLocalRef.current);
-    updateBatch(funcNodes, funcInstancedMeshRef.current, funcOutlineLocalRef.current);
-    nodeHeightMapRef.current = nextHeightMap;
+          // Honest LOC height & coupling width (zero hover/selection height distortion)
+          const { widthScale, heightScale } = computeBuildingDimensions(node);
+          const finalH = matchesTier ? heightScale : Math.max(0.45, heightScale * 0.45);
+          const finalW = matchesTier ? widthScale : widthScale * 0.72;
+          nextHeightMap.set(node.id, finalH);
 
-    if (drawOutlines && nodeEdgesLineRef.current && outPosAttr && outColAttr) {
-      nodeEdgesLineRef.current.geometry.setDrawRange(0, outlineSegCursor * 2);
-      outPosAttr.needsUpdate = true;
-      outColAttr.needsUpdate = true;
+          dummy.position.set(node.x, node.y, node.z);
+          dummy.scale.set(finalW, finalH, finalW);
+          dummy.rotation.set(0, 0, 0);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+
+          if (!matchesTier && !isSelected && !isCited) {
+            tempColor.set(isLightTheme ? '#cbd5e1' : '#1e293b');
+          } else if (isSelected) {
+            tempColor.set(isLightTheme ? '#0f172a' : '#ffffff');
+            haloTarget = { x: node.x, y: node.y, z: node.z, scale: finalW * 0.85, color: isLightTheme ? '#0284c7' : '#38bdf8' };
+          } else if (isHovered) {
+            tempColor.set(isLightTheme ? '#1e293b' : '#f8fafc');
+            if (!haloTarget) {
+              haloTarget = { x: node.x, y: node.y, z: node.z, scale: finalW * 0.85, color: isLightTheme ? '#0284c7' : '#38bdf8' };
+            }
+          } else if (isCited) {
+            tempColor.set(isLightTheme ? '#0284c7' : '#38bdf8');
+          } else if (isOneHop) {
+            tempColor.set(tierHex);
+          } else if (dimUnfocused && hasFilterContext) {
+            tempColor.set(tierHex).lerp(isLightTheme ? COLOR_DIM_TARGET_LIGHT : COLOR_DIM_TARGET_DARK, 0.65);
+          } else {
+            tempColor.set(tierHex);
+          }
+          mesh.setColorAt(i, tempColor);
+        }
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.instanceMatrix.needsUpdate = true;
+      };
+
+      updateSymbolBatch(classNodes, classInstancedMeshRef.current);
+      updateSymbolBatch(funcNodes, funcInstancedMeshRef.current);
     }
 
-    // Populate directional curved arcs for active EdgeMode
+    nodeHeightMapRef.current = nextHeightMap;
+
+    // Position the non-distorting Base Selection Halo Ring
+    if (selectionHaloMeshRef.current) {
+      if (haloTarget) {
+        selectionHaloMeshRef.current.visible = true;
+        selectionHaloMeshRef.current.position.set(haloTarget.x, haloTarget.y, haloTarget.z);
+        selectionHaloMeshRef.current.scale.set(haloTarget.scale, 1, haloTarget.scale);
+        (selectionHaloMeshRef.current.material as THREE.MeshBasicMaterial).color.set(haloTarget.color);
+      } else {
+        selectionHaloMeshRef.current.visible = false;
+      }
+    }
+
+    // Populate directional edges + volumetric weighted tubes + instanced arrow cones
+    const arrowMesh = arrowConesMeshRef.current;
+    const tubeMesh = activeTubesMeshRef.current;
+    let arrowCursor = 0;
+    let tubeCursor = 0;
+
     if (edgesLineRef.current && maxEdgeSegmentsRef.current > 0) {
       const posAttr = edgesLineRef.current.geometry.getAttribute('position') as THREE.BufferAttribute;
       const colAttr = edgesLineRef.current.geometry.getAttribute('color') as THREE.BufferAttribute;
@@ -937,77 +1336,70 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       const cSrc = new THREE.Color();
       const cTgt = new THREE.Color();
       const cMix = new THREE.Color();
-
       let segCursor = 0;
       const maxSegs = maxEdgeSegmentsRef.current;
 
-      // In 'focused' mode with an active focus, iterate only O(degree) adjacent edges; if no focus, draw 0 edges!
-      const candidateEdgeIndices: number[] | null =
-        edgeMode === 'focused' ? (focusNodeId ? edgeAdjacency.get(focusNodeId) ?? [] : []) : null;
-      const loopLen = candidateEdgeIndices !== null ? candidateEdgeIndices.length : graphData.edges.length;
+      const edgesList = isModuleView ? graphData.moduleEdges : graphData.edges;
+      const adjMap = isModuleView ? moduleEdgeAdjacency : edgeAdjacency;
+
+      const candidateIndices: number[] | null =
+        edgeMode === 'focused' ? (focusId ? adjMap.get(focusId) ?? [] : []) : null;
+      const loopLen = candidateIndices !== null ? candidateIndices.length : edgesList.length;
 
       for (let eIdx = 0; eIdx < loopLen; eIdx++) {
-        const edge =
-          candidateEdgeIndices !== null
-            ? graphData.edges[candidateEdgeIndices[eIdx]]
-            : graphData.edges[eIdx];
-        const srcNode = nodeLookup.get(edge.source);
-        const tgtNode = nodeLookup.get(edge.target);
-        if (!srcNode || !tgtNode) continue;
+        const edge = candidateIndices !== null ? edgesList[candidateIndices[eIdx]] : edgesList[eIdx];
+        const srcTier = edge.sourceTier;
+        const tgtTier = edge.targetTier;
 
-        if (isolatedTier !== null && srcNode.tier !== isolatedTier && tgtNode.tier !== isolatedTier) {
+        if (isolatedTier !== null && srcTier !== isolatedTier && tgtTier !== isolatedTier) {
           continue;
         }
 
-        const touchesFocus = Boolean(focusNodeId && (edge.source === focusNodeId || edge.target === focusNodeId));
-        const touchesCited = Boolean(
-          highlightedChunkIds && (highlightedChunkIds.has(edge.source) || highlightedChunkIds.has(edge.target))
-        );
-        const isCrossTier = edge.sourceTier !== edge.targetTier;
+        const touchesFocus = Boolean(focusId && (edge.source === focusId || edge.target === focusId));
+        const touchesCited = isModuleView
+          ? citedModuleIds.has(edge.source) || citedModuleIds.has(edge.target)
+          : Boolean(highlightedChunkIds && (highlightedChunkIds.has(edge.source) || highlightedChunkIds.has(edge.target)));
+        const isCrossTier = srcTier !== tgtTier;
         const isActive = touchesFocus || touchesCited;
 
         let shouldDraw = true;
-        if (edgeMode === 'focused') {
-          shouldDraw = touchesFocus;
-        } else if (edgeMode === 'cross-tier') {
-          shouldDraw = isCrossTier || isActive;
-        }
+        if (edgeMode === 'focused') shouldDraw = touchesFocus;
+        else if (edgeMode === 'cross-tier') shouldDraw = isCrossTier || isActive || isModuleView;
 
         if (!shouldDraw) continue;
 
-        // Assign directional gradient colors: Caller -> Callee (theme-aware)
-        if (edge.edgeType === 'inherits') {
-          if (focusNodeId && (edge.source === focusNodeId || edge.target === focusNodeId)) {
-            cSrc.set(isLightTheme ? '#6d28d9' : '#c4b5fd');
-            cTgt.set(isLightTheme ? '#7c3aed' : '#a855f7');
-          } else if (touchesCited) {
-            cSrc.set(isLightTheme ? '#7c3aed' : '#a855f7');
-            cTgt.set(isLightTheme ? '#0284c7' : '#38bdf8');
-          } else {
-            cSrc.set('#6d28d9');
-            cTgt.set(isLightTheme ? '#a78bfa' : '#312e81');
-          }
-        } else if (focusNodeId && edge.source === focusNodeId) {
+        const weight =
+          'weight' in edge && typeof edge.weight === 'number' ? Math.max(1, edge.weight) : 1;
+        const isInherits = 'edgeType' in edge && edge.edgeType === 'inherits';
+
+        if (isInherits) {
+          cSrc.set(isLightTheme ? '#6d28d9' : '#c4b5fd');
+          cTgt.set(isLightTheme ? '#7c3aed' : '#a855f7');
+        } else if (focusId && edge.source === focusId) {
           cSrc.set(isLightTheme ? '#0f172a' : '#ffffff');
           cTgt.set(isLightTheme ? '#0284c7' : '#38bdf8');
-        } else if (focusNodeId && edge.target === focusNodeId) {
+        } else if (focusId && edge.target === focusId) {
           cSrc.set(isLightTheme ? '#047857' : '#34d399');
           cTgt.set(isLightTheme ? '#0f172a' : '#ffffff');
         } else if (touchesCited) {
-          cSrc.set(srcNode.color || '#64748b');
+          cSrc.set(STRATA_TIER_COLORS[srcTier] || '#64748b');
           cTgt.set(isLightTheme ? '#0284c7' : '#38bdf8');
         } else {
           cSrc.set(isLightTheme ? '#64748b' : '#475569');
-          cTgt.set(isLightTheme ? '#94a3b8' : '#1e293b');
+          cTgt.set(isLightTheme ? '#94a3b8' : '#334155');
         }
 
-        const srcH = nextHeightMap.get(srcNode.id) ?? 1.8;
-        const tgtH = nextHeightMap.get(tgtNode.id) ?? 1.8;
+        const srcH = nextHeightMap.get(edge.source) ?? 2.2;
+        const tgtH = nextHeightMap.get(edge.target) ?? 2.2;
         const ySrcOffset = srcH * 0.72;
         const yTgtOffset = tgtH * 0.72;
-
         const pts = edge.points && edge.points.length >= 2 ? edge.points : [edge.sourcePosition, edge.targetPosition];
         const steps = pts.length - 1;
+        const arrowStepIdx = Math.min(steps - 1, Math.max(0, Math.floor(steps * 0.62)));
+        const drawVolumetric = Boolean(
+          tubeMesh && (touchesFocus || touchesCited || (isModuleView && weight >= 3))
+        );
+        const tubeRadius = Math.min(2.4, Math.max(0.75, 0.75 + Math.log2(weight + 1) * 0.42));
 
         for (let k = 0; k < steps && segCursor < maxSegs; k++) {
           const t0 = k / steps;
@@ -1015,14 +1407,20 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           const p0 = pts[k];
           const p1 = pts[k + 1];
 
-          const baseIdx = segCursor * 6;
-          posArr[baseIdx] = p0[0];
-          posArr[baseIdx + 1] = p0[1] + ySrcOffset * (1 - t0) + yTgtOffset * t0;
-          posArr[baseIdx + 2] = p0[2];
+          const x0 = p0[0];
+          const y0 = p0[1] + ySrcOffset * (1 - t0) + yTgtOffset * t0;
+          const z0 = p0[2];
+          const x1 = p1[0];
+          const y1 = p1[1] + ySrcOffset * (1 - t1) + yTgtOffset * t1;
+          const z1 = p1[2];
 
-          posArr[baseIdx + 3] = p1[0];
-          posArr[baseIdx + 4] = p1[1] + ySrcOffset * (1 - t1) + yTgtOffset * t1;
-          posArr[baseIdx + 5] = p1[2];
+          const baseIdx = segCursor * 6;
+          posArr[baseIdx] = x0;
+          posArr[baseIdx + 1] = y0;
+          posArr[baseIdx + 2] = z0;
+          posArr[baseIdx + 3] = x1;
+          posArr[baseIdx + 4] = y1;
+          posArr[baseIdx + 5] = z1;
 
           cMix.lerpColors(cSrc, cTgt, t0);
           colArr[baseIdx] = cMix.r;
@@ -1033,8 +1431,48 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           colArr[baseIdx + 3] = cMix.r;
           colArr[baseIdx + 4] = cMix.g;
           colArr[baseIdx + 5] = cMix.b;
-
           segCursor++;
+
+          // Volumetric tube segment for active / weighted module paths
+          if (drawVolumetric && tubeMesh && tubeCursor < MAX_TUBE_SEGMENTS) {
+            SEG_DIR.set(x1 - x0, y1 - y0, z1 - z0);
+            const segLen = SEG_DIR.length();
+            if (segLen > 0.05) {
+              SEG_MID.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+              SEG_DIR.divideScalar(segLen);
+              SEG_QUAT.setFromUnitVectors(UP_VEC, SEG_DIR);
+              dummy.position.copy(SEG_MID);
+              dummy.quaternion.copy(SEG_QUAT);
+              dummy.scale.set(tubeRadius, segLen, tubeRadius);
+              dummy.updateMatrix();
+              tubeMesh.setMatrixAt(tubeCursor, dummy.matrix);
+              tubeMesh.setColorAt(tubeCursor, cMix);
+              tubeCursor++;
+            }
+          }
+
+          // Place directional arrow cone at ~62% along arc
+          if (
+            k === arrowStepIdx &&
+            arrowMesh &&
+            arrowCursor < MAX_ARROW_INSTANCES &&
+            (isModuleView || isActive)
+          ) {
+            SEG_DIR.set(x1 - x0, y1 - y0, z1 - z0);
+            const segLen = SEG_DIR.length();
+            if (segLen > 0.05) {
+              SEG_DIR.divideScalar(segLen);
+              SEG_QUAT.setFromUnitVectors(UP_VEC, SEG_DIR);
+              dummy.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+              dummy.quaternion.copy(SEG_QUAT);
+              const coneScale = touchesFocus ? 1.15 : 0.85;
+              dummy.scale.set(coneScale, coneScale, coneScale);
+              dummy.updateMatrix();
+              arrowMesh.setMatrixAt(arrowCursor, dummy.matrix);
+              arrowMesh.setColorAt(arrowCursor, cTgt);
+              arrowCursor++;
+            }
+          }
         }
       }
 
@@ -1043,59 +1481,64 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       colAttr.needsUpdate = true;
     }
 
+    if (arrowMesh) {
+      arrowMesh.count = arrowCursor;
+      arrowMesh.instanceMatrix.needsUpdate = true;
+      if (arrowMesh.instanceColor) arrowMesh.instanceColor.needsUpdate = true;
+    }
+    if (tubeMesh) {
+      tubeMesh.count = tubeCursor;
+      tubeMesh.instanceMatrix.needsUpdate = true;
+      if (tubeMesh.instanceColor) tubeMesh.instanceColor.needsUpdate = true;
+    }
+
     markDirty();
   }, [
     hasWebGL,
-    nodeLookup,
-    edgeAdjacency,
+    granularity,
+    graphData.modules,
+    graphData.moduleEdges,
     graphData.edges,
     classNodes,
     funcNodes,
+    nodeLookup,
+    edgeAdjacency,
+    moduleLookup,
+    moduleEdgeAdjacency,
     selectedChunkId,
-    hoveredNodeId,
+    selectedModuleId,
+    hoveredId,
     highlightedChunkIds,
+    citedModuleIds,
     edgeMode,
     dimUnfocused,
     isolatedTier,
-    ecoMode,
     isLightTheme,
     markDirty,
   ]);
 
-  // Smoothly focus 3D camera onto a specific node or cited source
+  // Smoothly focus 3D camera onto a specific symbol or its owning module (only on explicit focus actions)
   useEffect(() => {
-    if (!hasWebGL || !focusTargetId || !cameraRef.current || !controlsRef.current) return;
-    const targetNode = graphData.nodes.find((n) => n.id === focusTargetId);
-    if (!targetNode) return;
-
-    const endTarget = new THREE.Vector3(targetNode.x, targetNode.y + 2, targetNode.z);
-    const endPos = new THREE.Vector3(targetNode.x + 42, targetNode.y + 34, targetNode.z + 56);
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (reduceMotion) {
-      cameraTransitionRef.current = null;
-      controlsRef.current.target.copy(endTarget);
-      cameraRef.current.position.copy(endPos);
-      controlsRef.current.update();
-      markDirty();
-      return;
+    if (!hasWebGL || !focusTargetId || !focusNonce) return;
+    if (granularity === 'modules') {
+      const mId = moduleIdBySymbolId.get(focusTargetId);
+      const targetMod = mId ? moduleLookup.get(mId) : undefined;
+      if (!targetMod) return;
+      transitionCameraTo(
+        new THREE.Vector3(targetMod.x + 38, targetMod.y + 30, targetMod.z + 48),
+        new THREE.Vector3(targetMod.x, targetMod.y + 2, targetMod.z)
+      );
+    } else {
+      const targetNode = nodeLookup.get(focusTargetId);
+      if (!targetNode) return;
+      transitionCameraTo(
+        new THREE.Vector3(targetNode.x + 42, targetNode.y + 34, targetNode.z + 56),
+        new THREE.Vector3(targetNode.x, targetNode.y + 2, targetNode.z)
+      );
     }
+  }, [hasWebGL, focusTargetId, focusNonce, granularity, moduleIdBySymbolId, moduleLookup, nodeLookup, transitionCameraTo]);
 
-    cameraTransitionRef.current = {
-      startTime: performance.now(),
-      durationMs: 400,
-      startTarget: controlsRef.current.target.clone(),
-      endTarget,
-      startPos: cameraRef.current.position.clone(),
-      endPos,
-    };
-    markDirty();
-  }, [hasWebGL, focusTargetId, focusNonce, graphData.nodes, markDirty]);
-
-  // 5. Raycasting across Class & Function InstancedMeshes
+  // 5. Raycasting across active InstancedMeshes
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const mouseCoords = useMemo(() => new THREE.Vector2(), []);
 
@@ -1109,38 +1552,82 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     return canvasRectRef.current;
   }, []);
 
-  const pickNodeAtPointer = useCallback(
-    (clientX: number, clientY: number): { node: StrataNode; relX: number; relY: number } | null => {
-      const camera = cameraRef.current;
+  const pickAtPointer = useCallback(
+    (
+      clientX: number,
+      clientY: number
+    ): { payload: HoverPayload; selectChunkId: string; relX: number; relY: number } | null => {
+      const camera = activeCamRef.current;
       const rect = getCachedCanvasRect();
       if (!rect || !camera || rect.width === 0 || rect.height === 0) return null;
 
       const meshes: THREE.Object3D[] = [];
-      if (classInstancedMeshRef.current) meshes.push(classInstancedMeshRef.current);
-      if (funcInstancedMeshRef.current) meshes.push(funcInstancedMeshRef.current);
+      if (granularityRef.current === 'modules') {
+        if (moduleInstancedMeshRef.current) meshes.push(moduleInstancedMeshRef.current);
+      } else {
+        if (classInstancedMeshRef.current) meshes.push(classInstancedMeshRef.current);
+        if (funcInstancedMeshRef.current) meshes.push(funcInstancedMeshRef.current);
+      }
       if (meshes.length === 0) return null;
 
       mouseCoords.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       mouseCoords.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-
       raycaster.setFromCamera(mouseCoords, camera);
       const intersects = raycaster.intersectObjects(meshes, false);
       if (intersects.length === 0 || intersects[0].instanceId === undefined) return null;
 
       const hit = intersects[0];
-      const hitNode =
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+
+      if (granularityRef.current === 'modules') {
+        const mod = modulesRef.current[hit.instanceId!];
+        if (!mod) return null;
+        const clickSym = mod.symbolIds.find((s) => highlightedChunkIds?.has(s)) || mod.symbolIds[0] || mod.id;
+        return {
+          selectChunkId: clickSym,
+          relX,
+          relY,
+          payload: {
+            kind: 'module',
+            id: mod.id,
+            title: mod.label,
+            subtitle: mod.filePath,
+            tier: mod.tier,
+            color: mod.color,
+            metaLeft:
+              mod.classCount > 0 && mod.functionCount > 0
+                ? `${mod.classCount} cls, ${mod.functionCount} fn · ${mod.loc} lines`
+                : `${mod.symbolCount} ${mod.classCount > 0 ? 'classes' : 'funcs'} · ${mod.loc} lines`,
+            metaRight: `${mod.inDegree} in · ${mod.outDegree} out`,
+            inCycle: mod.inCycle,
+          },
+        };
+      }
+
+      const node =
         hit.object === classInstancedMeshRef.current
           ? classNodesRef.current[hit.instanceId!]
           : funcNodesRef.current[hit.instanceId!];
-
-      if (!hitNode) return null;
+      if (!node) return null;
       return {
-        node: hitNode,
-        relX: clientX - rect.left,
-        relY: clientY - rect.top,
+        selectChunkId: node.id,
+        relX,
+        relY,
+        payload: {
+          kind: 'symbol',
+          id: node.id,
+          title: node.identifier,
+          subtitle: node.filePath,
+          tier: node.tier,
+          color: node.color,
+          metaLeft: `${node.astNodeType === 'ClassDef' ? 'Class' : node.identifier.includes('.') ? 'Method' : 'Function'} · ${node.loc ?? 1} lines`,
+          metaRight: `${node.inDegree ?? 0} in · ${node.outDegree ?? 0} out`,
+          inCycle: Boolean(node.inCycle),
+        },
       };
     },
-    [getCachedCanvasRect, raycaster, mouseCoords]
+    [getCachedCanvasRect, raycaster, mouseCoords, highlightedChunkIds]
   );
 
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -1156,16 +1643,15 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       if (e.button !== 0 || !pointerDownPosRef.current) return;
       const down = pointerDownPosRef.current;
       pointerDownPosRef.current = null;
-      // Ignore orbit drag gestures (> 6px pointer travel) so dragging never accidentally selects a building
-      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) {
-        return;
-      }
-      const picked = pickNodeAtPointer(e.clientX, e.clientY);
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+      const picked = pickAtPointer(e.clientX, e.clientY);
       if (picked && onSelectNode) {
-        onSelectNode(picked.node.id);
+        onSelectNode(picked.selectChunkId);
+      } else if (!picked) {
+        onClearSelection?.();
       }
     },
-    [pickNodeAtPointer, onSelectNode]
+    [pickAtPointer, onSelectNode, onClearSelection]
   );
 
   const handlePointerMove = useCallback(
@@ -1180,7 +1666,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         const canvas = canvasRef.current;
         if (!ptr || !canvas || isDraggingRef.current) return;
 
-        const picked = pickNodeAtPointer(ptr.clientX, ptr.clientY);
+        const picked = pickAtPointer(ptr.clientX, ptr.clientY);
         if (picked) {
           const maxW = (containerRef.current?.clientWidth || 500) - 230;
           const maxH = (containerRef.current?.clientHeight || 500) - 135;
@@ -1190,18 +1676,18 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           if (hoverTooltipRef.current) {
             hoverTooltipRef.current.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
           }
-          setHoveredNode((prev) => (prev?.id === picked.node.id ? prev : picked.node));
-          setHoveredNodeId((prev) => (prev === picked.node.id ? prev : picked.node.id));
+          setHoveredPayload((prev) => (prev?.id === picked.payload.id ? prev : picked.payload));
+          setHoveredId((prev) => (prev === picked.payload.id ? prev : picked.payload.id));
           canvas.style.cursor = 'pointer';
           return;
         }
 
-        setHoveredNode((prev) => (prev === null ? null : null));
-        setHoveredNodeId((prev) => (prev === null ? prev : null));
+        setHoveredPayload(null);
+        setHoveredId(null);
         canvas.style.cursor = 'default';
       });
     },
-    [pickNodeAtPointer]
+    [pickAtPointer]
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -1210,42 +1696,17 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       cancelAnimationFrame(hoverRafRef.current);
       hoverRafRef.current = null;
     }
-    setHoveredNode(null);
-    setHoveredNodeId(null);
+    setHoveredPayload(null);
+    setHoveredId(null);
   }, []);
-
-  const transitionCameraTo = useCallback(
-    (endPos: THREE.Vector3, endTarget: THREE.Vector3) => {
-      if (!cameraRef.current || !controlsRef.current) return;
-      const prefersReducedMotion = Boolean(
-        typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
-      );
-      if (prefersReducedMotion) {
-        cameraTransitionRef.current = null;
-        cameraRef.current.position.copy(endPos);
-        controlsRef.current.target.copy(endTarget);
-        controlsRef.current.update();
-      } else {
-        cameraTransitionRef.current = {
-          startTime: performance.now(),
-          durationMs: 300,
-          startTarget: controlsRef.current.target.clone(),
-          endTarget,
-          startPos: cameraRef.current.position.clone(),
-          endPos,
-        };
-      }
-      markDirty();
-    },
-    [markDirty]
-  );
 
   const handleResetCamera = useCallback(() => {
     setIsolatedTier(null);
-    transitionCameraTo(new THREE.Vector3(115, 132, 155), new THREE.Vector3(0, 45, 0));
-  }, [transitionCameraTo]);
+    transitionCameraTo(
+      new THREE.Vector3(...fittedPose.position),
+      new THREE.Vector3(...fittedPose.target)
+    );
+  }, [fittedPose, transitionCameraTo]);
 
   const handleToggleTierIsolation = useCallback(
     (tierNum: number) => {
@@ -1254,7 +1715,8 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         if (next !== null) {
           const tier = graphData.tiers.find((t) => t.tier === next);
           if (tier) {
-            const discR = tier.discRadius ?? 42;
+            const discR =
+              granularity === 'modules' ? (tier.moduleDiscRadius ?? 28) : (tier.discRadius ?? 42);
             transitionCameraTo(
               new THREE.Vector3(discR * 1.15 + 22, tier.yPosition + 46, discR * 1.25 + 28),
               new THREE.Vector3(0, tier.yPosition + 2, 0)
@@ -1265,7 +1727,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       });
       markDirty();
     },
-    [graphData.tiers, transitionCameraTo, markDirty]
+    [graphData.tiers, granularity, transitionCameraTo, markDirty]
   );
 
   const hasFocusableNodes = useMemo(
@@ -1277,11 +1739,29 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
   );
 
   const handleFocusCited = useCallback(() => {
+    if (granularity === 'modules') {
+      const targets = graphData.modules.filter(
+        (m) => selectedModuleId === m.id || citedModuleIds.has(m.id)
+      );
+      if (targets.length === 0) return;
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      for (const m of targets) {
+        cx += m.x;
+        cy += m.y;
+        cz += m.z;
+      }
+      cx /= targets.length;
+      cy /= targets.length;
+      cz /= targets.length;
+      transitionCameraTo(new THREE.Vector3(cx + 55, cy + 46, cz + 72), new THREE.Vector3(cx, cy + 2, cz));
+      return;
+    }
     const targets = graphData.nodes.filter(
       (n) => selectedChunkId === n.id || Boolean(highlightedChunkIds?.has(n.id))
     );
     if (targets.length === 0) return;
-
     let cx = 0;
     let cy = 0;
     let cz = 0;
@@ -1293,12 +1773,8 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     cx /= targets.length;
     cy /= targets.length;
     cz /= targets.length;
-
-    transitionCameraTo(
-      new THREE.Vector3(cx + 65, cy + 55, cz + 85),
-      new THREE.Vector3(cx, cy + 2, cz)
-    );
-  }, [graphData.nodes, selectedChunkId, highlightedChunkIds, transitionCameraTo]);
+    transitionCameraTo(new THREE.Vector3(cx + 65, cy + 55, cz + 85), new THREE.Vector3(cx, cy + 2, cz));
+  }, [granularity, graphData.modules, graphData.nodes, selectedModuleId, citedModuleIds, selectedChunkId, highlightedChunkIds, transitionCameraTo]);
 
   const visibleHeadlessNodes = useMemo(
     () =>
@@ -1307,10 +1783,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         : graphData.nodes.filter((n) => n.tier === isolatedTier),
     [graphData.nodes, isolatedTier]
   );
-
-  // Also ensure classIndexById / funcIndexById don't flag unused
-  void classIndexById;
-  void funcIndexById;
 
   // JSDOM / CI / Headless fallback when WebGL context cannot be created
   if (!hasWebGL) {
@@ -1330,8 +1802,40 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           {graphData.nodes.length} nodes · {graphData.edges.length} caller-callee edges · 4 layered tiers
         </p>
 
-        {/* Edge Mode & Contrast Filter Controls */}
+        {/* Granularity, Projection, Edge Mode & Contrast Controls */}
         <div className="flex flex-wrap items-center justify-center gap-1.5 mb-3">
+          {(['modules', 'symbols'] as StrataGranularity[]).map((g) => (
+            <button
+              key={g}
+              type="button"
+              data-testid={`strata-granularity-${g}`}
+              onClick={() => setGranularity(g)}
+              aria-pressed={granularity === g}
+              className={`min-h-[24px] px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
+                granularity === g
+                  ? 'border-accent-border bg-accent-tint text-accent font-semibold'
+                  : 'border-subtle bg-panel text-ink-muted hover:text-ink'
+              }`}
+            >
+              {g === 'modules' ? 'Files' : 'Classes & Funcs'}
+            </button>
+          ))}
+          {(['perspective', 'ortho'] as StrataProjection[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              data-testid={p === 'ortho' ? 'strata-projection-iso' : 'strata-projection-3d'}
+              onClick={() => setProjection(p)}
+              aria-pressed={projection === p}
+              className={`min-h-[24px] px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
+                projection === p
+                  ? 'border-accent-border bg-accent-tint text-accent font-semibold'
+                  : 'border-subtle bg-panel text-ink-muted hover:text-ink'
+              }`}
+            >
+              {p === 'ortho' ? 'Iso' : '3D'}
+            </button>
+          ))}
           {(['focused', 'cross-tier', 'all'] as StrataEdgeMode[]).map((mode) => (
             <button
               key={mode}
@@ -1440,8 +1944,83 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         className="w-full h-full block outline-none"
       />
 
-      {/* Floating View & Edge Filter Controls HUD */}
+      {/* Floating View, Granularity, Projection & Edge Controls HUD */}
       <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-end gap-1.5 z-10 pointer-events-none">
+        {/* Modules | Symbols Granularity Switcher */}
+        <div
+          role="group"
+          aria-label="3D granularity"
+          className="inline-flex items-center rounded border border-strong bg-panel/95 p-0.5 text-[10px] @[520px]:text-[11px] font-mono shadow-sm backdrop-blur-xs pointer-events-auto shrink-0"
+        >
+          {(
+            [
+              { id: 'modules', label: 'Files' },
+              { id: 'symbols', label: 'Classes & Funcs' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`strata-granularity-${opt.id}`}
+              onClick={() => {
+                setGranularity(opt.id);
+                setHoveredPayload(null);
+                setHoveredId(null);
+              }}
+              aria-pressed={granularity === opt.id}
+              className={`min-h-[24px] px-2 rounded transition-colors cursor-pointer whitespace-nowrap ${
+                granularity === opt.id
+                  ? 'bg-accent-tint text-accent font-semibold'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+              title={
+                opt.id === 'modules'
+                  ? 'Show one architectural tower per file/module (recommended macro view)'
+                  : 'Show individual Class monoliths and Function pillars'
+              }
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {/* 3D Perspective | Iso Orthographic Switcher */}
+        <div
+          role="group"
+          aria-label="Camera projection"
+          className="inline-flex items-center rounded border border-strong bg-panel/95 p-0.5 text-[10px] @[520px]:text-[11px] font-mono shadow-sm backdrop-blur-xs pointer-events-auto shrink-0"
+        >
+          <button
+            type="button"
+            data-testid="strata-projection-3d"
+            onClick={() => setProjection('perspective')}
+            aria-pressed={projection === 'perspective'}
+            className={`min-h-[24px] px-2 rounded transition-colors cursor-pointer whitespace-nowrap ${
+              projection === 'perspective'
+                ? 'bg-accent-tint text-accent font-semibold'
+                : 'text-ink-muted hover:text-ink'
+            }`}
+            title="Perspective 3D depth camera"
+          >
+            3D
+          </button>
+          <button
+            type="button"
+            data-testid="strata-projection-iso"
+            onClick={() => setProjection('ortho')}
+            aria-pressed={projection === 'ortho'}
+            className={`min-h-[24px] px-2 rounded transition-colors cursor-pointer whitespace-nowrap ${
+              projection === 'ortho'
+                ? 'bg-accent-tint text-accent font-semibold'
+                : 'text-ink-muted hover:text-ink'
+            }`}
+            title="Orthographic Isometric camera (zero perspective distortion for accurate height comparison)"
+          >
+            Iso
+          </button>
+        </div>
+
+        {/* Edge Visibility Mode */}
         <div
           role="group"
           aria-label="Edge visibility mode"
@@ -1465,11 +2044,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
                   ? 'bg-accent-tint text-accent font-semibold'
                   : 'text-ink-muted hover:text-ink'
               }`}
-              title={
-                opt.id === 'focused'
-                  ? 'Show edges only for the hovered or clicked node (none at rest)'
-                  : `Show ${opt.label.toLowerCase()} call edges`
-              }
             >
               {opt.label}
             </button>
@@ -1489,7 +2063,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               ? 'border-accent-border bg-accent-tint text-accent'
               : 'border-strong bg-panel/95 text-ink-muted hover:text-ink'
           }`}
-          title="Toggle Tier Floor & Module Island Labels"
         >
           Labels
         </button>
@@ -1507,7 +2080,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               ? 'border-accent-border bg-accent-tint text-accent'
               : 'border-strong bg-panel/95 text-ink-muted hover:text-ink'
           }`}
-          title="Toggle dimming of unreferenced background blocks when nodes are focused"
         >
           Focus Dim
         </button>
@@ -1522,7 +2094,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               ? 'border-ok-border bg-ok-tint text-ok'
               : 'border-strong bg-panel/95 text-ink-muted hover:text-ink'
           }`}
-          title="Reduce pixel ratio & wireframe density to lower GPU/VRAM load"
         >
           Eco
         </button>
@@ -1533,7 +2104,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
             data-testid="strata-focus-cited-btn"
             onClick={handleFocusCited}
             className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-semibold rounded border border-accent-solid bg-accent-solid text-on-solid hover:bg-accent-solid-hover transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press"
-            title="Frame camera on highlighted/selected nodes"
           >
             Focus Cited
           </button>
@@ -1542,7 +2112,6 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           type="button"
           onClick={handleResetCamera}
           className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-medium rounded border border-strong bg-panel/95 text-ink hover:border-accent-border hover:text-accent transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press"
-          title="Reset 3D Camera & Filters"
         >
           Reset View
         </button>
@@ -1590,33 +2159,26 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       {/* Projected Floating 2D Label Pins */}
       {pinnedLabels.length > 0 && (
         <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
-          {pinnedLabels.map((lbl) => {
-            const isSelected = selectedChunkId === lbl.id;
-            return (
-              <button
-                key={lbl.id}
-                ref={(el) => {
-                  if (el) labelElRefs.current.set(lbl.id, el);
-                  else labelElRefs.current.delete(lbl.id);
-                }}
-                type="button"
-                data-testid={`strata-floating-label-${lbl.id}`}
-                onClick={() => onSelectNode?.(lbl.id)}
-                style={{
-                  left: 0,
-                  top: 0,
-                  opacity: 0,
-                }}
-                className={`absolute pointer-events-auto min-h-[24px] px-2 py-0.5 rounded text-[10px] font-mono whitespace-nowrap shadow-md transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-accent-solid text-on-solid font-bold border border-accent-solid'
-                    : 'bg-panel/95 text-accent border border-accent-border hover:bg-accent-solid hover:text-on-solid'
-                }`}
-              >
-                {lbl.identifier}
-              </button>
-            );
-          })}
+          {pinnedLabels.map((lbl) => (
+            <button
+              key={lbl.id}
+              ref={(el) => {
+                if (el) labelElRefs.current.set(lbl.id, el);
+                else labelElRefs.current.delete(lbl.id);
+              }}
+              type="button"
+              data-testid={`strata-floating-label-${lbl.id}`}
+              onClick={() => onSelectNode?.(lbl.clickId)}
+              style={{ left: 0, top: 0, opacity: 0 }}
+              className={`absolute pointer-events-auto min-h-[24px] px-2 py-0.5 rounded text-[10px] font-mono whitespace-nowrap shadow-md transition-colors cursor-pointer ${
+                lbl.isSelected
+                  ? 'bg-accent-solid text-on-solid font-bold border border-accent-solid'
+                  : 'bg-panel/95 text-accent border border-accent-border hover:bg-accent-solid hover:text-on-solid'
+              }`}
+            >
+              {lbl.label}
+            </button>
+          ))}
         </div>
       )}
 
@@ -1624,7 +2186,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       <div className="absolute bottom-2.5 left-2.5 max-w-[calc(100%-20px)] flex flex-col gap-1 p-2 @[520px]:p-2.5 rounded bg-panel/95 border border-subtle backdrop-blur-sm z-10 pointer-events-auto text-xs font-mono">
         <div className="flex items-center justify-between gap-2 mb-0.5">
           <span className="text-[10px] uppercase tracking-wider text-accent font-semibold">
-            Code Map Tiers
+            Architecture Layers
           </span>
           {isolatedTier !== null && (
             <button
@@ -1643,6 +2205,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           const isIsolated = isolatedTier === tierNum;
           const isDimmed = isolatedTier !== null && !isIsolated;
           const tierTextColor = isLightTheme ? LIGHT_TIER_TEXT_COLORS[tier.tier] ?? tier.color : tier.color;
+          const count = granularity === 'modules' ? (tier.moduleCount ?? 0) : tier.nodeCount;
           return (
             <button
               key={tierNum}
@@ -1657,28 +2220,24 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
                   ? 'text-ink-muted hover:text-ink'
                   : 'text-ink-secondary hover:bg-elevated hover:text-ink'
               }`}
-              title={`Click to ${isIsolated ? 'show all tiers' : `isolate Tier ${tier.tier}`}`}
             >
-              <span
-                className="w-2.5 h-2.5 rounded-sm inline-block shrink-0"
-                style={{ backgroundColor: tierTextColor }}
-              />
+              <span className="w-2.5 h-2.5 rounded-sm inline-block shrink-0" style={{ backgroundColor: tierTextColor }} />
               <span className="font-semibold shrink-0" style={{ color: tierTextColor }}>
                 T{tier.tier}:
               </span>
               <span className="truncate max-w-[120px] @[480px]:max-w-[175px]">{tier.name}</span>
-              <span className="text-[10px] text-ink-muted ml-auto shrink-0 tabular-nums">({tier.nodeCount})</span>
+              <span className="text-[10px] text-ink-muted ml-auto shrink-0 tabular-nums">({count})</span>
             </button>
           );
         })}
         <div className="hidden @[400px]:flex mt-1 pt-1 border-t border-subtle items-center justify-between gap-3 text-[9px] text-ink-muted">
-          <span>Square: Class · Hex: Func</span>
-          <span>Height: LOC</span>
+          <span>{granularity === 'modules' ? 'Tower: File' : 'Square: Class · Hex: Func'}</span>
+          <span>Height: Lines · Width: Links</span>
         </div>
       </div>
 
-      {/* Hover Node Tooltip */}
-      {hoveredNode && (
+      {/* Hover Tooltip */}
+      {hoveredPayload && (
         <div
           ref={hoverTooltipRef}
           className="absolute left-0 top-0 z-20 pointer-events-none p-2.5 rounded bg-panel/95 border border-accent-border studio-shadow-elevated text-xs font-mono text-ink max-w-[min(20rem,calc(100%-16px))]"
@@ -1691,23 +2250,21 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               className="w-2 h-2 rounded-full shrink-0"
               style={{
                 backgroundColor: isLightTheme
-                  ? LIGHT_TIER_TEXT_COLORS[hoveredNode.tier] ?? hoveredNode.color
-                  : hoveredNode.color,
+                  ? LIGHT_TIER_TEXT_COLORS[hoveredPayload.tier] ?? hoveredPayload.color
+                  : hoveredPayload.color,
               }}
             />
-            <span className="font-bold text-accent truncate">{hoveredNode.identifier}</span>
+            <span className="font-bold text-accent truncate">{hoveredPayload.title}</span>
           </div>
-          <div className="text-[10px] text-ink-secondary truncate">
-            {hoveredNode.filePath}
-          </div>
+          <div className="text-[10px] text-ink-secondary truncate">{hoveredPayload.subtitle}</div>
           <div className="mt-1 flex items-center justify-between gap-3 text-[10px] text-ink-muted border-t border-subtle pt-1 tabular-nums">
-            <span>{hoveredNode.astNodeType === 'ClassDef' ? 'Class' : 'Function'} · {hoveredNode.loc ?? 1} LOC</span>
-            <span>{hoveredNode.inDegree ?? 0} in · {hoveredNode.outDegree ?? 0} out</span>
+            <span>{hoveredPayload.metaLeft}</span>
+            <span>{hoveredPayload.metaRight}</span>
           </div>
         </div>
       )}
 
-      {/* 3D Navigation Gesture Hint */}
+      {/* Navigation Gesture Hint */}
       <div
         data-testid="strata-gesture-hint"
         className="absolute bottom-2.5 right-2.5 px-2 py-1 rounded bg-panel/90 border border-subtle text-[10px] font-mono text-ink-muted pointer-events-none select-none hidden @[640px]:block backdrop-blur-xs"
@@ -1715,7 +2272,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom
       </div>
 
-      {/* WebGL Context Suspended / Lost Overlay */}
+      {/* WebGL Context Lost Overlay */}
       {isContextLost && (
         <div
           data-testid="strata-context-lost-overlay"
@@ -1723,7 +2280,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         >
           <span className="text-warn text-sm font-semibold mb-1">GPU Context Suspended</span>
           <span className="text-ink-secondary text-xs max-w-sm mb-3">
-            The browser reclaimed WebGL resources (e.g. system sleep or driver reset). Restoring scene...
+            The browser reclaimed WebGL resources. Restoring scene...
           </span>
           <button
             type="button"

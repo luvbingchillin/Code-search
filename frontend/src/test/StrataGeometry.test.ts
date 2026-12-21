@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import {
+  createArrowConeGeometry,
   createClassMonolithGeometry,
+  createEdgeTubeSegmentGeometry,
   createFunctionPillarGeometry,
+  createModuleTowerGeometry,
+  createSelectionHaloGeometry,
   extractLocalOutlineSegments,
 } from '../components/strata/strataGeometry';
 
@@ -78,5 +82,29 @@ describe('StrataGeometry Architectural Builders', () => {
     }
 
     geom.dispose();
+  });
+});
+
+describe('StrataGeometry Dual-Mode & Volumetric Builders', () => {
+  it('creates normalized unit-height ModuleTower, ArrowCone, EdgeTube, and SelectionHalo geometries', () => {
+    const tower = createModuleTowerGeometry();
+    tower.computeBoundingBox();
+    expect(tower.boundingBox!.min.y).toBeCloseTo(0, 4);
+    expect(tower.boundingBox!.max.y).toBeCloseTo(1, 4);
+
+    const cone = createArrowConeGeometry();
+    expect(cone.getAttribute('position').count).toBeGreaterThan(0);
+
+    const tube = createEdgeTubeSegmentGeometry();
+    expect(tube.getAttribute('position').count).toBeGreaterThan(0);
+
+    const halo = createSelectionHaloGeometry();
+    halo.computeBoundingBox();
+    expect(halo.boundingBox!.min.y).toBeGreaterThan(0);
+
+    tower.dispose();
+    cone.dispose();
+    tube.dispose();
+    halo.dispose();
   });
 });

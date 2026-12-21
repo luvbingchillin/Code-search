@@ -48,6 +48,7 @@ const InspectorHarness: React.FC<{
 describe('3D Strata Code Dependency Model UI Integration Suite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
     vi.spyOn(apiClient, 'getRepoStrataGraph').mockImplementation(async (repoId: string) =>
       getMockStrataGraph(repoId)
     );
@@ -97,18 +98,17 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       expect(screen.queryByTestId('strata-canvas')).not.toBeInTheDocument();
     });
 
-    it('switches to 3D Strata view when clicking Strata Map toggle button', async () => {
+    it('switches to Code Map (default 2D Flow) and allows switching to 3D Strata', async () => {
       const user = userEvent.setup();
       render(<InspectorHarness activeRepoId="requests" />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
 
-      expect(await screen.findByTestId('strata-canvas')).toBeInTheDocument();
+      expect(await screen.findByTestId('architecture-flow-canvas')).toBeInTheDocument();
       expect(screen.queryByTestId('code-display')).not.toBeInTheDocument();
 
-      const label = screen.getByTestId('strata-call-reference-label');
-      expect(label).toBeInTheDocument();
-      expect(label).toHaveTextContent('Static Lexical Call References (Tree-sitter AST)');
+      await user.click(screen.getByTestId('codemap-mode-strata3d'));
+      expect(await screen.findByTestId('strata-canvas')).toBeInTheDocument();
     });
 
     it('switches back to source view when clicking Source toggle button', async () => {
@@ -116,7 +116,7 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       render(<InspectorHarness />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
-      expect(screen.getByTestId('strata-canvas')).toBeInTheDocument();
+      expect(screen.getByTestId('architecture-flow-canvas')).toBeInTheDocument();
 
       await user.click(screen.getByTestId('view-mode-code-btn'));
       expect(screen.getByTestId('code-display')).toBeInTheDocument();
@@ -124,7 +124,7 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
   });
 
   describe('3. Agent Citation Highlighting in Strata View', () => {
-    it('illuminates cited nodes and dims unreferenced nodes in baseline slate', async () => {
+    it('illuminates cited nodes and dims unreferenced nodes in 3D Strata view', async () => {
       const user = userEvent.setup();
       render(
         <InspectorHarness
@@ -134,7 +134,8 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       );
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
-      expect(screen.getByTestId('strata-canvas')).toBeInTheDocument();
+      await user.click(screen.getByTestId('codemap-mode-strata3d'));
+      expect(await screen.findByTestId('strata-canvas')).toBeInTheDocument();
 
       const sessionNode = screen.getByTestId('strata-node-requests:Session');
       expect(sessionNode).toBeInTheDocument();
@@ -160,8 +161,9 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       );
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
+      await user.click(screen.getByTestId('codemap-mode-strata3d'));
 
-      const sessionNode = screen.getByTestId('strata-node-requests:Session');
+      const sessionNode = await screen.findByTestId('strata-node-requests:Session');
       await user.click(sessionNode);
 
       expect(handleSelectChunk).toHaveBeenCalledWith('requests:Session');
@@ -170,9 +172,9 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       expect(inspector).toBeInTheDocument();
       expect(inspector).toHaveTextContent('Session');
       expect(inspector).toHaveTextContent('fixtures/requests/sessions.py');
-      expect(inspector).toHaveTextContent('ClassDef');
+      expect(inspector).toHaveTextContent('Class');
       expect(inspector).toHaveTextContent('Called By');
-      expect(inspector).toHaveTextContent('Call References');
+      expect(inspector).toHaveTextContent('Calls');
 
       const openBtn = screen.getByTestId('open-in-code-viewer-btn');
       expect(openBtn).toBeInTheDocument();
@@ -191,7 +193,8 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       );
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
-      await user.click(screen.getByTestId('strata-node-requests:Session'));
+      await user.click(screen.getByTestId('codemap-mode-strata3d'));
+      await user.click(await screen.findByTestId('strata-node-requests:Session'));
 
       const openBtn = screen.getByTestId('open-in-code-viewer-btn');
       await user.click(openBtn);
@@ -205,7 +208,8 @@ describe('3D Strata Code Dependency Model UI Integration Suite', () => {
       render(<InspectorHarness activeRepoId="requests" />);
 
       await user.click(screen.getByTestId('view-mode-strata-btn'));
-      await user.click(screen.getByTestId('strata-node-requests:Session'));
+      await user.click(screen.getByTestId('codemap-mode-strata3d'));
+      await user.click(await screen.findByTestId('strata-node-requests:Session'));
 
       expect(screen.getByTestId('strata-node-inspector')).toBeInTheDocument();
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ArrowLeft,
   ArrowSquareOut,
@@ -12,6 +12,7 @@ import {
   FileCode,
   FileText,
   FolderSimple,
+  GitBranch,
   MagnifyingGlass,
   SidebarSimple,
   X,
@@ -28,10 +29,7 @@ import {
   STRATA_TIER_COLORS,
 } from '../../services/strata/strataLayout';
 import { CallGraphIcon, StrataIcon } from '../icons/StudioIcons';
-
-const LazyStrataCanvas = lazy(() =>
-  import('../strata/StrataCanvas').then((mod) => ({ default: mod.StrataCanvas }))
-);
+import { CodeMapPanel } from '../strata/CodeMapPanel';
 
 const STRATA_VIEW_LAYOUT_OPTIONS = {
   layoutMode: 'clustered' as const,
@@ -165,6 +163,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   const [strataErrorDetail, setStrataErrorDetail] = useState<string | null>(null);
   const [strataRetryTick, setStrataRetryTick] = useState<number>(0);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
+  const [traceSymbolId, setTraceSymbolId] = useState<string | null>(null);
   const [activeCameraFocus, setActiveCameraFocus] = useState<{
     chunkId: string | null;
     nonce: number;
@@ -174,6 +173,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     if (repoSwitchNonce > 0) {
       setNavHistory([]);
       setInspectedNodeId(null);
+      setTraceSymbolId(null);
       setIsFullFileMode(false);
       setFullFileContent(null);
       setFullFileError(null);
@@ -331,20 +331,16 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
 
   const highlightedChunkIds = useMemo(() => {
     const set = new Set<string>();
+    if (!citedChunks || citedChunks.length === 0) {
+      return set;
+    }
     const targetIds = new Set<string>();
     const targetIdents = new Set<string>();
 
-    if (citedChunks && citedChunks.length > 0) {
-      citedChunks.forEach((id) => {
-        targetIds.add(id);
-        targetIdents.add(id.includes(':') ? id.split(':')[1] : id);
-      });
-    } else if (chunks && chunks.length > 0) {
-      chunks.forEach((c) => {
-        targetIds.add(c.id);
-        targetIdents.add(c.identifier);
-      });
-    }
+    citedChunks.forEach((id) => {
+      targetIds.add(id);
+      targetIdents.add(id.includes(':') ? id.split(':')[1] : id);
+    });
 
     for (const node of strataGraphData.nodes) {
       if (targetIds.has(node.id) || targetIdents.has(node.identifier)) {
@@ -353,7 +349,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     }
     targetIds.forEach((id) => set.add(id));
     return set;
-  }, [citedChunks, chunks, strataGraphData]);
+  }, [citedChunks, strataGraphData]);
 
   const resolvedFocusTargetId = useMemo(() => {
     const rawTarget =
@@ -450,6 +446,19 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     return strataGraphData.edges.filter(
       (e) => e.source === inspectedNode.id || e.source === inspectedNode.identifier
     );
+  }, [inspectedNode, strataGraphData]);
+
+  const inspectedFileItems = useMemo(() => {
+    if (!inspectedNode || !strataGraphData) return [];
+    const targetPath = (inspectedNode.filePath || '').replace(/\\/g, '/');
+    return strataGraphData.nodes
+      .filter((n) => (n.filePath || '').replace(/\\/g, '/') === targetPath)
+      .sort(
+        (a, b) =>
+          (b.degree ?? 0) - (a.degree ?? 0) ||
+          (a.astNodeType === 'ClassDef' ? 0 : 1) - (b.astNodeType === 'ClassDef' ? 0 : 1) ||
+          (a.startLine ?? 0) - (b.startLine ?? 0)
+      );
   }, [inspectedNode, strataGraphData]);
 
   const handleOpenInSourceView = async () => {
@@ -1077,17 +1086,11 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
           </div>
         ) : mode === 'strata' ? (
           <div className="flex flex-col w-full h-full overflow-hidden bg-canvas">
-            <div className="px-3 py-1 bg-chrome border-b border-subtle flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
-              <div
-                data-testid="strata-call-reference-label"
-                className="text-accent font-mono text-[11px] flex items-center gap-1.5 min-w-0 overflow-hidden"
-              >
-                <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-                <span className="font-semibold truncate">
-                  Static Lexical Call References (Tree-sitter AST)
+            {activeGroup && activeGroup.repoIds.length > 1 && onSelectGroupMember && (
+              <div className="px-3 py-1 bg-chrome border-b border-subtle flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
+                <span className="text-[10px] font-mono text-ink-muted uppercase tracking-wider">
+                  Group Repo
                 </span>
-              </div>
-              {activeGroup && activeGroup.repoIds.length > 1 && onSelectGroupMember && (
                 <div
                   data-testid="strata-group-member-switcher"
                   className="flex items-center gap-1 flex-wrap"
@@ -1108,8 +1111,8 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-canvas">
               {!activeRepoId && onOpenConnectRepo && strataGraphData.nodes.length === 0 ? (
@@ -1185,46 +1188,48 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   <span>Loading Code Map...</span>
                 </div>
               ) : (
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex items-center justify-center bg-canvas text-ink-muted font-mono text-xs gap-2">
-                      <CircleNotch size={16} weight="bold" className="animate-spin text-accent" />
-                      <span>Loading Code Map...</span>
-                    </div>
-                  }
-                >
-                  <LazyStrataCanvas
-                    graphData={strataGraphData}
-                    highlightedChunkIds={highlightedChunkIds}
-                    selectedChunkId={inspectedNodeId}
-                    onSelectNode={(id) => handleSelectStrataNode(id, false)}
-                    focusTargetId={resolvedFocusTargetId}
-                    focusNonce={activeCameraFocus.nonce}
-                  />
-                </Suspense>
+                <CodeMapPanel
+                  graphData={strataGraphData}
+                  highlightedChunkIds={highlightedChunkIds}
+                  selectedChunkId={inspectedNodeId}
+                  onSelectNode={(id) => handleSelectStrataNode(id, false)}
+                  onClearSelection={() => {
+                    setInspectedNodeId(null);
+                    setTraceSymbolId(null);
+                  }}
+                  traceSymbolId={traceSymbolId}
+                  onTraceSymbol={setTraceSymbolId}
+                  focusTargetId={resolvedFocusTargetId}
+                  focusNonce={activeCameraFocus.nonce}
+                />
               )}
 
               {inspectedNode && (
                 <div
                   data-testid="strata-node-inspector"
+                  data-flow-scroll-zone="true"
+                  onWheel={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
                   role="region"
-                  aria-label="Code Map Node Details"
-                  className="absolute top-14 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-4.5rem)] overflow-y-auto rounded-xl bg-panel/95 border border-accent-border studio-shadow-popover p-3.5 text-xs font-mono text-ink backdrop-blur-md select-text emil-card-right"
+                  aria-label="Code Map Item Details"
+                  className="absolute top-24 right-3 z-20 w-80 max-w-[calc(100%-24px)] max-h-[calc(100%-6.75rem)] overflow-y-auto overscroll-contain rounded-xl bg-panel/95 border border-accent-border studio-shadow-popover p-3.5 text-xs font-mono text-ink backdrop-blur-md select-text emil-card-right"
                 >
                   <div className="flex items-start justify-between gap-2 mb-2 pb-2 border-b border-subtle">
                     <div className="overflow-hidden">
-                      <span
-                        className="inline-flex items-center gap-1.5 mb-1 px-2 py-0.5 rounded bg-canvas border border-subtle text-[10px] font-bold uppercase tracking-wider text-ink"
-                      >
+                      <div className="flex flex-wrap items-center gap-1 mb-1">
                         <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{
-                            backgroundColor:
-                              inspectedNode.color || STRATA_TIER_COLORS[inspectedNode.tier],
-                          }}
-                        />
-                        <span>Tier {inspectedNode.tier}: {inspectedNode.tierName}</span>
-                      </span>
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-canvas border border-subtle text-[10px] font-bold uppercase tracking-wider text-ink"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor:
+                                inspectedNode.color || STRATA_TIER_COLORS[inspectedNode.tier],
+                            }}
+                          />
+                          <span>Layer {inspectedNode.tier}: {inspectedNode.tierName}</span>
+                        </span>
+                      </div>
                       <h3 className="font-bold text-sm text-accent truncate font-mono">
                         {inspectedNode.identifier}
                       </h3>
@@ -1232,7 +1237,10 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     <button
                       type="button"
                       data-testid="close-strata-inspector-btn"
-                      onClick={() => setInspectedNodeId(null)}
+                      onClick={() => {
+                        setInspectedNodeId(null);
+                        setTraceSymbolId(null);
+                      }}
                       aria-label="Close inspector"
                       className="w-6 h-6 rounded flex items-center justify-center text-ink-muted hover:text-ink hover:bg-elevated cursor-pointer"
                     >
@@ -1248,11 +1256,45 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                       </span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="text-ink-muted">Kind:</span>
+                      <span className="text-ink-muted">Type:</span>
                       <span className="text-teal-fg font-semibold font-mono">
-                        {inspectedNode.astNodeType}
+                        {inspectedNode.astNodeType === 'ClassDef'
+                          ? 'Class'
+                          : inspectedNode.identifier.includes('.')
+                          ? 'Method'
+                          : 'Function'}
                       </span>
                     </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 mb-3">
+                    <button
+                      type="button"
+                      data-testid="open-in-code-viewer-btn"
+                      onClick={handleOpenInSourceView}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap"
+                    >
+                      <FileCode size={13} weight="duotone" />
+                      <span>Open in Source View</span>
+                      <ArrowSquareOut size={12} weight="bold" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="trace-in-codemap-btn"
+                      onClick={() =>
+                        setTraceSymbolId((prev) => (prev === inspectedNode.id ? null : inspectedNode.id))
+                      }
+                      aria-pressed={traceSymbolId === inspectedNode.id}
+                      className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap ${
+                        traceSymbolId === inspectedNode.id
+                          ? 'border-accent bg-accent-tint text-accent'
+                          : 'border-strong bg-canvas hover:border-accent-border text-ink-secondary hover:text-accent'
+                      }`}
+                      title="Show focused 3-column caller & callee trace"
+                    >
+                      <GitBranch size={12} weight="bold" />
+                      <span>Trace</span>
+                    </button>
                   </div>
 
                   <div className="mb-2.5 pt-2 border-t border-subtle">
@@ -1263,7 +1305,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                       <span className="text-ink-muted tabular-nums">{inspectedNodeCallers.length}</span>
                     </div>
                     {inspectedNodeCallers.length > 0 ? (
-                      <div className="max-h-20 overflow-y-auto space-y-1">
+                      <div className="max-h-24 overflow-y-auto overscroll-contain space-y-1">
                         {inspectedNodeCallers.map((caller) => (
                           <button
                             key={caller.id}
@@ -1281,15 +1323,15 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     )}
                   </div>
 
-                  <div className="mb-3 pt-2 border-t border-subtle">
+                  <div className="mb-2.5 pt-2 border-t border-subtle">
                     <div className="flex items-center justify-between mb-1 text-[10px]">
                       <span className="uppercase tracking-wider text-accent font-semibold">
-                        Call References
+                        Calls
                       </span>
                       <span className="text-ink-muted tabular-nums">{inspectedNodeCallees.length}</span>
                     </div>
                     {inspectedNodeCallees.length > 0 ? (
-                      <div className="max-h-20 overflow-y-auto space-y-1">
+                      <div className="max-h-24 overflow-y-auto overscroll-contain space-y-1">
                         {inspectedNodeCallees.map((edge) => (
                           <button
                             key={edge.id}
@@ -1309,16 +1351,68 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    data-testid="open-in-code-viewer-btn"
-                    onClick={handleOpenInSourceView}
-                    className="w-full py-1.5 px-3 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors emil-press font-mono"
-                  >
-                    <FileCode size={14} weight="duotone" />
-                    <span>Open in Source View</span>
-                    <ArrowSquareOut size={13} weight="bold" />
-                  </button>
+                  {inspectedFileItems.length > 1 && (() => {
+                    const fileShortName = (inspectedNode.filePath || '').replace(/\\/g, '/').split('/').pop() || inspectedNode.filePath;
+                    const hasClasses = inspectedFileItems.some((item) => item.astNodeType === 'ClassDef');
+                    const hasFuncs = inspectedFileItems.some((item) => item.astNodeType !== 'ClassDef');
+                    const listHeading =
+                      hasClasses && hasFuncs
+                        ? `Classes & Functions in ${fileShortName}`
+                        : hasClasses
+                        ? `Classes in ${fileShortName}`
+                        : `Functions in ${fileShortName}`;
+                    return (
+                    <div
+                      data-testid="strata-inspector-file-items"
+                      className="pt-2 border-t border-subtle"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1 text-[10px]">
+                        <span className="text-ink-secondary font-semibold truncate">
+                          {listHeading}
+                        </span>
+                        <span className="text-ink-muted tabular-nums shrink-0">{inspectedFileItems.length}</span>
+                      </div>
+                      <p className="text-[10px] font-sans text-ink-muted mb-1.5">
+                        Click an item below to inspect what calls it and what it calls.
+                      </p>
+                      <div className="max-h-32 overflow-y-auto overscroll-contain space-y-1">
+                        {inspectedFileItems.slice(0, 24).map((item) => {
+                          const isCurrent = item.id === inspectedNode.id;
+                          const isClass = item.astNodeType === 'ClassDef';
+                          const kindLabel = isClass
+                            ? 'Class'
+                            : item.identifier.includes('.')
+                            ? 'Method'
+                            : 'Function';
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              data-testid={`inspector-file-item-${item.id}`}
+                              onClick={() => handleSelectStrataNode(item.id, false)}
+                              className={`w-full text-left flex items-center justify-between gap-1.5 px-1.5 py-1 rounded border text-[10px] cursor-pointer transition-colors ${
+                                isCurrent
+                                  ? 'bg-accent-tint border-accent-border text-accent font-semibold'
+                                  : 'bg-canvas border-subtle text-ink-secondary hover:bg-elevated hover:text-ink'
+                              }`}
+                            >
+                              <span className="truncate">{item.identifier}</span>
+                              <span
+                                className={`px-1 py-0.5 rounded text-[8px] uppercase shrink-0 ${
+                                  isClass
+                                    ? 'bg-accent-tint text-accent'
+                                    : 'bg-panel text-ink-muted'
+                                }`}
+                              >
+                                {kindLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

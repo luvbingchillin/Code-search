@@ -359,6 +359,10 @@ export interface StrataNodeDTO {
   endLine?: number;
   calls?: string[];
   bases?: string[];
+  topoDepth?: number;
+  sccId?: number | null;
+  inCycle?: boolean;
+  moduleId?: string | null;
   [key: string]: unknown;
 }
 
@@ -368,7 +372,47 @@ export interface StrataEdgeDTO {
   target: string;
   callName?: string;
   edgeType?: 'call' | 'inherits' | string;
+  isCycleEdge?: boolean;
+  direction?: 'downward' | 'upward' | 'lateral' | string;
   [key: string]: unknown;
+}
+
+export interface StrataModuleNodeDTO {
+  id: string;
+  filePath: string;
+  label: string;
+  directory?: string;
+  tier: number;
+  topoDepth?: number;
+  sccId?: number;
+  inCycle?: boolean;
+  symbolCount?: number;
+  classCount?: number;
+  functionCount?: number;
+  loc?: number;
+  inDegree?: number;
+  outDegree?: number;
+  symbolIds?: string[];
+  topSymbols?: string[];
+}
+
+export interface StrataModuleEdgeDTO {
+  id: string;
+  source: string;
+  target: string;
+  weight?: number;
+  callCount?: number;
+  importCount?: number;
+  inheritsCount?: number;
+  isCycleEdge?: boolean;
+  direction?: 'downward' | 'upward' | 'lateral' | string;
+  sampleCalls?: string[];
+}
+
+export interface StrataCycleInfoDTO {
+  sccId: number;
+  members: string[];
+  edgeCount: number;
 }
 
 export interface StrataTierDTO {
@@ -378,6 +422,7 @@ export interface StrataTierDTO {
   color?: string;
   nodeCount?: number;
   node_count?: number;
+  moduleCount?: number;
 }
 
 export interface StrataGraphResponse {
@@ -390,6 +435,10 @@ export interface StrataGraphResponse {
   totalNodes?: number;
   total_edges?: number;
   totalEdges?: number;
+  modules?: StrataModuleNodeDTO[];
+  moduleEdges?: StrataModuleEdgeDTO[];
+  cycles?: StrataCycleInfoDTO[];
+  layeringMethod?: string;
 }
 
 export interface UseReActAgentReturn {

@@ -63,6 +63,7 @@ const InspectorHarness: React.FC<{
 describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.setItem('codeseek.codemap.viewMode', 'strata3d');
     vi.spyOn(apiClient, 'getRepoStrataGraph').mockImplementation(async (repoId: string) =>
       getMockStrataGraph(repoId)
     );
@@ -101,10 +102,7 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
 
       expect(await screen.findByTestId('strata-canvas')).toBeInTheDocument();
       expect(screen.queryByTestId('code-display')).not.toBeInTheDocument();
-
-      const label = screen.getByTestId('strata-call-reference-label');
-      expect(label).toBeInTheDocument();
-      expect(label).toHaveTextContent('Static Lexical Call References (Tree-sitter AST)');
+      expect(screen.getByTestId('code-map-panel')).toBeInTheDocument();
 
       await user.click(screen.getByTestId('view-mode-code-btn'));
 
@@ -181,7 +179,7 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
       expect(getNode.className).toContain('text-accent');
     });
 
-    it('falls back to active chunks highlighting when no explicit agent citation is present', async () => {
+    it('does not falsely mark preloaded preview chunks as cited when no explicit citation exists', async () => {
       const user = userEvent.setup();
       const sessionChunk: AstCodeChunk = {
         id: 'requests:Session',
@@ -209,8 +207,9 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
 
       const sessionNode = screen.getByTestId('strata-node-requests:Session');
       expect(sessionNode).toBeInTheDocument();
-      // Since Session is in chunks array and no citedChunks provided, it gets highlighted
-      expect(sessionNode.className).toContain('text-accent');
+      // Without explicit citations, preview chunks stay neutral and un-dimmed
+      expect(sessionNode.className).toContain('text-ink-secondary');
+      expect(sessionNode.className).not.toContain('text-accent');
     });
   });
 
@@ -295,10 +294,10 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
       const inspector = screen.getByTestId('strata-node-inspector');
       expect(inspector).toBeInTheDocument();
       expect(inspector).toHaveTextContent('Session');
-      expect(inspector).toHaveTextContent('Tier 2: Core Logic');
+      expect(inspector).toHaveTextContent('Layer 2: Core Logic');
       expect(inspector).toHaveTextContent('fixtures/requests/sessions.py');
-      expect(inspector).toHaveTextContent('ClassDef');
-      expect(inspector).toHaveTextContent('Call References');
+      expect(inspector).toHaveTextContent('Class');
+      expect(inspector).toHaveTextContent('Calls');
 
       // Callee edge references visible (Session calls mount, prepare_request, resolve_redirects)
       expect(inspector).toHaveTextContent('mount');
