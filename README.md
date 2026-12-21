@@ -17,12 +17,12 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
   - `@nemoir/compiler-wasm` JIT-compiles `codeRetrieval.nemo` (`target: 'web'`) with SHA-256 IR provenance (`irSha256`).
   - `@nemoir/web-runtime` `WorkflowAgent` executes the 4-stage retrieval workflow (`SearchingAST` $\to$ `EnrichCallees` $\to$ `Synthesizing` / `EmptyFallback`) with `modelOutputValidators` semantic retries and structured event streaming.
   - `@nemoir/web-ui` `WorkflowTraceDrawer` coalesces live stage/tool telemetry in the chat runner and supports verifiable `.nemotrace` ZIP audit archive export (`TraceRecorder`).
-- **GitHub REST API Discovery, Deep-Links & Semantic Code Recommendations**: Search public GitHub repositories by keyword & language (`GET /api/v1/github/search`) with pre-clone size warnings (`> 50 MB`), automatically enrich cloned repos with stars/license/topics/commit SHA (`github_meta`), open commit-pinned line links (`blob/<sha>/<file>#L10-L42`) directly from the Source viewer, check upstream commit freshness (`GET /api/v1/repos/{id}/github-status`), run on-demand public GitHub issue lookups for debugging symbols (strictly disabled for local/private repos), and discover semantically similar code via local vector neighbors (`GET /api/v1/chunks/{id}/similar`) inside `Calls & References`.
-- **Hybrid Open-Source Code Search & Repo Groups**: Sub-150ms local search combining SQLite FTS5 BM25, Tree-sitter AST structure, and LanceDB embeddings via Reciprocal Rank Fusion (`Hybrid`, `Exact`, and `Regex` modes), inline filter operators (`repo:`, `repo:*`, `path:`, `-path:`, `lang:`, `type:`, `"exact"`, `/regex/` combining cleanly with operators, plus structured regex error feedback), `Active Repo | All Repos` scope toggle, multi-language symbol/call extraction (Python AST + TypeScript/JS, Go, Rust, Java, C/C++, C#, Markdown, YAML, JSON, SQL, Shell), direct public GitHub shallow cloning (`git clone --depth 1`), safe repository deletion (`DELETE /api/v1/repos/{id}` strictly deleting only managed upload/clone copies), and **Repo Groups** for focused cross-repository search.
+- **GitHub REST API Discovery, Deep-Links & Semantic Code Recommendations**: Search public GitHub repositories by keyword & language (`GET /api/v1/github/search`) with pre-clone size warnings (`> 50 MB`), automatically enrich cloned repos with stars/license/topics/commit SHA (`github_meta`), open commit-pinned line links (`blob/<sha>/<file>#L10-L42`) directly from the Source viewer, check upstream commit freshness (`GET /api/v1/repos/{id}/github-status`), run on-demand public GitHub issue lookups for debugging symbols (strictly disabled for local/private repos), and discover semantically similar code via local vector neighbors (`GET /api/v1/chunks/{id}/similar`) inside the tabbed **`Details`** drawer (`Graph | Imports | Similar | Issues`).
+- **Hybrid Open-Source Code Search, Direct Exact/Regex Bypass & Repo Groups**: Sub-150ms local search combining SQLite FTS5 BM25, Tree-sitter AST structure, and LanceDB embeddings via Reciprocal Rank Fusion (`Hybrid`, `Exact`, and `Regex` modes). Explicit **`Exact`** and **`Regex`** modes run strict direct text/pattern matching and bypass the local SLM by default—even when a model is loaded—while providing an on-demand in-place **`Explain matches with AI`** action directly below the hit cards. Supports inline filter operators (`repo:`, `repo:*`, `path:`, `-path:`, `lang:`, `type:`, `"exact"`, `/regex/`), `Active Repo | All Repos` scope toggle, multi-language symbol/call extraction (Python AST + TypeScript/JS, Go, Rust, Java, C/C++, C#, Markdown, YAML, JSON, SQL, Shell), hardened public GitHub shallow cloning (`core.hooksPath=`, `core.symlinks=false`, `protocol.file.allow=never`, `--no-recurse-submodules`), symlink-escape scanning guards, live stage/batch indexing progress (`GET /api/v1/index/progress/{job_id}`), SHA-256 incremental file-hash re-indexing with atomic LanceDB MVCC / SQLite dual-store rollback, safe repository deletion (`DELETE /api/v1/repos/{id}`), and **Repo Groups**.
 - **Precision Light & Dark Codebase Research Studio (`frontend/`)**:
-  - Built on native TailwindCSS v4 semantic Light/Dark tokens (`Inter` + `JetBrains Mono`, WCAG AA+ contrast across both obsidian dark and daylight slate themes, zero `!important` overrides) paired with **Phosphor Icons** (`@phosphor-icons/react`) and 4 custom 16×16 geometric SVGs (`BrandMarkIcon`, `StrataIcon`, `LocalEngineIcon`, `CallGraphIcon`).
-  - Progressive-disclosure 2-pane workspace (`Chat` + unified right-side **`Code`** panel): clean startup (no auto-connected demo repo) with a minimal empty chat canvas and one-click `Load <Model>` / `Disconnect` controls; centered reading & ranked `SearchHitCards` feed (`max-w-3xl`) with throttled live WebLLM token streaming, cancellation feedback, bold+backtick clickable inline symbols backed by a session chunk cache, and per-turn `Audit Trace` snapshots; composer `Options` popover (`Match Mode`, `Search Scope`, clickable filter chips, Repo Groups); unified **`Code`** panel toggling **`Files`** (`class` $\to$ `method` symbol tree), **`Source`** (pixel-aligned multi-language PrismJS viewer, full-file mode with full-file clipboard copy, multi-token in-file search, `Calls` graph drawer, plus a docked collapsible `Files` sidebar when expanded fullscreen), and **`Code Map`** (Three.js module-clustered 3D dependency monoliths/pillars with Light & Dark WebGL theming, drag-threshold click selection, and Group Member Switcher).
-  - Hardened accessibility & safety: modal focus trapping and focus restoration (`useFocusTrap.ts`), global keyboard shortcut modal guards, mobile 2-tab shell (`Chat | Code`), flat non-nested interactive hit cards, mobile-accessible SLM model picker, cancellable indexing with elapsed timer, and two-step confirmations for session resets, repository/group deletion, and model cache clearing.
+  - Built on native TailwindCSS v4 semantic Light/Dark tokens (`Inter` + `JetBrains Mono`, WCAG AA+ contrast across both obsidian dark and daylight slate themes, zero `!important` overrides) paired with **Phosphor Icons** (`@phosphor-icons/react`), 4 custom 16×16 geometric SVGs (`BrandMarkIcon`, `StrataIcon`, `LocalEngineIcon`, `CallGraphIcon`), and Emil Kowalski tactile motion rules (`prefers-reduced-motion` compliant).
+  - Progressive-disclosure 2-pane workspace (`Chat` + unified right-side **`Code`** panel): clean startup (no auto-connected demo repo) with a minimal empty chat canvas and one-click `Load <Model>` / `Disconnect` controls; centered reading & ranked `SearchHitCards` feed (`max-w-3xl`) with throttled live WebLLM token streaming, cancellation feedback, bold+backtick clickable inline symbols backed by a session chunk cache, and per-turn `Audit Trace` snapshots; composer `Options` popover (`Match Mode`, `Search Scope`, clickable filter chips, Repo Groups); unified **`Code`** panel toggling **`Files`** (`class` $\to$ `method` symbol tree), **`Source`** (pixel-aligned multi-language PrismJS viewer, full-file mode with full-file clipboard copy, multi-token in-file search, tabbed **`Details`** drawer `Graph | Imports | Similar | Issues`, plus a docked collapsible `Files` sidebar when expanded fullscreen), and **`Code Map`** (Three.js module-clustered 3D dependency monoliths/pillars with Light & Dark WebGL theming, empty/loading/error states, drag-threshold click selection, and Group Member Switcher).
+  - Hardened accessibility & safety: modal focus trapping and focus restoration (`useFocusTrap.ts`), global keyboard shortcut modal guards, mobile 2-tab shell (`Chat | Code`) with `codeFocusNonce` re-focus, flat non-nested interactive hit cards, split 1-click SLM topbar control, cancellable indexing with live GPU progress bar and dismiss guard, and two-step confirmations for session resets, repository/group deletion, and model cache clearing.
 
 ## Tech Stack
 
@@ -32,14 +32,14 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
 - **Edge Inference Engine**: `@mlc-ai/web-llm` (WebGPU quantized SLM execution in Web Worker via `createWebllmSession`)
 - **Agent Orchestration & Trace Audit**: `@nemoir/compiler-wasm`, `@nemoir/web-runtime`, `@nemoir/web-ui`
 - **3D & Code Visualization**: Three.js (Light/Dark 3D Code Map) & PrismJS (multi-language syntax highlighting with in-file search)
-- **Automated Testing**: Vitest 3, React Testing Library (**515 passed tests** across 44 suites)
+- **Automated Testing**: Vitest 3, React Testing Library (**518 passed tests** across 44 suites)
 
 **Backend (Retrieval & Ingestion Engine — `backend/`)**
 - **Language & Framework**: Python 3.12, FastAPI, Uvicorn
-- **AST & Multi-Language Indexing**: Tree-sitter (`tree-sitter-python`) + structured multi-language line-block scanner
+- **AST & Multi-Language Indexing**: Tree-sitter (`tree-sitter-python`) + regex-based multi-language structural extractor (with symlink & path-escape hardening)
 - **Embeddings**: SentenceTransformers (`all-MiniLM-L6-v2`, 384 dimensions)
-- **Storage & Search**: LanceDB (columnar vector storage) + SQLite FTS5 (BM25 / exact / regex search index)
-- **Automated Testing**: Pytest 9 (**352 passed tests**)
+- **Storage & Search**: LanceDB (columnar vector storage with MVCC rollback) + SQLite FTS5 (BM25 / exact / regex search + SHA-256 incremental file hashes)
+- **Automated Testing**: Pytest 9 (**358 passed tests**)
 
 **Showcase Landing Page (`showcase/`)**
 - **Design System**: React 19 + TailwindCSS v4 (**Neo-Tactile Editorial Brutalism** — `Phudu` / `Inter` / `JetBrains Mono`, parchment `#f4f3eb`, forest moss `#0a1f10`, electric acid lime `#68f12b`), featuring interactive AST vs. naive chunking comparisons and empirical benchmark scorecards.
@@ -60,9 +60,9 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
    ```
 2. Start the FastAPI retrieval server on port 8000:
    ```bash
-   python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
+   python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
    ```
-   *(On startup, the server automatically initializes LanceDB at `data/lancedb` and pre-warms embedding weights.)*
+   *(Use `--reload --reload-dir backend/app` if you want auto-reload during backend development without watching `backend/data/cloned_repos/`. On startup, the server automatically initializes LanceDB at `data/lancedb` and pre-warms embedding weights.)*
 
 ---
 
@@ -94,7 +94,7 @@ npm run dev
 
 Run the automated suites for frontend, showcase, and backend:
 
-- **Frontend Vitest Suite** (`frontend/`, **511 passed**):
+- **Frontend Vitest Suite** (`frontend/`, **526 passed**):
   ```bash
   npm --prefix frontend test -- --run
   ```
@@ -102,7 +102,7 @@ Run the automated suites for frontend, showcase, and backend:
   ```bash
   npm --prefix showcase test -- --run
   ```
-- **Backend Pytest Suite** (`backend/`, **352 passed**):
+- **Backend Pytest Suite** (`backend/`, **361 passed**):
   ```bash
   pytest backend/app/tests -q
   ```
@@ -111,14 +111,15 @@ Run the automated suites for frontend, showcase, and backend:
 
 ## Usage Workflow
 
-1. **Connect, Clone & Group Codebases**:
+1. **Connect, Discover, Clone & Group Codebases**:
    - Click **`Connect Repo`** in the topbar to open the **Repositories** modal.
-   - Open an existing indexed repo, combine 2+ related repos into a **Repo Group**, upload a local folder via **`Browse Folder...`**, or shallow-clone a public GitHub repository (`owner/repo`).
-2. **Search Immediately or Load a Local WebGPU SLM (Optional)**:
-   - Codebase search works immediately without loading a GPU model. Click **`Options`** in the composer to switch between `Hybrid`, `Exact`, and `Regex` matchers, click filter chips (`repo:`, `path:`, `-path:`, `lang:`, `type:`), or manage Repo Groups.
-   - Click **`Qwen 1.5B · Load`** in the topbar (or **`Load Qwen 1.5B`** on the empty canvas) to load the active local WebGPU model in a single click, or click the adjacent caret (`▾`) to open **Local AI Models** to switch models, inspect GPU/storage fit, and manage cached weights.
+   - Open an existing indexed repo (or click **`Disconnect`** / incremental **`Re-index`** / upstream GitHub **`Sync`**), combine 2+ related repos into a **Repo Group**, upload a local folder via **`Browse Folder...`**, or search & shallow-clone a public GitHub repository with a live stage/batch progress bar.
+2. **Search Immediately (`Hybrid`, Strict `Exact` / `Regex`) or Load a Local WebGPU SLM**:
+   - Click **`Options`** in the composer to switch between `Hybrid`, `Exact` (`Direct · No AI`), and `Regex` (`Direct · No AI`), toggle `Active Repo | All Repos`, insert filter chips (`repo:`, `path:`, `-path:`, `lang:`, `type:`), or manage Repo Groups.
+   - `Exact` and `Regex` bypass the SLM by default for instant matches and offer an on-demand in-place **`Explain matches with AI`** button directly below the results.
+   - Click **`Qwen 1.5B Load`** in the topbar (or **`Load Qwen 1.5B`** on the empty canvas) for 1-click WebGPU loading, or click **`▾`** to open **Local AI Models** to switch models, inspect GPU/storage fit, and manage cached weights.
 3. **Query Code Architecture & Audit Execution**:
-   - Run `/overview` for instant index-time Architecture Manifests, ask natural-language code questions, or switch to **`General`** mode (`/chat`) for multi-turn local chat.
-   - Click **`Audit Trace`** on any response to inspect the compiled NemoIR timeline and export a verifiable `.nemotrace` archive.
-4. **Inspect Source, Calls & Code Map**:
-   - Click any matched code line or toggle **`Inspector`** (`Ctrl+E`) to view syntax-highlighted source (`Snippet` / `Full File`), trace `Calls & References`, or switch to **Code Map** (fully themed in both Light and Dark modes).
+   - Run `/overview` for instant index-time Architecture Manifests, ask natural-language code questions in `Hybrid` mode, or switch to **`General`** (`/chat`) for multi-turn local chat.
+   - Click **`Audit Trace`** on any response to inspect the compiled NemoIR timeline (`IR sha256`, `policy_checked`, stage transitions) and export a verifiable `.nemotrace` archive.
+4. **Inspect `Files`, `Source`, Tabbed `Details` & Dual-Mode `Code Map` (`2D Map | 3D Map`)**:
+   - Click any matched code line or toggle **`Code`** (`Ctrl+E`) to browse `Files`, inspect syntax-highlighted `Source` (`Snippet` / `Full File` + multi-token `Find`), open **`Details`** (`Graph | Imports | Similar | Issues`), or explore the Light/Dark **Code Map** (`2D Map` layered architecture flow + `3D Map` with `Files | Classes & Funcs` and `3D | Iso` views).
