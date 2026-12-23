@@ -100,6 +100,9 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     y: 28,
     scale: 0.85,
   });
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const hasUserInteractedRef = useRef<boolean>(false);
   const panStateRef = useRef<{
     active: boolean;
     startX: number;
@@ -170,7 +173,8 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     setTraceSymbolId(null);
     setIsolatedTier(null);
     setSearchQuery('');
-  }, [graphData]);
+    hasUserInteractedRef.current = false;
+  }, [graphData, setTraceSymbolId]);
 
   // Fit entire 2D layout into container cleanly
   const fitView = useCallback(() => {
@@ -185,6 +189,7 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     const scale = Math.min(1.02, Math.max(0.28, Math.min(availW / width, availH / height)));
     const x = (vw - width * scale) / 2 - minX * scale;
     const y = Math.max(52, (vh - height * scale) / 2 - minY * scale);
+    hasUserInteractedRef.current = false;
     setTransform({ x, y, scale });
   }, [flowLayout.bounds]);
 
@@ -192,15 +197,25 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     fitView();
   }, [fitView]);
 
-  // Refit automatically when switching between split pane and fullscreen
+  // Symbol Call-Chain micro layout when tracing a symbol
+  const callChainLayout = useMemo(() => {
+    if (!traceSymbolId) return null;
+    return computeSymbolCallChainLayout(traceSymbolId, graphData.nodes, graphData.edges);
+  }, [traceSymbolId, graphData.nodes, graphData.edges]);
+  const isInTraceView = Boolean(traceSymbolId && callChainLayout);
+
+  // Refit automatically when switching between split pane and fullscreen (and re-attach after exiting Trace)
   useEffect(() => {
+    if (isInTraceView) return;
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const syncSize = () => {
       const w = el.clientWidth || 920;
       const h = el.clientHeight || 600;
       setViewportSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-      fitView();
+      if (!hasUserInteractedRef.current) {
+        fitView();
+      }
     };
     syncSize();
     const ro = new ResizeObserver(() => {
@@ -208,24 +223,61 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [fitView]);
+  }, [fitView, isInTraceView]);
+
+  // Focus camera smoothly on a set of cited modules (or single module)
+  const focusOnModules = useCallback(
+    (modIds: string[]) => {
+      const targets = flowLayout.modules.filter((m) => modIds.includes(m.id));
+      if (targets.length === 0) return;
+      const container = containerRef.current;
+      const vw = container?.clientWidth || 920;
+      const vh = container?.clientHeight || 600;
+      if (targets.length === 1) {
+        const mod = targets[0];
+        const targetScale = Math.max(transformRef.current.scale, 0.92);
+        setTransform({
+          scale: targetScale,
+          x: vw / 2 - mod.centerX * targetScale,
+          y: vh / 2 - mod.centerY * targetScale,
+        });
+        return;
+      }
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const m of targets) {
+        if (m.x < minX) minX = m.x;
+        if (m.y < minY) minY = m.y;
+        if (m.x + m.width > maxX) maxX = m.x + m.width;
+        if (m.y + m.height > maxY) maxY = m.y + m.height;
+      }
+      const spanW = Math.max(240, maxX - minX);
+      const spanH = Math.max(160, maxY - minY);
+      const padX = 72;
+      const padY = 80;
+      const targetScale = Math.min(
+        1.05,
+        Math.max(0.42, Math.min((vw - padX * 2) / spanW, (vh - padY * 2) / spanH))
+      );
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      setTransform({
+        scale: targetScale,
+        x: vw / 2 - cx * targetScale,
+        y: vh / 2 - cy * targetScale,
+      });
+    },
+    [flowLayout.modules]
+  );
 
   // Focus camera on a cited or requested symbol/module
   const focusOnModule = useCallback(
     (modId: string) => {
-      const mod = flowLayout.modules.find((m) => m.id === modId);
-      if (!mod) return;
-      const container = containerRef.current;
-      const vw = container?.clientWidth || 920;
-      const vh = container?.clientHeight || 600;
-      const targetScale = Math.max(transform.scale, 0.92);
-      setTransform({
-        scale: targetScale,
-        x: vw / 2 - mod.centerX * targetScale,
-        y: vh / 2 - mod.centerY * targetScale,
-      });
+      focusOnModules([modId]);
     },
-    [flowLayout.modules, transform.scale]
+    [focusOnModules]
   );
 
   useEffect(() => {
@@ -239,14 +291,34 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTargetId, focusNonce]);
 
-  const handleFocusCited = useCallback(() => {
-    const firstCitedMod = Array.from(citedModuleIds)[0];
-    if (firstCitedMod) {
-      setSelectedModuleId(firstCitedMod);
-      setTraceSymbolId(null);
-      focusOnModule(firstCitedMod);
+  // Auto-frame cited modules whenever a new non-empty citation set arrives from Chat
+  const lastCitedSigRef = useRef<string>('');
+  useEffect(() => {
+    const sorted = Array.from(citedModuleIds).sort();
+    const sig = sorted.join('|');
+    if (!sig) {
+      lastCitedSigRef.current = '';
+      return;
     }
-  }, [citedModuleIds, focusOnModule]);
+    if (flowLayout.modules.length === 0) {
+      return;
+    }
+    if (sig !== lastCitedSigRef.current) {
+      lastCitedSigRef.current = sig;
+      setTraceSymbolId(null);
+      focusOnModules(sorted);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [citedModuleIds, flowLayout.modules.length]);
+
+  const handleFocusCited = useCallback(() => {
+    const citedList = Array.from(citedModuleIds);
+    if (citedList.length > 0) {
+      setSelectedModuleId(citedList.length === 1 ? citedList[0] : null);
+      setTraceSymbolId(null);
+      focusOnModules(citedList);
+    }
+  }, [citedModuleIds, focusOnModules]);
 
   // Active filter / focus set
   const activeFocusModuleId = hoveredModuleId || selectedModuleId;
@@ -285,36 +357,55 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
 
   const hasActiveFilter = isolatedTier !== null || normalizedSearch.length > 0;
 
-  // Symbol Call-Chain micro layout when tracing a symbol
-  const callChainLayout = useMemo(() => {
-    if (!traceSymbolId) return null;
-    return computeSymbolCallChainLayout(traceSymbolId, graphData.nodes, graphData.edges);
-  }, [traceSymbolId, graphData.nodes, graphData.edges]);
-
   // Pointer pan & wheel zoom handlers
-  const handleCanvasPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.button !== 0) return;
-      const target = e.target as HTMLElement;
-      if (target.closest('button, input, a, [data-flow-card="true"], [data-flow-scroll-zone="true"]')) return;
-      panStateRef.current = {
-        active: true,
-        startX: e.clientX,
-        startY: e.clientY,
-        origX: transform.x,
-        origY: transform.y,
-      };
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    },
-    [transform.x, transform.y]
-  );
+  const handleCanvasPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, a, [data-flow-card="true"], [data-flow-scroll-zone="true"]')) return;
+    panStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: transformRef.current.x,
+      origY: transformRef.current.y,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }, []);
+
+  const panRafRef = useRef<number | null>(null);
+  const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (panRafRef.current !== null) {
+        cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+    };
+  }, []);
 
   const handleCanvasPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const pan = panStateRef.current;
     if (!pan || !pan.active) return;
     const dx = e.clientX - pan.startX;
     const dy = e.clientY - pan.startY;
-    setTransform((prev) => ({ ...prev, x: pan.origX + dx, y: pan.origY + dy }));
+    if (Math.hypot(dx, dy) >= 5) {
+      hasUserInteractedRef.current = true;
+    }
+    pendingPanRef.current = { x: pan.origX + dx, y: pan.origY + dy };
+    if (panRafRef.current === null) {
+      panRafRef.current = requestAnimationFrame(() => {
+        panRafRef.current = null;
+        const nextPos = pendingPanRef.current;
+        if (nextPos) {
+          setTransform((prev) => ({ ...prev, x: nextPos.x, y: nextPos.y }));
+        }
+      });
+    }
+  }, []);
+
+  const handleCanvasPointerCancel = useCallback(() => {
+    panStateRef.current = null;
   }, []);
 
   const handleCanvasPointerUp = useCallback(
@@ -335,28 +426,36 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
     [onClearSelection]
   );
 
-  const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('[data-flow-scroll-zone="true"]')) return;
+  // Attach non-passive wheel listener so trackpad zoom never triggers browser page zoom or navigation
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const pointerX = e.clientX - rect.left;
-    const pointerY = e.clientY - rect.top;
-    const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
+    const onNativeWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-flow-scroll-zone="true"]')) return;
+      e.preventDefault();
+      const rect = container.getBoundingClientRect();
+      const pointerX = e.clientX - rect.left;
+      const pointerY = e.clientY - rect.top;
+      const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
+      hasUserInteractedRef.current = true;
 
-    setTransform((prev) => {
-      const nextScale = Math.min(2.2, Math.max(0.28, prev.scale * zoomFactor));
-      const ratio = nextScale / prev.scale;
-      return {
-        scale: nextScale,
-        x: pointerX - (pointerX - prev.x) * ratio,
-        y: pointerY - (pointerY - prev.y) * ratio,
-      };
-    });
+      setTransform((prev) => {
+        const nextScale = Math.min(2.2, Math.max(0.28, prev.scale * zoomFactor));
+        const ratio = nextScale / prev.scale;
+        return {
+          scale: nextScale,
+          x: pointerX - (pointerX - prev.x) * ratio,
+          y: pointerY - (pointerY - prev.y) * ratio,
+        };
+      });
+    };
+    container.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => container.removeEventListener('wheel', onNativeWheel);
   }, []);
 
   const adjustZoom = useCallback((factor: number) => {
+    hasUserInteractedRef.current = true;
     const container = containerRef.current;
     const cx = (container?.clientWidth || 920) / 2;
     const cy = (container?.clientHeight || 600) / 2;
@@ -431,10 +530,10 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
           </div>
         </div>
 
-        {/* Scrollable 3-Column Call-Chain Diagram */}
-        <div className="flex-1 overflow-auto p-4 flex items-center justify-center">
+        {/* Scrollable 3-Column Call-Chain Diagram (m-auto avoids negative-scroll clipping on split-pane widths) */}
+        <div className="flex-1 overflow-auto p-4 flex">
           <div
-            className="relative shrink-0"
+            className="relative shrink-0 m-auto"
             style={{ width: callChainLayout.width, height: callChainLayout.height }}
           >
             {/* Column Headers */}
@@ -590,8 +689,8 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handleCanvasPointerMove}
       onPointerUp={handleCanvasPointerUp}
-      onWheel={handleWheel}
-      className={`@container relative w-full h-full overflow-hidden bg-canvas text-ink select-none cursor-grab active:cursor-grabbing ${className}`}
+      onPointerCancel={handleCanvasPointerCancel}
+      className={`@container relative w-full h-full overflow-hidden touch-none overscroll-contain bg-canvas text-ink select-none cursor-grab active:cursor-grabbing ${className}`}
     >
       {/* Top Floating Controls HUD */}
       <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
@@ -634,7 +733,7 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
               className="inline-flex items-center gap-1 min-h-[26px] px-2.5 rounded border border-accent-solid bg-accent-solid text-on-solid hover:bg-accent-solid-hover text-[10px] @[520px]:text-xs font-mono font-semibold cursor-pointer shadow-sm emil-press"
             >
               <Crosshair size={12} weight="bold" />
-              <span>Focus Cited</span>
+              <span>Focus Cited ({citedModuleIds.size})</span>
             </button>
           )}
 
@@ -712,7 +811,7 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
                     style={{ backgroundColor: tierTextColor }}
                   />
                   <span className="font-bold" style={{ color: tierTextColor }}>
-                    T{band.tier} · {band.name}
+                    L{band.tier} · {band.name}
                   </span>
                   <span className="text-ink-muted tabular-nums">
                     ({band.moduleCount} {band.moduleCount === 1 ? 'file' : 'files'})
@@ -756,6 +855,10 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
                 activeFocusModuleId &&
                   (edge.source === activeFocusModuleId || edge.target === activeFocusModuleId)
               );
+              const connectsCitedPair =
+                citedModuleIds.size >= 2 &&
+                citedModuleIds.has(edge.source) &&
+                citedModuleIds.has(edge.target);
               const touchesCited =
                 citedModuleIds.has(edge.source) || citedModuleIds.has(edge.target);
               const bothMatchFilter =
@@ -775,13 +878,21 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
                   stroke = strokeIn;
                   marker = 'url(#flow-arrow-in)';
                   opacity = 0.95;
+                } else if (connectsCitedPair) {
+                  stroke = strokeOut;
+                  marker = 'url(#flow-arrow-out)';
+                  opacity = 0.65;
                 } else {
                   opacity = 0.07;
                 }
+              } else if (connectsCitedPair) {
+                stroke = strokeOut;
+                marker = 'url(#flow-arrow-out)';
+                opacity = 0.96;
               } else if (touchesCited) {
                 stroke = strokeOut;
                 marker = 'url(#flow-arrow-out)';
-                opacity = 0.85;
+                opacity = citedModuleIds.size >= 2 ? 0.6 : 0.85;
               } else if (edge.inheritsCount > 0 && edge.callCount === 0) {
                 stroke = strokeInherits;
                 marker = 'url(#flow-arrow-inherits)';
@@ -808,7 +919,13 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
                     d={edge.pathD}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={touchesFocus || isEdgeHovered ? Math.max(2.2, edge.strokeWidth) : edge.strokeWidth}
+                    strokeWidth={
+                      connectsCitedPair
+                        ? Math.max(2.6, edge.strokeWidth + 0.8)
+                        : touchesFocus || isEdgeHovered
+                        ? Math.max(2.2, edge.strokeWidth)
+                        : edge.strokeWidth
+                    }
                     strokeOpacity={opacity}
                     strokeDasharray={
                       edge.inheritsCount > 0 && edge.callCount === 0 ? '4 3' : undefined
@@ -919,7 +1036,7 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
                       : 'bg-elevated border-accent/80'
                     : isLightTheme
                     ? 'bg-panel border-strong hover:border-accent hover:bg-chrome'
-                    : 'bg-elevated border-strong hover:border-accent-border hover:bg-[#182236]'
+                    : 'bg-elevated border-strong hover:border-accent-border hover:bg-panel'
                 }`}
               >
                 {/* Top Row: Tier Dot + File Label + Badges */}
@@ -1020,7 +1137,7 @@ export const ArchitectureFlowCanvas: React.FC<ArchitectureFlowCanvasProps> = Rea
             >
               <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: color }} />
               <span className="font-semibold" style={{ color }}>
-                T{tierNum}
+                L{tierNum}
               </span>
               <span className="text-ink-muted tabular-nums">({count})</span>
             </button>

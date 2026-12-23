@@ -14,8 +14,8 @@ const InspectorHarness: React.FC<{
   onSelectChunk?: (id: string) => void;
   activeRepoId?: string | null;
   citedChunks?: string[];
-  initialMode?: 'files' | 'source' | 'strata';
-  onModeChanged?: (mode: 'files' | 'source' | 'strata') => void;
+  initialMode?: 'files' | 'source' | 'strata' | 'notes';
+  onModeChanged?: (mode: 'files' | 'source' | 'strata' | 'notes') => void;
 }> = ({
   chunks = mockAstChunks,
   selectedChunkId = mockAstChunks[0].id,
@@ -25,7 +25,7 @@ const InspectorHarness: React.FC<{
   initialMode = 'source',
   onModeChanged,
 }) => {
-  const [mode, setMode] = useState<'files' | 'source' | 'strata'>(initialMode);
+  const [mode, setMode] = useState<'files' | 'source' | 'strata' | 'notes'>(initialMode);
   return (
     <EvidenceInspector
       mode={mode}

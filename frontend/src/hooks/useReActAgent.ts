@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { CoalescedTimelineItem } from '@nemoir/web-ui';
 import type { WorkflowEvent } from '@nemoir/web-runtime';
 import {
@@ -33,8 +33,15 @@ import {
   resolveOverviewSearchTerm,
 } from './agent/agentFormatters';
 import { createImmediateAssistantMessage } from './agent/citationGrounding';
-import { runGeneralChatTurn, runInPlaceExplanation } from './agent/chatLaneRunner';
+import { runInPlaceExplanation } from './agent/chatLaneRunner';
 import { runCodeSearchWorkflow } from './agent/codeSearchRunner';
+import {
+  buildConversationScopeKey,
+  deletePersistedConversation,
+  loadPersistedConversation,
+  sanitizeMessagesForPersistence,
+  savePersistedConversation,
+} from '../services/conversationStore';
 
 export { condenseCodeSnippet, smartDistillAstChunk };
 
@@ -46,6 +53,7 @@ export interface UseReActAgentOptions {
   activeRepo?: RepositoryItem | null;
   activeGroup?: RepoGroup | null;
   onConnectRepo?: (repoId: string) => void | Promise<void>;
+  enableConversationPersistence?: boolean;
 }
 
 const isTestEnv =
@@ -94,6 +102,17 @@ export function useReActAgent(
     options && 'activeRepoPath' in options
       ? (options as UseReActAgentOptions).activeRepoPath
       : undefined;
+  const enableConversationPersistence =
+    options && 'enableConversationPersistence' in options
+      ? Boolean((options as UseReActAgentOptions).enableConversationPersistence)
+      : !isTestEnv;
+  const conversationScopeKey = buildConversationScopeKey(activeRepo?.id, activeGroup?.id);
+  const conversationScopeKeyRef = useRef<string | null>(conversationScopeKey);
+  conversationScopeKeyRef.current = conversationScopeKey;
+  const lastLoadedScopeKeyRef = useRef<string | null>(conversationScopeKey);
+  const convLoadSeqRef = useRef<number>(0);
+  const isHydratingConversationRef = useRef<boolean>(false);
+  const userMutatedCurrentScopeRef = useRef<boolean>(false);
   const activeRepoPath = rawActiveRepoPath || activeRepo?.path;
   const activeRepoPathRef = useRef<string | undefined>(activeRepoPath);
   activeRepoPathRef.current = activeRepoPath;
@@ -169,9 +188,9 @@ export function useReActAgent(
   traceBytesRef.current = traceBytes;
 
   const simulatorRef = useRef<AgentSimulator>(new AgentSimulator());
-  const inlineFallbackStorageRef = useRef<Map<string, unknown>>(new Map());
   const inlineTraceBytesRef = useRef<Uint8Array | null>(null);
   const isCancelledRef = useRef<boolean>(false);
+  const runIdRef = useRef<number>(0);
   const runAbortControllerRef = useRef<AbortController | null>(null);
   const lastStreamFlushRef = useRef<number>(0);
   const followUpBoundaryRef = useRef<number>(0);
@@ -192,16 +211,17 @@ export function useReActAgent(
 
   const rememberChunks = useCallback((chunks: AstCodeChunk[]) => {
     if (!chunks.length) return;
-    const cache = chunkCacheByIdRef.current;
+    const nextCache: Record<string, AstCodeChunk> = { ...chunkCacheByIdRef.current };
     for (const c of chunks) {
-      if (c?.id) cache[c.id] = c;
+      if (c?.id) nextCache[c.id] = c;
     }
-    const keys = Object.keys(cache);
+    const keys = Object.keys(nextCache);
     if (keys.length > 400) {
       for (const oldKey of keys.slice(0, keys.length - 400)) {
-        delete cache[oldKey];
+        delete nextCache[oldKey];
       }
     }
+    chunkCacheByIdRef.current = nextCache;
   }, []);
 
   const exportTrace = useCallback((): boolean => {
@@ -260,6 +280,7 @@ export function useReActAgent(
       const partialStream = stripReasoningThinkTags(streamingTokensRef.current).trim();
 
       isCancelledRef.current = true;
+      runIdRef.current += 1;
       runAbortControllerRef.current?.abort();
       runAbortControllerRef.current = null;
       explainingMessageIdRef.current = null;
@@ -313,6 +334,7 @@ export function useReActAgent(
   }, [cancelQuery, commitStatus]);
 
   const resetRepoContext = useCallback(() => {
+    cancelQuery({ silent: true });
     workflowEventsRef.current = [];
     setWorkflowEvents([]);
     timelineRef.current = [];
@@ -320,10 +342,12 @@ export function useReActAgent(
     traceBytesRef.current = null;
     inlineTraceBytesRef.current = null;
     setTraceBytes(null);
+    chunkCacheByIdRef.current = {};
     followUpBoundaryRef.current = messagesRef.current.length;
-  }, []);
+  }, [cancelQuery]);
 
   const clearMessages = useCallback(() => {
+    userMutatedCurrentScopeRef.current = true;
     messagesRef.current = [];
     setMessages([]);
     followUpBoundaryRef.current = 0;
@@ -337,8 +361,90 @@ export function useReActAgent(
     chunkCacheByIdRef.current = Object.fromEntries(
       activeChunksRef.current.map((c) => [c.id, c])
     );
+    if (enableConversationPersistence && conversationScopeKeyRef.current) {
+      void deletePersistedConversation(conversationScopeKeyRef.current);
+    }
     reset();
-  }, [reset]);
+  }, [enableConversationPersistence, reset]);
+
+  // Swap conversation threads cleanly when switching repositories/groups and hydrate from SQLite backend
+  useEffect(() => {
+    const prevScope = lastLoadedScopeKeyRef.current;
+    const scopeChanged = prevScope !== conversationScopeKey;
+
+    if (scopeChanged) {
+      // Cancel any in-flight query for the outgoing repo so its late response never
+      // lands in or persists under the newly selected repo/group thread.
+      if (prevScope !== null) {
+        cancelQuery({ silent: true });
+      }
+      // Flush pending messages for the outgoing scope before swapping
+      if (enableConversationPersistence && prevScope && userMutatedCurrentScopeRef.current) {
+        const toFlush = sanitizeMessagesForPersistence(messagesRef.current);
+        if (toFlush.length > 0) {
+          void savePersistedConversation(prevScope, toFlush);
+        }
+      }
+      lastLoadedScopeKeyRef.current = conversationScopeKey;
+      userMutatedCurrentScopeRef.current = false;
+      followUpBoundaryRef.current = 0;
+      messagesRef.current = [];
+      setMessages([]);
+    }
+
+    if (!enableConversationPersistence || !conversationScopeKey) {
+      return;
+    }
+
+    const seq = ++convLoadSeqRef.current;
+    const ac = new AbortController();
+    isHydratingConversationRef.current = true;
+
+    void loadPersistedConversation(conversationScopeKey, ac.signal)
+      .then((loaded) => {
+        if (convLoadSeqRef.current !== seq || ac.signal.aborted) return;
+        if (userMutatedCurrentScopeRef.current) return;
+        if (loaded.length > 0) {
+          const restoredHits = loaded.flatMap((m) => m.searchHits ?? []);
+          if (restoredHits.length > 0) {
+            rememberChunks(restoredHits);
+          }
+          messagesRef.current = loaded;
+          setMessages(loaded);
+          followUpBoundaryRef.current = 0;
+        }
+      })
+      .finally(() => {
+        if (convLoadSeqRef.current === seq) {
+          isHydratingConversationRef.current = false;
+        }
+      });
+
+    return () => {
+      ac.abort();
+    };
+  }, [cancelQuery, conversationScopeKey, enableConversationPersistence, rememberChunks]);
+
+  // Debounce-save settled conversation messages to backend SQLite for the active repo/group
+  useEffect(() => {
+    if (!enableConversationPersistence || !conversationScopeKey) return;
+    if (isHydratingConversationRef.current || !userMutatedCurrentScopeRef.current) return;
+    if (
+      agentStatus.state === 'Thinking' ||
+      agentStatus.state === 'Searching AST' ||
+      agentStatus.state === 'Synthesizing'
+    ) {
+      return;
+    }
+    const sanitized = sanitizeMessagesForPersistence(messages);
+    if (sanitized.length === 0) return;
+
+    const targetScope = conversationScopeKey;
+    const timer = setTimeout(() => {
+      void savePersistedConversation(targetScope, sanitized);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [messages, agentStatus.state, conversationScopeKey, enableConversationPersistence]);
 
   const submitQuery = useCallback(
     async (
@@ -347,6 +453,24 @@ export function useReActAgent(
     ): Promise<void> => {
       const trimmed = query.trim();
       if (!trimmed) return;
+
+      // Cancel any prior in-flight query or in-place explanation before starting a new run
+      if (runAbortControllerRef.current || explainingMessageIdRef.current) {
+        runAbortControllerRef.current?.abort();
+        runAbortControllerRef.current = null;
+        explainingMessageIdRef.current = null;
+        setExplainingMessageId(null);
+        simulatorRef.current.cancel();
+        try {
+          webLLMRef.current?.interrupt?.();
+        } catch {
+          // ignore
+        }
+      }
+
+      const runId = ++runIdRef.current;
+      const isRunStale = () => isCancelledRef.current || runIdRef.current !== runId;
+      userMutatedCurrentScopeRef.current = true;
 
       appendMessage({
         id: `user-${Date.now()}`,
@@ -381,16 +505,14 @@ export function useReActAgent(
       // 1. Deterministic command routing & instant replies
       if (parsed.kind === 'unknown_command') {
         replyImmediately(
-          `### Unknown Command: \`${parsed.command}\`\n\nPlease use one of the supported deterministic commands (or switch the **\`/search\` | \`/chat\`** pill in the input bar):\n\n${VALID_SLASH_COMMANDS.map((c) => `- \`${c}\``).join('\n')}`
+          `### Unknown Command: \`${parsed.command}\`\n\nPlease use one of the supported commands:\n\n${VALID_SLASH_COMMANDS.map((c) => `- \`${c}\``).join('\n')}`
         );
         return;
       }
 
       if (parsed.kind === 'empty_argument') {
         replyImmediately(
-          parsed.command === '/chat'
-            ? `### Missing Prompt for \`/chat\`\n\nEnter a question after \`/chat\` (e.g., \`/chat explain Python context managers\`) or switch the input pill to **\`/chat\`** and type your prompt.`
-            : `### Missing Query for \`/search\`\n\nEnter a symbol or code question after \`/search\` (e.g., \`/search Where is Session.send defined?\`).`
+          `### Missing Query for \`/search\`\n\nEnter a symbol or code question after \`/search\` (e.g., \`/search Where is Session.send defined?\`).`
         );
         return;
       }
@@ -448,23 +570,7 @@ export function useReActAgent(
         return;
       }
 
-      // 2. General Chat lane (/chat — local WebGPU SLM without repo retrieval)
-      if (parsed.kind === 'chat') {
-        await runGeneralChatTurn({
-          prompt: parsed.prompt,
-          currentLLM: webLLMRef.current,
-          messages: messagesRef.current,
-          currentStatus: statusRef.current,
-          isCancelled: () => isCancelledRef.current,
-          onStatus: commitStatus,
-          onStreamTokens: flushStreamingTokens,
-          onAppendMessage: appendMessage,
-          onImmediateReply: replyImmediately,
-        });
-        return;
-      }
-
-      // 3. Repository connection gating for codebase search & /overview
+      // 2. Repository connection gating for codebase search & /overview
       const isOverview = parsed.kind === 'overview';
       const effectiveQuery = parsed.kind === 'search' ? parsed.query : trimmed;
       const isAllReposQuery =
@@ -549,15 +655,21 @@ export function useReActAgent(
           currentLLM: webLLMRef.current,
           activeNemoIR: nemoIRRef.current,
           simulator: simulatorRef.current,
-          fallbackStorage: inlineFallbackStorageRef.current,
           startTime,
           getCurrentStatus: () => statusRef.current,
-          isCancelled: () => isCancelledRef.current,
+          isCancelled: isRunStale,
           onAbortController: (ac) => {
-            runAbortControllerRef.current = ac;
+            if (runIdRef.current === runId) {
+              runAbortControllerRef.current = ac;
+            }
           },
-          onStatus: commitStatus,
+          onStatus: (nextStatus) => {
+            if (runIdRef.current === runId) {
+              commitStatus(nextStatus);
+            }
+          },
           onChunksResolved: (chunks) => {
+            if (runIdRef.current !== runId) return;
             rememberChunks(chunks);
             activeChunksRef.current = chunks;
             setActiveChunksState(chunks);
@@ -571,27 +683,36 @@ export function useReActAgent(
             });
           },
           onRememberChunks: rememberChunks,
-          onStreamTokens: flushStreamingTokens,
+          onStreamTokens: (accumulated, force) => {
+            if (runIdRef.current === runId) {
+              flushStreamingTokens(accumulated, force);
+            }
+          },
           onWorkflowEvents: (events, nextTimeline) => {
+            if (runIdRef.current !== runId) return;
             workflowEventsRef.current = events;
             timelineRef.current = nextTimeline;
             setWorkflowEvents(events);
             setTimeline(nextTimeline);
           },
           onTraceBytes: (bytes) => {
+            if (runIdRef.current !== runId) return;
             traceBytesRef.current = bytes;
             setTraceBytes(bytes);
           },
           onInlineTraceBytes: (bytes) => {
+            if (runIdRef.current !== runId) return;
             inlineTraceBytesRef.current = bytes;
           },
           getInlineTraceBytes: () => inlineTraceBytesRef.current,
           getTimelineSnapshot: () => timelineRef.current,
         });
 
+        if (runIdRef.current !== runId) return;
         appendMessage(assistantMessage);
         commitStatus(completeStatus);
       } catch (err: any) {
+        if (runIdRef.current !== runId) return;
         const isCancelled =
           isCancelledRef.current ||
           err?.name === 'AbortError' ||
@@ -652,25 +773,65 @@ export function useReActAgent(
 
   const explainMessage = useCallback(
     async (messageId: string) => {
+      if (runAbortControllerRef.current || explainingMessageIdRef.current) {
+        runAbortControllerRef.current?.abort();
+        runAbortControllerRef.current = null;
+        try {
+          webLLMRef.current?.interrupt?.();
+        } catch {
+          // ignore
+        }
+      }
+      const runId = ++runIdRef.current;
       isCancelledRef.current = false;
       await runInPlaceExplanation({
         messageId,
         messages: messagesRef.current,
         currentLLM: webLLMRef.current,
         activeRepo: activeRepoRef.current,
-        currentStatus: statusRef.current,
-        isCancelled: () => isCancelledRef.current,
+        getCurrentStatus: () => statusRef.current,
+        isCancelled: () => isCancelledRef.current || runIdRef.current !== runId,
+        onAbortController: (ac) => {
+          if (runIdRef.current === runId) {
+            runAbortControllerRef.current = ac;
+          }
+        },
         onStartExplaining: (id) => {
+          if (runIdRef.current !== runId) return;
           explainingMessageIdRef.current = id;
           setExplainingMessageId(id);
         },
         onFinishExplaining: () => {
+          if (runIdRef.current !== runId) return;
           explainingMessageIdRef.current = null;
           setExplainingMessageId(null);
         },
-        onStatus: commitStatus,
-        onStreamTokens: flushStreamingTokens,
+        onStatus: (nextStatus) => {
+          if (runIdRef.current === runId) {
+            commitStatus(nextStatus);
+          }
+        },
+        onStreamTokens: (accumulated, force) => {
+          if (runIdRef.current === runId) {
+            flushStreamingTokens(accumulated, force);
+          }
+        },
+        onWorkflowEvents: (events, nextTimeline) => {
+          if (runIdRef.current !== runId) return;
+          workflowEventsRef.current = events;
+          timelineRef.current = nextTimeline;
+          setWorkflowEvents(events);
+          setTimeline(nextTimeline);
+        },
+        onTraceBytes: (bytes) => {
+          if (runIdRef.current !== runId) return;
+          inlineTraceBytesRef.current = bytes;
+          traceBytesRef.current = bytes;
+          setTraceBytes(bytes);
+        },
         onUpdateMessage: (id, updater) => {
+          if (runIdRef.current !== runId) return;
+          userMutatedCurrentScopeRef.current = true;
           const next = messagesRef.current.map((m) => (m.id === id ? updater(m) : m));
           messagesRef.current = next;
           setMessages(next);

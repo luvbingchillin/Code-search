@@ -1,5 +1,7 @@
 import React from 'react';
 import { useWebLLM } from './hooks/useWebLLM';
+import { useExternalLLM } from './hooks/useExternalLLM';
+import { useResearchNotes } from './hooks/useResearchNotes';
 import { useNemoIR } from './hooks/useNemoIR';
 import { useReActAgent } from './hooks/useReActAgent';
 import { useTheme } from './hooks/useTheme';
@@ -8,13 +10,17 @@ import { StudioShell } from './components/studio/StudioShell';
 import { ResearchFeed } from './components/studio/ResearchFeed';
 import { ResearchComposer, ResearchComposerSubmitOptions } from './components/studio/ResearchComposer';
 import { EvidenceInspector, invalidateStrataGraphCache } from './components/studio/EvidenceInspector';
-import { ConnectRepoModal } from './components/repo/ConnectRepoModal';
-import { ModelManagerModal } from './components/model/ModelManagerModal';
-
+const LazyConnectRepoModal = React.lazy(() =>
+  import('./components/repo/ConnectRepoModal').then((mod) => ({ default: mod.ConnectRepoModal }))
+);
+const LazyModelManagerModal = React.lazy(() =>
+  import('./components/model/ModelManagerModal').then((mod) => ({ default: mod.ModelManagerModal }))
+);
 const LazyTraceAuditModal = React.lazy(() =>
   import('./components/studio/TraceAuditModal').then((mod) => ({ default: mod.TraceAuditModal }))
 );
 import {
+  ChatMessage,
   FileSymbolNode,
   InspectorMode,
   RepoGroup,
@@ -31,6 +37,16 @@ import {
   loadRepoGroups,
   saveRepoGroups,
 } from './utils/repoGroups';
+import {
+  loadWorkspacePrefs,
+  purgeRepoPrefs,
+  recordRecentQuery,
+  saveWorkspacePrefs,
+} from './utils/workspacePrefs';
+import {
+  buildConversationScopeKey,
+  deletePersistedConversation,
+} from './services/conversationStore';
 
 export const LAST_REPO_STORAGE_KEY = 'codeseek_last_repo_id';
 
@@ -62,6 +78,10 @@ export const App: React.FC<AppProps> = ({
   } | null>(null);
   const { theme, toggleTheme } = useTheme();
   const webLLM = useWebLLM({ autoInit: autoInitWebLLM });
+  const externalLLM = useExternalLLM();
+  const activeLLM = externalLLM.isActive ? externalLLM.asWebLLMInterface : webLLM;
+  const notesScopeId = activeGroup ? `group:${activeGroup.id}` : activeRepo?.id;
+  const researchNotes = useResearchNotes(notesScopeId);
 
   React.useEffect(() => {
     const scopeId =
@@ -85,7 +105,7 @@ export const App: React.FC<AppProps> = ({
     ((repoId: string, options?: { silent?: boolean }) => Promise<void>) | undefined
   >(undefined);
   const agent = useReActAgent({
-    webLLM,
+    webLLM: activeLLM,
     nemoIR,
     activeRepoPath: activeGroup ? undefined : activeRepo?.path,
     activeRepo,
@@ -95,21 +115,51 @@ export const App: React.FC<AppProps> = ({
 
   const agentRef = React.useRef(agent);
   agentRef.current = agent;
-  const webLLMRef = React.useRef(webLLM);
-  webLLMRef.current = webLLM;
+  const webLLMRef = React.useRef(activeLLM);
+  webLLMRef.current = activeLLM;
   const nemoIRRef = React.useRef(nemoIR);
   nemoIRRef.current = nemoIR;
+  const activeRepoRef = React.useRef(activeRepo);
+  activeRepoRef.current = activeRepo;
+  const activeGroupRef = React.useRef(activeGroup);
+  activeGroupRef.current = activeGroup;
+  const repoSelectSeqRef = React.useRef<number>(0);
+  const chunkSelectSeqRef = React.useRef<number>(0);
 
   const [inspectorMode, setInspectorMode] = React.useState<InspectorMode>('closed');
+  const inspectorModeRef = React.useRef<InspectorMode>(inspectorMode);
+  inspectorModeRef.current = inspectorMode;
   const [codeFocusNonce, setCodeFocusNonce] = React.useState<number>(0);
   const lastActiveCodeTabRef = React.useRef<Exclude<InspectorMode, 'closed'> | null>(null);
   const [isInspectorExpanded, setIsInspectorExpanded] = React.useState<boolean>(false);
-  const [isExpandedFilesPinned, setIsExpandedFilesPinned] = React.useState<boolean>(true);
+  const initialPrefs = React.useMemo(() => loadWorkspacePrefs(), []);
+  const [isExpandedFilesPinned, setIsExpandedFilesPinned] = React.useState<boolean>(
+    initialPrefs.expandedFilesPinned
+  );
   const [isTraceOpen, setIsTraceOpen] = React.useState<boolean>(false);
   const [activeTraceSnapshot, setActiveTraceSnapshot] = React.useState<TurnTraceSnapshot | null>(null);
-  const [composerMode, setComposerMode] = React.useState<'search' | 'chat'>('search');
-  const [composerSearchMode, setComposerSearchMode] = React.useState<SearchMatcherMode>('hybrid');
+  const [mapHighlightOverride, setMapHighlightOverride] = React.useState<string[] | null>(null);
+  const [composerSearchMode, setComposerSearchMode] = React.useState<SearchMatcherMode>(
+    initialPrefs.searchMode
+  );
   const [composerScopeMode, setComposerScopeMode] = React.useState<SearchScopeMode>('active');
+  const activeHistoryKey = React.useMemo(
+    () => buildConversationScopeKey(activeRepo?.id, activeGroup?.id) ?? '__workspace__',
+    [activeRepo?.id, activeGroup?.id]
+  );
+  const [recentQueries, setRecentQueries] = React.useState<string[]>(
+    () => initialPrefs.recentQueriesByRepo[activeHistoryKey] ?? []
+  );
+
+  React.useEffect(() => {
+    const prefs = loadWorkspacePrefs();
+    setRecentQueries(prefs.recentQueriesByRepo[activeHistoryKey] ?? []);
+  }, [activeHistoryKey]);
+
+  const handleChangeComposerSearchMode = React.useCallback((next: SearchMatcherMode) => {
+    setComposerSearchMode(next);
+    saveWorkspacePrefs({ searchMode: next });
+  }, []);
   const [repoSwitchNonce, setRepoSwitchNonce] = React.useState<number>(0);
   const [reconnectNonce, setReconnectNonce] = React.useState<number>(0);
   const [connectModalInitialTab, setConnectModalInitialTab] = React.useState<
@@ -171,12 +221,64 @@ export const App: React.FC<AppProps> = ({
 
   const handleSubmitQuery = React.useCallback(
     (query: string, options?: ResearchComposerSubmitOptions) => {
+      setMapHighlightOverride(null);
+      const trimmed = query.trim();
+      if (trimmed) {
+        setRecentQueries(recordRecentQuery(activeHistoryKey, trimmed));
+      }
       void agentRef.current.submitQuery(query, {
         searchMode: options?.searchMode ?? composerSearchMode,
         scopeMode: options?.scopeMode ?? composerScopeMode,
       });
     },
-    [composerSearchMode, composerScopeMode]
+    [activeHistoryKey, composerSearchMode, composerScopeMode]
+  );
+
+  const handleShowOnMap = React.useCallback((chunkIds: string[]) => {
+    setMapHighlightOverride([...chunkIds]);
+    lastActiveCodeTabRef.current = 'strata';
+    setInspectorMode('strata');
+    setIsInspectorExpanded(false);
+    setCodeFocusNonce((n) => n + 1);
+  }, []);
+
+  const handlePinAnswer = React.useCallback(
+    (msg: ChatMessage, queryText?: string) => {
+      const currentAgent = agentRef.current;
+      const resolvedQuery =
+        queryText?.trim() ||
+        (() => {
+          const idx = currentAgent.messages.findIndex((m) => m.id === msg.id);
+          for (let i = idx - 1; i >= 0; i--) {
+            if (currentAgent.messages[i].role === 'user') {
+              return currentAgent.messages[i].content.replace(/^\/(?:search|ask)\s+/i, '').trim();
+            }
+          }
+          return 'Research Finding';
+        })();
+      const citedSymbols = (msg.citedChunks ?? []).map((cid) => {
+        const chunk =
+          currentAgent.chunkCacheById?.[cid] ??
+          currentAgent.activeChunks.find((c) => c.id === cid) ??
+          msg.searchHits?.find((h) => h.id === cid);
+        return {
+          id: cid,
+          identifier: chunk?.identifier || (cid.includes(':') ? cid.split(':')[1] : cid),
+          filePath: chunk?.filePath,
+          startLine: chunk?.startLine,
+          endLine: chunk?.endLine,
+        };
+      });
+      researchNotes.togglePinNote({
+        sourceId: msg.id,
+        kind: 'answer',
+        title: resolvedQuery,
+        query: resolvedQuery,
+        summary: msg.content,
+        citedSymbols,
+      });
+    },
+    [researchNotes]
   );
 
   const handleLoadWebLLM = React.useCallback(() => {
@@ -184,11 +286,16 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   const handleDisconnectRepo = React.useCallback(() => {
+    repoSelectSeqRef.current += 1;
+    chunkSelectSeqRef.current += 1;
     setActiveRepo(null);
     setActiveGroup(null);
     setTargetLineRequest(null);
     setStrataFocusRequest(null);
+    setMapHighlightOverride(null);
     setRepoSwitchNonce((n) => n + 1);
+    setInspectorMode('closed');
+    setIsInspectorExpanded(false);
     lastActiveCodeTabRef.current = null;
     agentRef.current.setActiveChunks?.([]);
     agentRef.current.resetRepoContext?.();
@@ -204,6 +311,8 @@ export const App: React.FC<AppProps> = ({
 
   const handleSelectRepo = React.useCallback(
     async (repo: RepositoryItem, options?: { silent?: boolean; keepGroup?: boolean }) => {
+      const seq = ++repoSelectSeqRef.current;
+      chunkSelectSeqRef.current += 1;
       if (!options?.keepGroup) {
         setActiveGroup(null);
         try {
@@ -217,7 +326,14 @@ export const App: React.FC<AppProps> = ({
       setActiveRepo(repo);
       setTargetLineRequest(null);
       setStrataFocusRequest(null);
+      setMapHighlightOverride(null);
       setRepoSwitchNonce((n) => n + 1);
+      // On desktop split viewports, open the 2D Map immediately on repo connect
+      const isDesktopViewport = typeof window === 'undefined' || window.innerWidth >= 768;
+      if (isDesktopViewport && inspectorModeRef.current === 'closed') {
+        lastActiveCodeTabRef.current = 'strata';
+        setInspectorMode('strata');
+      }
       agentRef.current.resetRepoContext?.();
       if (!options?.silent) {
         try {
@@ -231,21 +347,12 @@ export const App: React.FC<AppProps> = ({
       setHealthRefreshTrigger((prev) => prev + 1);
       try {
         const chunks = await apiClient.getRepoChunks(repo.id, 5);
+        if (repoSelectSeqRef.current !== seq) return;
         const loadedChunks = Array.isArray(chunks) ? chunks : [];
         // Unconditionally replace activeChunks so stale chunks from a previous repo never linger
         agentRef.current.setActiveChunks?.(loadedChunks);
-
-        const hasPriorConversation = agentRef.current.messages.some((m) => m.role === 'user');
-        if (!options?.silent && hasPriorConversation && agentRef.current.addMessage) {
-          agentRef.current.addMessage({
-            id: `repo-switch-${Date.now()}`,
-            role: 'system',
-            content: `Switched to **${repo.name}** (${loadedChunks.length} definitions loaded)`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            synthesisMode: 'system',
-          });
-        }
       } catch (err) {
+        if (repoSelectSeqRef.current !== seq) return;
         console.error('Failed to load repo chunks:', err);
         agentRef.current.setActiveChunks?.([]);
       }
@@ -285,32 +392,49 @@ export const App: React.FC<AppProps> = ({
   const handleDeleteRepo = React.useCallback(async (repoId: string) => {
     await apiClient.deleteRepository(repoId);
     invalidateStrataGraphCache(repoId);
+    researchNotes.purgeRepoNotes(repoId);
+    purgeRepoPrefs(repoId);
+    void deletePersistedConversation(`repo:${repoId}`);
     setHealthRefreshTrigger((prev) => prev + 1);
 
     setRepoGroups((prev) => {
+      const removedGroupIds: string[] = [];
       const pruned = prev
         .map((g) => ({ ...g, repoIds: g.repoIds.filter((id) => id !== repoId) }))
-        .filter((g) => g.repoIds.length >= 2);
+        .filter((g) => {
+          if (g.repoIds.length < 2) {
+            removedGroupIds.push(g.id);
+            return false;
+          }
+          return true;
+        });
+      for (const gid of removedGroupIds) {
+        researchNotes.purgeRepoNotes(`group:${gid}`);
+        purgeRepoPrefs(`group:${gid}`);
+        void deletePersistedConversation(`group:${gid}`);
+      }
       saveRepoGroups(pruned);
       return pruned;
     });
 
-    setActiveGroup((current) => {
-      if (!current || !current.repoIds.includes(repoId)) return current;
-      const remaining = current.repoIds.filter((id) => id !== repoId);
+    const currentGroup = activeGroupRef.current;
+    if (currentGroup && currentGroup.repoIds.includes(repoId)) {
+      const remaining = currentGroup.repoIds.filter((id) => id !== repoId);
       if (remaining.length < 2) {
         try {
           window.localStorage?.removeItem(LAST_GROUP_STORAGE_KEY);
         } catch {
           // ignore
         }
-        return null;
+        setActiveGroup(null);
+      } else {
+        setActiveGroup({ ...currentGroup, repoIds: remaining });
       }
-      return { ...current, repoIds: remaining };
-    });
+    }
 
-    setActiveRepo((current) => {
-      if (current?.id !== repoId) return current;
+    if (activeRepoRef.current?.id === repoId) {
+      repoSelectSeqRef.current += 1;
+      chunkSelectSeqRef.current += 1;
       try {
         window.localStorage?.removeItem(LAST_REPO_STORAGE_KEY);
       } catch {
@@ -319,8 +443,8 @@ export const App: React.FC<AppProps> = ({
       agentRef.current.setActiveChunks?.([]);
       agentRef.current.resetRepoContext?.();
       setRepoSwitchNonce((n) => n + 1);
-      return null;
-    });
+      setActiveRepo(null);
+    }
   }, []);
 
   const handleExitGroup = React.useCallback(() => {
@@ -345,24 +469,24 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   const handleDeleteGroup = React.useCallback((groupId: string) => {
+    researchNotes.purgeRepoNotes(`group:${groupId}`);
+    purgeRepoPrefs(`group:${groupId}`);
+    void deletePersistedConversation(`group:${groupId}`);
     setRepoGroups((prev) => {
       const next = prev.filter((g) => g.id !== groupId);
       saveRepoGroups(next);
       return next;
     });
-    setActiveGroup((current) => {
-      if (current?.id === groupId) {
-        try {
-          if (typeof window !== 'undefined' && window.localStorage) {
-            window.localStorage.removeItem(LAST_GROUP_STORAGE_KEY);
-          }
-        } catch {
-          // Ignore storage restrictions
+    if (activeGroupRef.current?.id === groupId) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem(LAST_GROUP_STORAGE_KEY);
         }
-        return null;
+      } catch {
+        // Ignore storage restrictions
       }
-      return current;
-    });
+      setActiveGroup(null);
+    }
   }, []);
 
   const handleSelectGroup = React.useCallback(
@@ -381,16 +505,6 @@ export const App: React.FC<AppProps> = ({
           keepGroup: true,
           allowFallback: false,
         }).catch(() => {});
-      }
-      const hasPriorConversation = agentRef.current.messages.some((m) => m.role === 'user');
-      if (!options?.silent && hasPriorConversation && agentRef.current.addMessage) {
-        agentRef.current.addMessage({
-          id: `repo-switch-group-${Date.now()}`,
-          role: 'system',
-          content: `Switched to group **${group.name}** (${group.repoIds.length} repositories)`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          synthesisMode: 'system',
-        });
       }
     },
     [handleConnectRepoById]
@@ -438,6 +552,7 @@ export const App: React.FC<AppProps> = ({
 
   const handleSelectChunk = React.useCallback(
     async (chunkId: string, lineNumber?: number) => {
+      const seq = ++chunkSelectSeqRef.current;
       const currentAgent = agentRef.current;
       setCodeFocusNonce((n) => n + 1);
       if (lineNumber !== undefined) {
@@ -449,11 +564,13 @@ export const App: React.FC<AppProps> = ({
           nonce: (prev?.nonce ?? 0) + 1,
         }));
       } else {
-        setInspectorMode((prev) => {
-          const next = prev === 'closed' || prev === 'files' ? 'source' : prev;
-          lastActiveCodeTabRef.current = next;
-          return next;
-        });
+        const currentMode = inspectorModeRef.current;
+        const nextMode: Exclude<InspectorMode, 'closed'> =
+          currentMode === 'closed' || currentMode === 'files' ? 'source' : currentMode;
+        lastActiveCodeTabRef.current = nextMode;
+        if (nextMode !== currentMode) {
+          setInspectorMode(nextMode);
+        }
       }
 
       // 1. Direct match in activeChunks
@@ -467,7 +584,9 @@ export const App: React.FC<AppProps> = ({
       // 1b. Historical session chunk cache (earlier turns in the same session)
       const cachedHistorical = currentAgent.chunkCacheById?.[chunkId];
       if (cachedHistorical) {
-        currentAgent.setActiveChunks?.([...currentAgent.activeChunks, cachedHistorical]);
+        if (!currentAgent.activeChunks.some((c) => c.id === cachedHistorical.id)) {
+          currentAgent.setActiveChunks?.([...currentAgent.activeChunks, cachedHistorical]);
+        }
         currentAgent.setSelectedChunkId(cachedHistorical.id);
         triggerStrataFocus(cachedHistorical.id);
         return;
@@ -476,9 +595,13 @@ export const App: React.FC<AppProps> = ({
       // 2. Hydrate from backend if it's a historical citation or external identifier
       try {
         const chunk = await apiClient.getChunkById(chunkId);
+        if (chunkSelectSeqRef.current !== seq) return;
         if (chunk) {
           const latestAgent = agentRef.current;
-          if (latestAgent.setActiveChunks) {
+          if (
+            latestAgent.setActiveChunks &&
+            !latestAgent.activeChunks.some((c) => c.id === chunk.id)
+          ) {
             latestAgent.setActiveChunks([...latestAgent.activeChunks, chunk]);
           }
           latestAgent.setSelectedChunkId(chunk.id);
@@ -493,10 +616,12 @@ export const App: React.FC<AppProps> = ({
           return;
         }
       } catch {
+        if (chunkSelectSeqRef.current !== seq) return;
         const parts = chunkId.split(':');
         const ident = parts.length > 1 ? parts[1] : chunkId;
         try {
           const resp = await apiClient.lookupEntity(ident);
+          if (chunkSelectSeqRef.current !== seq) return;
           if (resp?.chunks && resp.chunks.length > 0) {
             const newChunk = resp.chunks[0];
             const latestAgent = agentRef.current;
@@ -512,6 +637,7 @@ export const App: React.FC<AppProps> = ({
         }
       }
 
+      if (chunkSelectSeqRef.current !== seq) return;
       // Fallback
       agentRef.current.setSelectedChunkId(chunkId);
       triggerStrataFocus(chunkId);
@@ -520,30 +646,28 @@ export const App: React.FC<AppProps> = ({
   );
 
   const handleToggleCodePanel = React.useCallback(() => {
-    setInspectorMode((prev) => {
-      if (prev !== 'closed') {
-        setIsInspectorExpanded(false);
-        return 'closed';
-      }
-      const hasSelectedSymbol = Boolean(
-        agentRef.current.selectedChunkId || agentRef.current.activeChunks.length > 0
-      );
-      const nextMode: Exclude<InspectorMode, 'closed'> =
-        lastActiveCodeTabRef.current ?? (hasSelectedSymbol ? 'source' : 'files');
-      lastActiveCodeTabRef.current = nextMode;
-      return nextMode;
-    });
+    if (inspectorModeRef.current !== 'closed') {
+      setIsInspectorExpanded(false);
+      setInspectorMode('closed');
+      return;
+    }
+    const hasSelectedSymbol = Boolean(
+      agentRef.current.selectedChunkId || agentRef.current.activeChunks.length > 0
+    );
+    const nextMode: Exclude<InspectorMode, 'closed'> =
+      lastActiveCodeTabRef.current ?? (hasSelectedSymbol ? 'source' : 'files');
+    lastActiveCodeTabRef.current = nextMode;
+    setInspectorMode(nextMode);
   }, []);
 
   const handleSelectInspectorMode = React.useCallback((mode: Exclude<InspectorMode, 'closed'>) => {
-    setInspectorMode((prev) => {
-      if (prev === mode) {
-        setIsInspectorExpanded(false);
-        return 'closed';
-      }
-      lastActiveCodeTabRef.current = mode;
-      return mode;
-    });
+    if (inspectorModeRef.current === mode) {
+      setIsInspectorExpanded(false);
+      setInspectorMode('closed');
+      return;
+    }
+    lastActiveCodeTabRef.current = mode;
+    setInspectorMode(mode);
   }, []);
 
   const handleCloseInspector = React.useCallback(() => {
@@ -556,11 +680,16 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   const handleToggleExpandedFiles = React.useCallback(() => {
-    setIsExpandedFilesPinned((prev) => !prev);
+    setIsExpandedFilesPinned((prev) => {
+      const next = !prev;
+      saveWorkspacePrefs({ expandedFilesPinned: next });
+      return next;
+    });
   }, []);
 
   const handleSelectTreeSymbol = React.useCallback(
     async (symbol: FileSymbolNode) => {
+      const seq = ++chunkSelectSeqRef.current;
       const currentAgent = agentRef.current;
       lastActiveCodeTabRef.current = 'source';
       setInspectorMode('source');
@@ -576,6 +705,7 @@ export const App: React.FC<AppProps> = ({
 
       try {
         const chunk = await apiClient.getChunkById(symbol.id);
+        if (chunkSelectSeqRef.current !== seq) return;
         if (chunk) {
           const latestAgent = agentRef.current;
           if (latestAgent.setActiveChunks && !latestAgent.activeChunks.some((c) => c.id === chunk.id)) {
@@ -586,11 +716,13 @@ export const App: React.FC<AppProps> = ({
           return;
         }
       } catch {
+        if (chunkSelectSeqRef.current !== seq) return;
         // Fallback to symbol identifier lookup below
       }
 
       try {
         const resp = await apiClient.lookupEntity(symbol.identifier);
+        if (chunkSelectSeqRef.current !== seq) return;
         if (resp?.chunks && resp.chunks.length > 0) {
           const target = resp.chunks.find((c) => c.id === symbol.id) ?? resp.chunks[0];
           const latestAgent = agentRef.current;
@@ -685,16 +817,18 @@ export const App: React.FC<AppProps> = ({
     [handleSelectTreeSymbol]
   );
 
-  const handleSelectChunkDirect = React.useCallback(
-    (chunkId: string) => {
-      void handleSelectChunk(chunkId);
+  const handleSelectCitationChunk = React.useCallback(
+    (chunkId: string, lineNumber?: number) => {
+      lastActiveCodeTabRef.current = 'source';
+      setInspectorMode('source');
+      void handleSelectChunk(chunkId, lineNumber);
     },
     [handleSelectChunk]
   );
 
-  const handleSelectChunkLine = React.useCallback(
-    (chunkId: string, lineNumber?: number) => {
-      void handleSelectChunk(chunkId, lineNumber);
+  const handleSelectChunkDirect = React.useCallback(
+    (chunkId: string) => {
+      void handleSelectChunk(chunkId);
     },
     [handleSelectChunk]
   );
@@ -712,9 +846,12 @@ export const App: React.FC<AppProps> = ({
     []
   );
 
-  // Scope 3D Strata highlights to the most recent assistant message with citations
-  // after the last repo switch so switching repos never highlights stale nodes.
+  // Scope Code Map highlights to explicit "Show on Map" selection or the most recent
+  // assistant message with citations after the last repo switch.
   const citedChunkIds = React.useMemo(() => {
+    if (mapHighlightOverride && mapHighlightOverride.length > 0) {
+      return mapHighlightOverride;
+    }
     for (let i = agent.messages.length - 1; i >= 0; i--) {
       const msg = agent.messages[i];
       if (msg.role === 'system' && msg.id.startsWith('repo-switch-')) {
@@ -725,11 +862,14 @@ export const App: React.FC<AppProps> = ({
       }
     }
     return [];
-  }, [agent.messages]);
+  }, [agent.messages, mapHighlightOverride]);
 
   const selectedModelLabel = React.useMemo(
-    () => getSlmShortLabel(webLLM.currentModel),
-    [webLLM.currentModel]
+    () =>
+      externalLLM.isActive
+        ? externalLLM.providerBadgeLabel
+        : getSlmShortLabel(webLLM.currentModel),
+    [externalLLM.isActive, externalLLM.providerBadgeLabel, webLLM.currentModel]
   );
 
   const traceAvailable =
@@ -754,7 +894,11 @@ export const App: React.FC<AppProps> = ({
       } else if (isCtrlOrMeta && e.key === '\\') {
         e.preventDefault();
         if (inspectorMode === 'source' && isInspectorExpanded) {
-          setIsExpandedFilesPinned((prev) => !prev);
+          setIsExpandedFilesPinned((prev) => {
+            const next = !prev;
+            saveWorkspacePrefs({ expandedFilesPinned: next });
+            return next;
+          });
         } else {
           setInspectorMode((prev) => {
             if (prev === 'files') {
@@ -770,8 +914,12 @@ export const App: React.FC<AppProps> = ({
         handleToggleCodePanel();
       } else if (
         e.key === '/' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
         document.activeElement?.tagName !== 'TEXTAREA' &&
-        document.activeElement?.tagName !== 'INPUT'
+        document.activeElement?.tagName !== 'INPUT' &&
+        !(document.activeElement as HTMLElement | null)?.isContentEditable
       ) {
         e.preventDefault();
         if (isInspectorExpanded) setIsInspectorExpanded(false);
@@ -812,7 +960,7 @@ export const App: React.FC<AppProps> = ({
   return (
     <div className="h-dvh w-full flex flex-col bg-canvas text-ink overflow-hidden select-text font-sans">
       <StudioTopbar
-        webLLM={webLLM}
+        webLLM={activeLLM}
         nemoIR={nemoIR}
         agentStatus={agent.agentStatus}
         activeRepo={activeRepo}
@@ -820,6 +968,7 @@ export const App: React.FC<AppProps> = ({
         healthRefreshTrigger={healthRefreshTrigger}
         onBackendHealthChange={handleBackendHealthChange}
         inspectorMode={inspectorMode}
+        pinnedNotesCount={researchNotes.notes.length}
         onToggleCodePanel={handleToggleCodePanel}
         onSelectInspectorMode={handleSelectInspectorMode}
         hasConversation={hasConversation}
@@ -827,6 +976,8 @@ export const App: React.FC<AppProps> = ({
         onOpenConnectRepo={handleOpenConnectRepo}
         onOpenModelManager={handleOpenModelManager}
         onQuickLoadWebLLM={handleLoadWebLLM}
+        externalNeedsApiKey={externalLLM.needsApiKey}
+        externalProviderLabel={externalLLM.providerBadgeLabel}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -905,13 +1056,13 @@ export const App: React.FC<AppProps> = ({
               explainingMessageId={agent.explainingMessageId}
               activeRepo={activeRepo}
               activeGroup={activeGroup}
-              webLLMStatus={webLLM.status}
-              webLLMProgress={webLLM.progress}
-              isWebGPUSupported={webLLM.isWebGPUSupported}
+              webLLMStatus={activeLLM.status}
+              webLLMProgress={activeLLM.progress}
+              isWebGPUSupported={activeLLM.isWebGPUSupported}
               selectedModelLabel={selectedModelLabel}
               traceAvailable={traceAvailable}
-              onSelectChunk={handleSelectChunkDirect}
-              onSelectChunkLine={handleSelectChunkLine}
+              onSelectChunk={handleSelectCitationChunk}
+              onSelectChunkLine={handleSelectCitationChunk}
               onSelectPrompt={handleSubmitQuery}
               onExplainMessage={agent.explainMessage}
               onCancel={agent.cancelQuery}
@@ -919,7 +1070,11 @@ export const App: React.FC<AppProps> = ({
               onDisconnectRepo={handleDisconnectRepo}
               onOpenFiles={handleOpenFiles}
               onOpenAtlas={handleOpenAtlas}
+              onShowOnMap={handleShowOnMap}
+              pinnedSourceIds={researchNotes.pinnedSourceIds}
+              onPinAnswer={handlePinAnswer}
               onLoadWebLLM={handleLoadWebLLM}
+              onOpenModelManager={handleOpenModelManager}
               onOpenTraceAudit={handleOpenTraceAudit}
             />
             <ResearchComposer
@@ -930,16 +1085,15 @@ export const App: React.FC<AppProps> = ({
               activeGroup={activeGroup}
               onOpenRepoGroups={handleOpenRepoGroups}
               hasActiveRepo={Boolean(activeRepo || activeGroup)}
-              webLLMStatus={webLLM.status}
+              webLLMStatus={activeLLM.status}
               selectedModelLabel={selectedModelLabel}
-              webLLMProgress={webLLM.progress}
+              webLLMProgress={activeLLM.progress}
               onLoadWebLLM={handleLoadWebLLM}
-              activeMode={composerMode}
-              onModeChange={setComposerMode}
               searchMode={composerSearchMode}
-              onSearchModeChange={setComposerSearchMode}
+              onSearchModeChange={handleChangeComposerSearchMode}
               scopeMode={composerScopeMode}
               onScopeModeChange={setComposerScopeMode}
+              recentQueries={recentQueries}
             />
           </div>
         }
@@ -971,6 +1125,7 @@ export const App: React.FC<AppProps> = ({
               targetLineRequest={targetLineRequest}
               repoSwitchNonce={repoSwitchNonce}
               reconnectNonce={reconnectNonce}
+              researchNotes={researchNotes}
             />
           ) : null
         }
@@ -978,31 +1133,36 @@ export const App: React.FC<AppProps> = ({
 
       {/* Codebase Repository Hub Modal */}
       {isConnectRepoOpen && (
-        <ConnectRepoModal
-          isOpen={isConnectRepoOpen}
-          onClose={handleCloseConnectRepo}
-          initialTab={connectModalInitialTab}
-          activeRepoId={activeRepo?.id}
-          onSelectRepo={handleSelectRepo}
-          onDisconnectRepo={handleDisconnectRepo}
-          onDeleteRepo={handleDeleteRepo}
-          onIndexed={handleRepoIndexed}
-          groups={repoGroups}
-          activeGroupId={activeGroup?.id ?? null}
-          onCreateGroup={handleCreateGroup}
-          onDeleteGroup={handleDeleteGroup}
-          onSelectGroup={handleSelectGroup}
-          onExitGroup={handleExitGroup}
-        />
+        <React.Suspense fallback={null}>
+          <LazyConnectRepoModal
+            isOpen={isConnectRepoOpen}
+            onClose={handleCloseConnectRepo}
+            initialTab={connectModalInitialTab}
+            activeRepoId={activeRepo?.id}
+            onSelectRepo={handleSelectRepo}
+            onDisconnectRepo={handleDisconnectRepo}
+            onDeleteRepo={handleDeleteRepo}
+            onIndexed={handleRepoIndexed}
+            groups={repoGroups}
+            activeGroupId={activeGroup?.id ?? null}
+            onCreateGroup={handleCreateGroup}
+            onDeleteGroup={handleDeleteGroup}
+            onSelectGroup={handleSelectGroup}
+            onExitGroup={handleExitGroup}
+          />
+        </React.Suspense>
       )}
 
-      {/* Edge SLM Model Manager Modal */}
+      {/* Edge SLM & External Provider Model Manager Modal */}
       {isModelManagerOpen && (
-        <ModelManagerModal
-          isOpen={isModelManagerOpen}
-          onClose={handleCloseModelManager}
-          webLLM={webLLM}
-        />
+        <React.Suspense fallback={null}>
+          <LazyModelManagerModal
+            isOpen={isModelManagerOpen}
+            onClose={handleCloseModelManager}
+            webLLM={webLLM}
+            externalLLM={externalLLM}
+          />
+        </React.Suspense>
       )}
 
       {/* Workflow Trace & Audit Modal */}

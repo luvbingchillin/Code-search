@@ -163,7 +163,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
 
   // Add / Index Form State
   const [addSourceMode, setAddSourceMode] = useState<'local' | 'github'>('local');
-  const [repoPath, setRepoPath] = useState<string>('fixtures/requests');
+  const [repoPath, setRepoPath] = useState<string>('');
   const [githubUrl, setGithubUrl] = useState<string>('');
   const [githubBranch, setGithubBranch] = useState<string>('');
   // Live GitHub API discovery & upstream sync state
@@ -1108,8 +1108,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                         <button
                           type="button"
                           data-testid={`open-repo-btn-${repo.id}`}
+                          disabled={isIndexing}
                           onClick={() => handleOpenRepo(repo)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer emil-press ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed emil-press ${
                             isActive
                               ? 'bg-panel hover:bg-elevated text-accent border border-accent-border'
                               : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid'
@@ -1143,11 +1144,12 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                     <button
                       type="button"
                       data-testid="exit-group-btn"
+                      disabled={isIndexing}
                       onClick={() => {
                         onExitGroup();
                         onClose();
                       }}
-                      className="px-2.5 py-1 rounded-md bg-panel hover:bg-elevated border border-subtle text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer transition-colors"
+                      className="px-2.5 py-1 rounded-md bg-panel hover:bg-elevated border border-subtle text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                     >
                       Exit Active Group
                     </button>
@@ -1219,8 +1221,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                           <button
                             type="button"
                             data-testid={`open-group-btn-${group.id}`}
+                            disabled={isIndexing}
                             onClick={() => handleOpenGroup(group)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer emil-press ${
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed emil-press ${
                               isGroupActive
                                 ? 'bg-panel hover:bg-elevated text-accent border border-accent-border'
                                 : 'bg-accent-solid hover:bg-accent-solid-hover text-on-solid'
@@ -1689,6 +1692,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                       <span>Browse Folder...</span>
                     </button>
                   </div>
+                  <p className="text-[11px] text-ink-muted">
+                    Paste a local path for unlimited repo size, or use <span className="text-ink-secondary">Browse Folder</span> to upload up to 500 files (≤ 512 KB each).
+                  </p>
 
                   <div className="flex items-center gap-2">
                     <input
@@ -1701,7 +1707,7 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
                         setPickedFolderInfo(null);
                         setPickedPythonFiles([]);
                       }}
-                      placeholder="e.g. fixtures/requests or C:/repos/my-oss-project"
+                      placeholder="e.g. C:/repos/my-project or /path/to/repo"
                       disabled={isIndexing}
                       className="flex-1 bg-canvas border border-strong rounded-lg px-3 py-2 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-50"
                     />
@@ -1886,8 +1892,9 @@ export const ConnectRepoModal: React.FC<ConnectRepoModalProps> = ({
           </span>
           <button
             type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-elevated hover:bg-strong/40 text-ink border border-subtle transition-colors cursor-pointer"
+            disabled={isIndexing}
+            onClick={handleSafeClose}
+            className="px-4 py-1.5 rounded-lg bg-elevated hover:bg-strong/40 text-ink border border-subtle transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Close
           </button>

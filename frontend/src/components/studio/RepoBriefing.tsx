@@ -16,7 +16,39 @@ export interface RepoBriefingProps {
   onOpenFiles: () => void;
   onOpenAtlas: () => void;
   onLoadWebLLM: () => void;
+  onOpenModelManager?: () => void;
   disabled?: boolean;
+}
+
+function parseManifestOverview(manifest?: string): {
+  summaryLine: string | null;
+  components: string[];
+} {
+  if (!manifest) return { summaryLine: null, components: [] };
+  const lines = manifest
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let summaryLine: string | null = null;
+  const components: string[] = [];
+
+  for (const line of lines) {
+    if (line.startsWith('- ')) {
+      const cleaned = line.slice(2).split(/[(:—–-]/)[0].trim();
+      if (cleaned && cleaned.length <= 42 && !components.includes(cleaned)) {
+        components.push(cleaned);
+      }
+      continue;
+    }
+    if (
+      !summaryLine &&
+      !line.startsWith('#') &&
+      !/^(core components|key modules|languages|summary|architecture):?$/i.test(line)
+    ) {
+      summaryLine = line;
+    }
+  }
+  return { summaryLine, components: components.slice(0, 6) };
 }
 
 export const RepoBriefing: React.FC<RepoBriefingProps> = ({
@@ -32,9 +64,15 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
   onOpenFiles: _onOpenFiles,
   onOpenAtlas,
   onLoadWebLLM,
+  onOpenModelManager,
   disabled = false,
 }) => {
   const clampedPct = Math.min(100, Math.max(0, Math.round(webLLMProgress)));
+  const manifestInfo = React.useMemo(
+    () => parseManifestOverview(activeRepo?.manifest),
+    [activeRepo?.manifest]
+  );
+
   if (!activeRepo && !activeGroup) {
     return (
       <div
@@ -45,7 +83,7 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
           CodeSeek
         </h1>
         <p className="text-sm text-ink-secondary leading-relaxed mb-6">
-          Search local or public GitHub repositories, inspect call graphs, or run local AI in your browser.
+          Search local or GitHub repositories, trace interactive 2D/3D architecture maps, pin findings to export <code className="font-mono text-xs text-accent">AGENT_CONTEXT.md</code>, or ask questions with local WebGPU AI or Ollama.
         </p>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -70,6 +108,17 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
               <span>Load {selectedModelLabel}</span>
             </button>
           )}
+          {(webLLMStatus === 'unloaded' || webLLMStatus === 'error') && onOpenModelManager && (
+            <button
+              type="button"
+              data-testid="briefing-connect-external-llm-btn"
+              onClick={onOpenModelManager}
+              className="px-3.5 h-9 rounded-lg bg-panel hover:bg-elevated border border-subtle hover:border-strong text-ink-secondary hover:text-ink text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press"
+            >
+              <LocalEngineIcon size={15} className="text-accent" />
+              <span>Connect Ollama / API</span>
+            </button>
+          )}
           {webLLMStatus === 'loading' && (
             <span
               data-testid="briefing-loading-slm-pill"
@@ -88,7 +137,7 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
   return (
     <div
       data-testid="studio-repo-briefing"
-      className="w-full max-w-2xl mx-auto px-4 sm:px-6 py-16 flex flex-col items-start justify-center"
+      className="w-full max-w-2xl mx-auto px-4 sm:px-6 py-10 sm:py-14 flex flex-col items-start justify-center"
     >
       {/* Compact Active Context Pill */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -140,9 +189,44 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
         )}
       </div>
 
-      <p className="text-sm text-ink-secondary leading-relaxed mb-5">
-        Ask a question below, inspect definitions in the Code Map, or run an architectural overview.
-      </p>
+      {!activeGroup && (manifestInfo.summaryLine || manifestInfo.components.length > 0) ? (
+        <div
+          data-testid="briefing-instant-overview"
+          className="w-full rounded-xl bg-panel border border-subtle p-3.5 mb-5 space-y-2.5"
+        >
+          {manifestInfo.summaryLine && (
+            <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
+              {manifestInfo.summaryLine}
+            </p>
+          )}
+          {manifestInfo.components.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-ink-muted">
+                Core Components
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {manifestInfo.components.map((comp) => (
+                  <button
+                    key={comp}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      onSelectPrompt(`How does ${comp} work?`, { searchMode: 'hybrid' })
+                    }
+                    className="px-2 py-1 rounded-md bg-canvas hover:bg-accent-tint border border-subtle hover:border-accent-border text-[11px] font-mono text-accent transition-colors cursor-pointer disabled:opacity-40 emil-press"
+                  >
+                    {comp}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="text-sm text-ink-secondary leading-relaxed mb-5">
+          Ask a question below, click any file in the 2D Map, or run an architectural overview.
+        </p>
+      )}
 
       {/* Clean Single-Row Quick Actions */}
       <div className="flex flex-wrap items-center gap-2">
@@ -155,6 +239,17 @@ export const RepoBriefing: React.FC<RepoBriefingProps> = ({
           >
             <LocalEngineIcon size={14} className="text-on-solid" />
             <span>Load {selectedModelLabel}</span>
+          </button>
+        )}
+        {!isWebGPUSupported && (webLLMStatus === 'unloaded' || webLLMStatus === 'error') && onOpenModelManager && (
+          <button
+            type="button"
+            data-testid="briefing-connect-external-llm-btn"
+            onClick={onOpenModelManager}
+            className="px-3.5 h-8 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent emil-press"
+          >
+            <LocalEngineIcon size={14} className="text-on-solid" />
+            <span>Connect Ollama / API</span>
           </button>
         )}
         {webLLMStatus === 'loading' && (

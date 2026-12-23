@@ -175,14 +175,34 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
   const [isLoadingIssues, setIsLoadingIssues] = useState<boolean>(false);
   const [issuesError, setIssuesError] = useState<string | null>(null);
 
+  const similarAbortRef = React.useRef<AbortController | null>(null);
+  const similarSeqRef = React.useRef<number>(0);
+  const issuesAbortRef = React.useRef<AbortController | null>(null);
+  const issuesSeqRef = React.useRef<number>(0);
+
   useEffect(() => {
     setCallNotice(null);
+    similarSeqRef.current += 1;
+    similarAbortRef.current?.abort();
+    similarAbortRef.current = null;
+    issuesSeqRef.current += 1;
+    issuesAbortRef.current?.abort();
+    issuesAbortRef.current = null;
+    setIsLoadingSimilar(false);
+    setIsLoadingIssues(false);
     setShowAllFileImports(false);
     setSimilarChunks(null);
     setSimilarError(null);
     setGhIssues(null);
     setIssuesError(null);
   }, [chunk?.id, isOpen]);
+
+  useEffect(() => {
+    return () => {
+      similarAbortRef.current?.abort();
+      issuesAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!githubMeta && activeTab === 'issues') {
@@ -192,24 +212,37 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
 
   const handleLoadSimilarCode = async () => {
     if (!chunk) return;
+    const seq = ++similarSeqRef.current;
+    similarAbortRef.current?.abort();
+    const ac = new AbortController();
+    similarAbortRef.current = ac;
     setIsLoadingSimilar(true);
     setSimilarError(null);
     try {
       const resp = await apiClient.getSimilarChunks(chunk.id, {
         topK: 5,
         repoId: repoScopeId ?? undefined,
+        signal: ac.signal,
       });
+      if (similarSeqRef.current !== seq || ac.signal.aborted) return;
       setSimilarChunks(resp.chunks || []);
     } catch (err: any) {
+      if (similarSeqRef.current !== seq || ac.signal.aborted || err?.name === 'AbortError') return;
       setSimilarChunks([]);
       setSimilarError(err?.message || 'Unable to fetch similar code recommendations.');
     } finally {
-      setIsLoadingSimilar(false);
+      if (similarSeqRef.current === seq) {
+        setIsLoadingSimilar(false);
+      }
     }
   };
 
   const handleLoadGitHubIssues = async () => {
     if (!chunk || !githubMeta) return;
+    const seq = ++issuesSeqRef.current;
+    issuesAbortRef.current?.abort();
+    const ac = new AbortController();
+    issuesAbortRef.current = ac;
     setIsLoadingIssues(true);
     setIssuesError(null);
     const searchIdent = chunk.identifier.includes('.')
@@ -220,14 +253,18 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
         githubMeta.owner,
         githubMeta.repo,
         searchIdent,
-        { perPage: 5 }
+        { perPage: 5, signal: ac.signal }
       );
+      if (issuesSeqRef.current !== seq || ac.signal.aborted) return;
       setGhIssues(resp.items || []);
     } catch (err: any) {
+      if (issuesSeqRef.current !== seq || ac.signal.aborted || err?.name === 'AbortError') return;
       setGhIssues([]);
       setIssuesError(err?.message || 'Unable to load related GitHub issues.');
     } finally {
-      setIsLoadingIssues(false);
+      if (issuesSeqRef.current === seq) {
+        setIsLoadingIssues(false);
+      }
     }
   };
 
@@ -645,7 +682,7 @@ export const ASTMetadataInspector: React.FC<ASTMetadataInspectorProps> = ({
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <span className="text-ink-muted flex items-center gap-1">
               <Sparkle size={12} weight="duotone" className="text-accent" />
-              <span>Semantically similar definitions (local LanceDB vectors)</span>
+              <span>Semantically similar definitions (local vector search)</span>
             </span>
             <button
               type="button"

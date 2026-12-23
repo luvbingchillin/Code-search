@@ -492,7 +492,8 @@ describe('Empirical Challenger 1: ApiClient Dynamic Routing, Error Handling & Ab
 
       expect(wfResult.success).toBe(true);
       expect(wfResult.workflow).toBe('CodeRetrievalAgent');
-      expect(wfResult.stages).toEqual(['SearchingAST', 'EnrichCallees', 'Synthesizing']);
+      // Leaf chunk without callees skips EnrichCallees directly via .nemo transition guard
+      expect(wfResult.stages).toEqual(['SearchingAST', 'Synthesizing']);
       expect(wfResult.provenance?.irSha256).toMatch(/^sha256:[a-f0-9]{64}$/);
       expect(wfResult.output.answer).toContain('Session');
       expect(wfResult.traceBytes).toBeInstanceOf(Uint8Array);

@@ -16,7 +16,8 @@ describe('StudioShell Layout & Progressive Workspace Suite', () => {
     expect(screen.getByTestId('studio-empty-briefing')).toBeInTheDocument();
     expect(screen.getByTestId('chat-input-textarea')).toBeInTheDocument();
     expect(screen.getByTestId('chat-send-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('chat-mode-selector')).toBeInTheDocument();
+    expect(screen.getByTestId('search-options-toggle-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-mode-selector')).not.toBeInTheDocument();
 
     // Progressive disclosure: Files rail and Evidence Inspector start closed
     expect(screen.queryByTestId('files-rail-container')).not.toBeInTheDocument();

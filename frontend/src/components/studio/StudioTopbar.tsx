@@ -36,6 +36,7 @@ export interface StudioTopbarProps {
   apiClient?: { getHealth: (options?: { signal?: AbortSignal }) => Promise<HealthResponse> };
   onBackendHealthChange?: (healthy: boolean) => void;
   inspectorMode?: InspectorMode;
+  pinnedNotesCount?: number;
   onToggleCodePanel?: () => void;
   onSelectInspectorMode?: (mode: Exclude<InspectorMode, 'closed'>) => void;
   hasConversation?: boolean;
@@ -43,11 +44,13 @@ export interface StudioTopbarProps {
   onOpenConnectRepo?: () => void;
   onOpenModelManager?: () => void;
   onQuickLoadWebLLM?: () => void;
+  externalNeedsApiKey?: boolean;
+  externalProviderLabel?: string;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
 }
 
-export const StudioTopbar: React.FC<StudioTopbarProps> = ({
+export const StudioTopbar: React.FC<StudioTopbarProps> = React.memo(({
   webLLM,
   nemoIR,
   agentStatus,
@@ -57,6 +60,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   apiClient: apiClientProp,
   onBackendHealthChange,
   inspectorMode = 'closed',
+  pinnedNotesCount = 0,
   onToggleCodePanel,
   onSelectInspectorMode,
   hasConversation = false,
@@ -64,6 +68,8 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   onOpenConnectRepo,
   onOpenModelManager,
   onQuickLoadWebLLM,
+  externalNeedsApiKey = false,
+  externalProviderLabel,
   theme = 'dark',
   onToggleTheme,
 }) => {
@@ -129,6 +135,9 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   const isWebGPUUnsupported = !webLLM.isWebGPUSupported && webLLM.status === 'error';
 
   const getWebLLMStatusStyle = () => {
+    if (externalNeedsApiKey) {
+      return 'text-warn border-warn-border bg-warn-tint';
+    }
     if (isWebGPUUnsupported) {
       return 'text-ink-secondary border-subtle bg-panel';
     }
@@ -170,6 +179,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
   };
 
   const getWebLLMLabel = () => {
+    if (externalNeedsApiKey) return 'Enter Key';
     if (isWebGPUUnsupported) return 'No WebGPU';
     if (webLLM.status === 'ready') return 'Ready';
     if (webLLM.status === 'generating') return 'Generating…';
@@ -181,10 +191,20 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
     return webLLM.status;
   };
 
+  const isExternalProvider = webLLM.providerKind === 'external';
+  const activeModelDisplayLabel = externalNeedsApiKey
+    ? externalProviderLabel || 'API Provider'
+    : webLLM.providerLabel || getSlmShortLabel(webLLM.currentModel);
+
   const slmTooltip = (() => {
-    const activeLabel = getSlmShortLabel(webLLM.currentModel);
-    const curated = getCuratedProfile(webLLM.currentModel);
+    const activeLabel = activeModelDisplayLabel;
+    const curated = isExternalProvider ? undefined : getCuratedProfile(webLLM.currentModel);
     const sizeStr = curated ? ` (~${formatBytesCompact(curated.estimatedDownloadBytes)})` : '';
+    if (isExternalProvider) {
+      return webLLM.status === 'generating'
+        ? `External AI generating response (${activeLabel}).`
+        : `External AI provider ready (${activeLabel}). Click to manage or switch back to Browser GPU.`;
+    }
     if (isWebGPUUnsupported) {
       return 'WebGPU is unavailable in this browser (deterministic AST retrieval remains active). Open Local AI Models.';
     }
@@ -335,6 +355,15 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
               className="shrink-0 -scale-x-100"
             />
             <span>Code</span>
+            {pinnedNotesCount > 0 && (
+              <span
+                data-testid="topbar-notes-count-badge"
+                className="px-1.5 py-0.2 rounded-full bg-accent-tint border border-accent-border text-[10px] font-mono text-accent tabular-nums"
+                title={`${pinnedNotesCount} ${pinnedNotesCount === 1 ? 'item' : 'items'} in Context Pack — open Code → Context Pack to export`}
+              >
+                {pinnedNotesCount}
+              </span>
+            )}
           </button>
         </div>
       )}
@@ -352,7 +381,7 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
           }`}
           title={
             isBackendHealthy
-              ? `Local backend connected at localhost:8000 (${health?.total_chunks ?? 0} indexed chunks in LanceDB). Click to refresh.`
+              ? `Local backend connected at localhost:8000 (${health?.total_chunks ?? 0} indexed definitions). Click to refresh.`
               : 'Backend API offline — start local FastAPI server (localhost:8000). Click to retry.'
           }
         >
@@ -375,7 +404,9 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
             type="button"
             data-testid="quick-load-slm-btn"
             onClick={() => {
-              if (webLLM.status === 'unloaded' && webLLM.isWebGPUSupported) {
+              if (externalNeedsApiKey) {
+                onOpenModelManager?.();
+              } else if (webLLM.status === 'unloaded' && webLLM.isWebGPUSupported) {
                 if (onQuickLoadWebLLM) {
                   onQuickLoadWebLLM();
                 } else {
@@ -386,33 +417,36 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
               }
             }}
             aria-label={
-              webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
-                ? `Load ${getSlmShortLabel(webLLM.currentModel)} onto WebGPU`
-                : `Local AI Model: ${getSlmShortLabel(webLLM.currentModel)} (${getWebLLMLabel()})`
+              webLLM.status === 'unloaded' && webLLM.isWebGPUSupported && !isExternalProvider
+                ? `Load ${activeModelDisplayLabel} onto WebGPU`
+                : `AI Model: ${activeModelDisplayLabel} (${getWebLLMLabel()})`
             }
             className="flex items-center gap-1.5 px-2 sm:px-2.5 h-full text-[11px] transition-colors cursor-pointer hover:bg-elevated/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent emil-press whitespace-nowrap"
             title={
-              webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
+              webLLM.status === 'unloaded' && webLLM.isWebGPUSupported && !isExternalProvider
                 ? (() => {
                     const curated = getCuratedProfile(webLLM.currentModel);
                     const sizeStr = curated
                       ? ` (~${formatBytesCompact(curated.estimatedDownloadBytes)} if uncached)`
                       : '';
-                    return `1-click load ${getSlmShortLabel(webLLM.currentModel)}${sizeStr} onto browser WebGPU`;
+                    return `1-click load ${activeModelDisplayLabel}${sizeStr} onto browser WebGPU`;
                   })()
                 : slmTooltip
             }
           >
             {getWebLLMIcon()}
-            <span className="hidden sm:inline font-mono font-semibold text-ink">
-              {getSlmShortLabel(webLLM.currentModel)}
+            <span className="hidden sm:inline font-mono font-semibold text-ink max-w-[140px] truncate">
+              {activeModelDisplayLabel}
             </span>
             <span
               data-testid="webllm-status-badge"
               className="font-mono text-[10.5px] font-medium"
             >
               <span className="sr-only">SLM: </span>
-              {webLLM.status === 'unloaded' && webLLM.isWebGPUSupported
+              {!externalNeedsApiKey &&
+              webLLM.status === 'unloaded' &&
+              webLLM.isWebGPUSupported &&
+              !isExternalProvider
                 ? 'Load'
                 : getWebLLMLabel()}
             </span>
@@ -422,12 +456,12 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
             type="button"
             data-testid="model-picker-btn"
             onClick={onOpenModelManager}
-            aria-label={`Manage Local AI Models: ${getSlmShortLabel(webLLM.currentModel)} (${getWebLLMLabel()})`}
-            title={`Choose or manage Local AI Models (${getSlmShortLabel(webLLM.currentModel)} · ${getWebLLMLabel()})`}
+            aria-label={`Manage AI Models: ${activeModelDisplayLabel} (${getWebLLMLabel()})`}
+            title={`Choose or manage AI Models (${activeModelDisplayLabel} · ${getWebLLMLabel()})`}
             className="flex items-center justify-center px-1.5 h-full border-l border-subtle hover:bg-elevated/70 text-ink-muted hover:text-ink transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
           >
             <span className="sr-only">
-              {getSlmShortLabel(webLLM.currentModel)} {getWebLLMLabel()}
+              {activeModelDisplayLabel} {getWebLLMLabel()}
             </span>
             <CaretDown size={11} weight="bold" className="shrink-0" />
           </button>
@@ -452,4 +486,5 @@ export const StudioTopbar: React.FC<StudioTopbarProps> = ({
       </div>
     </header>
   );
-};
+});
+StudioTopbar.displayName = 'StudioTopbar';

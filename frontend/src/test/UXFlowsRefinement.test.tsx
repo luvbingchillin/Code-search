@@ -325,8 +325,8 @@ describe('UX Flows & Edge Cases Refinement Suite', () => {
       );
 
       const badges = screen.getAllByTestId('message-mode-badge');
-      expect(badges[0]).toHaveTextContent('Codebase AST · No SLM');
-      expect(badges[1]).toHaveTextContent('Qwen 3B · Codebase RAG');
+      expect(badges[0]).toHaveTextContent('Code Search');
+      expect(badges[1]).toHaveTextContent('Qwen 3B · AI Answer');
 
       const loadBtn = screen.getByTestId('inline-load-slm-btn');
       expect(loadBtn).toHaveTextContent('Load Qwen 3B');

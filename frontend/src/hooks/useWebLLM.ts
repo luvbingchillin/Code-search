@@ -206,6 +206,8 @@ export function useWebLLM(
   const currentModelRef = useRef<string>(initialModel);
   const sessionRef = useRef<WebLlmSession | null>(null);
   const sessionInitPromiseRef = useRef<Promise<WebLlmSession> | null>(null);
+  const sessionEpochRef = useRef<number>(0);
+  const unmountedRef = useRef<boolean>(false);
   const isLoadedRef = useRef<boolean>(false);
   const isInterruptedRef = useRef<boolean>(false);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -235,6 +237,7 @@ export function useWebLLM(
       throw new Error(gpuCheck.reason || 'WebGPU is not supported in this browser.');
     }
 
+    const initEpoch = sessionEpochRef.current;
     const promise = createWebllmSession({
       workerFactory: () =>
         new Worker(new URL('../workers/webllm.worker.ts', import.meta.url), {
@@ -242,6 +245,7 @@ export function useWebLLM(
         }),
       modelDownloadSizeOverrides: CURATED_DOWNLOAD_SIZE_OVERRIDES,
       onProgress: (report) => {
+        if (unmountedRef.current || sessionEpochRef.current !== initEpoch) return;
         const pct =
           report.progress <= 1 ? Math.round(report.progress * 100) : Math.round(report.progress);
         const now = Date.now();
@@ -258,6 +262,10 @@ export function useWebLLM(
         }
       },
     }).then((session) => {
+      if (unmountedRef.current || sessionEpochRef.current !== initEpoch) {
+        void session.dispose();
+        throw new Error('WebLLM session cancelled');
+      }
       sessionRef.current = session;
       if (session.models.length > 0) {
         modelsRef.current = session.models;
@@ -270,7 +278,9 @@ export function useWebLLM(
     try {
       return await promise;
     } finally {
-      sessionInitPromiseRef.current = null;
+      if (sessionInitPromiseRef.current === promise) {
+        sessionInitPromiseRef.current = null;
+      }
     }
   }, []);
 
@@ -337,6 +347,7 @@ export function useWebLLM(
       clearTimeout(idleUnloadTimerRef.current);
       idleUnloadTimerRef.current = null;
     }
+    sessionEpochRef.current += 1;
     isInterruptedRef.current = true;
     loadAbortRef.current?.abort();
     loadAbortRef.current = null;
@@ -403,6 +414,7 @@ export function useWebLLM(
       const ac = new AbortController();
       loadAbortRef.current = ac;
 
+      isInterruptedRef.current = false;
       isLoadedRef.current = false;
       updateStatus('loading');
       setError(null);
@@ -423,7 +435,7 @@ export function useWebLLM(
           await session.ensureLoaded(targetModel, ac.signal);
         }
 
-        if (ac.signal.aborted) {
+        if (ac.signal.aborted || loadAbortRef.current !== ac) {
           return;
         }
 
@@ -438,7 +450,11 @@ export function useWebLLM(
         void syncCacheAndStorage(session, targetModel);
         void runWarmupIfNeeded(session);
       } catch (err: any) {
-        if (ac.signal.aborted || isInterruptedRef.current) {
+        // If a newer loadModel() superseded this one, do not clobber the active download's UI state.
+        if (loadAbortRef.current !== ac) {
+          return;
+        }
+        if (ac.signal.aborted) {
           isLoadedRef.current = false;
           setActiveAdapter(null);
           updateStatus('unloaded');
@@ -567,7 +583,11 @@ export function useWebLLM(
 
   // Cleanup active worker/session & idle timer on hook unmount
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
+      sessionEpochRef.current += 1;
+      sessionInitPromiseRef.current = null;
       if (idleUnloadTimerRef.current) {
         clearTimeout(idleUnloadTimerRef.current);
         idleUnloadTimerRef.current = null;
@@ -755,12 +775,19 @@ export function useWebLLM(
           throw new Error('WebLLM engine is not loaded; call loadModel() first.');
         }
         const prepared = unwrapWebLLMSynthesisRequest(request);
-        const res = await base.complete(prepared);
-        touchIdleUnloadTimer();
-        return {
-          ...res,
-          content: sanitizeJsonOrText(res.content),
-        };
+        updateStatus('generating');
+        try {
+          const res = await base.complete(prepared);
+          touchIdleUnloadTimer();
+          return {
+            ...res,
+            content: sanitizeJsonOrText(res.content),
+          };
+        } finally {
+          if (isLoadedRef.current && statusRef.current === 'generating') {
+            updateStatus('ready');
+          }
+        }
       },
       async *stream(request: ModelRequest): AsyncIterable<ModelStreamChunk> {
         const base = getBaseAdapter();
@@ -770,38 +797,45 @@ export function useWebLLM(
         const prepared = unwrapWebLLMSynthesisRequest(request);
         let rawAcc = '';
         let cleanAcc = '';
-        for await (const chunk of base.stream(prepared)) {
-          if (chunk.kind === 'delta' && chunk.text) {
-            rawAcc += chunk.text;
-            const clean = stripReasoningThinkTags(rawAcc);
-            if (clean.length > cleanAcc.length) {
-              const cleanDelta = clean.startsWith(cleanAcc)
-                ? clean.slice(cleanAcc.length)
-                : clean;
-              cleanAcc = clean;
-              if (cleanDelta) {
-                yield { kind: 'delta', channel: chunk.channel ?? 'assistant', text: cleanDelta };
+        updateStatus('generating');
+        try {
+          for await (const chunk of base.stream(prepared)) {
+            if (chunk.kind === 'delta' && chunk.text) {
+              rawAcc += chunk.text;
+              const clean = stripReasoningThinkTags(rawAcc);
+              if (clean.length > cleanAcc.length) {
+                const cleanDelta = clean.startsWith(cleanAcc)
+                  ? clean.slice(cleanAcc.length)
+                  : clean;
+                cleanAcc = clean;
+                if (cleanDelta) {
+                  yield { kind: 'delta', channel: chunk.channel ?? 'assistant', text: cleanDelta };
+                }
               }
+            } else if (chunk.kind === 'completed') {
+              yield {
+                kind: 'completed',
+                response: chunk.response
+                  ? {
+                      ...chunk.response,
+                      content: sanitizeJsonOrText(chunk.response.content),
+                    }
+                  : undefined,
+              };
+            } else {
+              yield chunk;
             }
-          } else if (chunk.kind === 'completed') {
-            yield {
-              kind: 'completed',
-              response: chunk.response
-                ? {
-                    ...chunk.response,
-                    content: sanitizeJsonOrText(chunk.response.content),
-                  }
-                : undefined,
-            };
-          } else {
-            yield chunk;
+          }
+          touchIdleUnloadTimer();
+        } finally {
+          if (isLoadedRef.current && statusRef.current === 'generating') {
+            updateStatus('ready');
           }
         }
-        touchIdleUnloadTimer();
       },
     };
     return adapter;
-  }, [touchIdleUnloadTimer]);
+  }, [touchIdleUnloadTimer, updateStatus]);
 
   return {
     status,

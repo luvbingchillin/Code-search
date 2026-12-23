@@ -7,12 +7,15 @@ import {
   HardDrive,
   MagnifyingGlass,
   Play,
+  PlugsConnected,
   Trash,
   Warning,
   X,
 } from '@phosphor-icons/react';
 import type { ModelFitAssessment, ModelFitCategory, WebLlmModelInfo } from '@nemoir/web-runtime';
 import { UseWebLLMReturn } from '../../types';
+import type { UseExternalLLMReturn } from '../../hooks/useExternalLLM';
+import { EXTERNAL_LLM_PRESETS, type ExternalLlmPreset } from '../../services/externalLlmAdapter';
 import {
   CURATED_SLM_PROFILES,
   DEFAULT_MODEL,
@@ -29,6 +32,7 @@ interface ModelManagerModalProps {
   isOpen: boolean;
   onClose: () => void;
   webLLM: UseWebLLMReturn;
+  externalLLM?: UseExternalLLMReturn;
 }
 
 const FIT_BADGE_META: Record<
@@ -69,7 +73,11 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   isOpen,
   onClose,
   webLLM,
+  externalLLM,
 }) => {
+  const [providerTab, setProviderTab] = useState<'webgpu' | 'external'>(() =>
+    externalLLM?.isActive ? 'external' : 'webgpu'
+  );
   const [showAllModels, setShowAllModels] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -89,8 +97,16 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
       setActionError(null);
       return;
     }
+    if (externalLLM?.isActive || externalLLM?.needsApiKey) {
+      setProviderTab('external');
+    }
+  }, [isOpen, externalLLM?.isActive, externalLLM?.needsApiKey]);
+
+  // Only trigger WebGPU catalog/cache refresh when the user is actually viewing the Browser GPU tab
+  useEffect(() => {
+    if (!isOpen || providerTab !== 'webgpu') return;
     void refreshCatalogAndCache?.();
-  }, [isOpen, refreshCatalogAndCache]);
+  }, [isOpen, providerTab, refreshCatalogAndCache]);
 
   const cachedSet = useMemo(() => {
     const set = new Set<string>(webLLM.cachedModels ?? []);
@@ -157,6 +173,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
   const clampedProgress = Math.min(100, Math.max(0, Math.round(webLLM.progress)));
 
   const handleLoadOrSwitch = async (modelId: string) => {
+    externalLLM?.deactivateExternal();
     setBusyModelId(modelId);
     try {
       await webLLM.loadModel(modelId);
@@ -294,10 +311,10 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
 
             {isReasoning && (
               <span
-                title="Emits <think> traces; output token cap is expanded and think tags are sanitized."
+                title="Uses extended reasoning; internal thought tags are hidden from the final answer."
                 className="px-1.5 py-0.5 rounded bg-warn-tint text-warn border border-warn-border text-[10px] font-mono"
               >
-                Reasoning &lt;think&gt;
+                Reasoning
               </span>
             )}
           </div>
@@ -312,7 +329,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             <span>{formatVramMb(item.vramRequiredMb)}</span>
             {estBytes > 0 && <span>· ~{formatBytesCompact(estBytes)} download</span>}
             <span>· {budget.contextWindowSize} ctx</span>
-            <span>· {budget.maxPromptTokens} AST token cap</span>
+            <span>· {budget.maxPromptTokens} context cap</span>
           </div>
 
           {lowStorageWarning && (
@@ -464,7 +481,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
                 Local AI Models
               </h3>
               <p className="text-xs text-ink-muted truncate">
-                Download, cache, and switch models running on your browser GPU
+                Run browser WebGPU models locally, or connect Ollama / OpenAI-compatible APIs
               </p>
             </div>
           </div>
@@ -480,6 +497,268 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
           </button>
         </div>
 
+        {/* Provider Switcher Tabs: Browser GPU (Default) vs Ollama / OpenAI API */}
+        {externalLLM && (
+          <div
+            role="tablist"
+            aria-label="AI Model Provider"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-canvas border border-subtle text-xs shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={providerTab === 'webgpu'}
+              data-testid="provider-tab-webgpu"
+              onClick={() => setProviderTab('webgpu')}
+              className={`h-8 px-3 rounded-lg font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                providerTab === 'webgpu'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-secondary hover:text-ink border border-transparent'
+              }`}
+            >
+              <LocalEngineIcon size={14} active={!externalLLM.isActive} />
+              <span>Browser GPU (WebGPU)</span>
+              {!externalLLM.isActive && (
+                <span className="px-1.5 py-0.5 rounded bg-ok-tint text-ok text-[9.5px] font-mono">
+                  Default
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={providerTab === 'external'}
+              data-testid="provider-tab-external"
+              onClick={() => setProviderTab('external')}
+              className={`h-8 px-3 rounded-lg font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                providerTab === 'external'
+                  ? 'bg-accent-tint text-accent border border-accent-border'
+                  : 'text-ink-secondary hover:text-ink border border-transparent'
+              }`}
+            >
+              <PlugsConnected size={14} weight={externalLLM.isActive ? 'duotone' : 'regular'} />
+              <span>Ollama / OpenAI API</span>
+              {externalLLM.isActive && (
+                <span
+                  data-testid="external-provider-active-pill"
+                  className="px-1.5 py-0.5 rounded bg-ok-tint text-ok text-[9.5px] font-mono"
+                >
+                  Active
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {externalLLM && providerTab === 'external' ? (
+          <div
+            data-testid="external-llm-panel"
+            className="flex-1 overflow-y-auto space-y-4 pr-1 min-h-[280px]"
+          >
+            {/* Preset Selector */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-ink-secondary block">
+                Provider Preset
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(['ollama', 'lmstudio', 'openai', 'custom'] as ExternalLlmPreset[]).map((presetKey) => {
+                  const meta = EXTERNAL_LLM_PRESETS[presetKey];
+                  const selected = externalLLM.config.preset === presetKey;
+                  return (
+                    <button
+                      key={presetKey}
+                      type="button"
+                      data-testid={`external-preset-${presetKey}`}
+                      onClick={() => externalLLM.selectPreset(presetKey)}
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-accent-tint border-accent-border text-accent'
+                          : 'bg-canvas border-subtle text-ink-secondary hover:text-ink hover:border-strong'
+                      }`}
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-ink-muted">
+                {EXTERNAL_LLM_PRESETS[externalLLM.config.preset].hint}
+              </p>
+            </div>
+
+            {/* Connection Fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="external-llm-base-url"
+                  className="text-[11px] font-medium text-ink-secondary block"
+                >
+                  API Base URL
+                </label>
+                <input
+                  id="external-llm-base-url"
+                  data-testid="external-base-url-input"
+                  type="text"
+                  value={externalLLM.config.baseUrl}
+                  onChange={(e) => externalLLM.updateConfig({ baseUrl: e.target.value })}
+                  placeholder="http://localhost:11434/v1"
+                  className="w-full bg-canvas border border-subtle rounded-lg px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="external-llm-api-key"
+                  className="text-[11px] font-medium text-ink-secondary block"
+                >
+                  API Key <span className="text-ink-muted font-normal">(optional for Ollama / LM Studio)</span>
+                </label>
+                <input
+                  id="external-llm-api-key"
+                  data-testid="external-api-key-input"
+                  type="password"
+                  value={externalLLM.config.apiKey}
+                  onChange={(e) => externalLLM.updateConfig({ apiKey: e.target.value })}
+                  placeholder={
+                    EXTERNAL_LLM_PRESETS[externalLLM.config.preset].requiresKey
+                      ? 'sk-...'
+                      : 'Leave blank for local server'
+                  }
+                  className="w-full bg-canvas border border-subtle rounded-lg px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                />
+              </div>
+            </div>
+
+            {/* Model Input & Probe */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="external-llm-model"
+                  className="text-[11px] font-medium text-ink-secondary"
+                >
+                  Model Name
+                </label>
+                <button
+                  type="button"
+                  data-testid="probe-external-models-btn"
+                  disabled={externalLLM.isProbing || !externalLLM.config.baseUrl.trim()}
+                  onClick={() => void externalLLM.probeModels()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-canvas hover:bg-elevated border border-subtle hover:border-accent-border text-[11px] font-mono text-accent cursor-pointer disabled:opacity-50 transition-colors"
+                >
+                  {externalLLM.isProbing ? (
+                    <CircleNotch size={12} weight="bold" className="animate-spin" />
+                  ) : (
+                    <ArrowsClockwise size={12} weight="bold" />
+                  )}
+                  <span>{externalLLM.isProbing ? 'Testing...' : 'Test & Fetch Models'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="external-llm-model"
+                  data-testid="external-model-input"
+                  type="text"
+                  value={externalLLM.config.model}
+                  onChange={(e) => externalLLM.updateConfig({ model: e.target.value })}
+                  placeholder="qwen2.5-coder:7b"
+                  className="flex-1 bg-canvas border border-subtle rounded-lg px-3 py-1.5 text-xs font-mono text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                />
+                {externalLLM.availableModels.length > 0 && (
+                  <select
+                    data-testid="external-model-select"
+                    aria-label="Pick discovered model"
+                    value={externalLLM.config.model}
+                    onChange={(e) => externalLLM.updateConfig({ model: e.target.value })}
+                    className="sm:w-60 bg-canvas border border-accent-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-accent focus:outline-none"
+                  >
+                    {externalLLM.availableModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {externalLLM.probeError && (
+                <div
+                  data-testid="external-probe-error"
+                  className="p-2.5 rounded-lg bg-danger-tint border border-danger-border text-[11px] text-danger"
+                >
+                  {externalLLM.probeError}
+                </div>
+              )}
+
+              {!externalLLM.probeError && externalLLM.availableModels.length > 0 && (
+                <div
+                  data-testid="external-probe-success"
+                  className="p-2.5 rounded-lg bg-ok-tint border border-ok-border text-[11px] text-ok flex items-center gap-1.5"
+                >
+                  <CheckCircle size={14} weight="duotone" className="shrink-0" />
+                  <span>
+                    Connected — found {externalLLM.availableModels.length}{' '}
+                    {externalLLM.availableModels.length === 1 ? 'model' : 'models'}.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Activate / Switch Back Action Card */}
+            <div className="p-3.5 rounded-xl bg-canvas border border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-semibold text-ink">
+                  {externalLLM.isActive
+                    ? `Active: ${externalLLM.providerBadgeLabel}`
+                    : externalLLM.needsApiKey
+                    ? `API key needed for ${externalLLM.providerBadgeLabel}`
+                    : 'Ready to activate'}
+                </div>
+                <p className="text-[11px] text-ink-muted">
+                  {externalLLM.needsApiKey
+                    ? 'Enter your API key above to re-enable this provider. Keys stay in this browser tab only and clear when the tab closes.'
+                    : 'Requests route through your local FastAPI server to avoid CORS issues; API keys stay in this browser tab only (cleared when the tab closes).'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {externalLLM.isActive ? (
+                  <button
+                    type="button"
+                    data-testid="switch-back-webgpu-btn"
+                    onClick={() => {
+                      externalLLM.deactivateExternal();
+                      setProviderTab('webgpu');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-panel hover:bg-elevated border border-subtle text-ink-secondary hover:text-ink text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    Switch to Browser GPU
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="activate-external-llm-btn"
+                    disabled={
+                      !externalLLM.config.baseUrl.trim() ||
+                      !externalLLM.config.model.trim() ||
+                      (EXTERNAL_LLM_PRESETS[externalLLM.config.preset].requiresKey &&
+                        !externalLLM.config.apiKey.trim())
+                    }
+                    onClick={() => {
+                      if (webLLM.status === 'ready' || webLLM.status === 'loading') {
+                        void webLLM.unload();
+                      }
+                      externalLLM.activateExternal();
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid text-xs font-semibold cursor-pointer disabled:opacity-50 transition-colors emil-press"
+                  >
+                    Use This Provider
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Hardware & Storage Telemetry Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] font-mono">
           <div className="px-3 py-2 rounded-lg bg-canvas border border-subtle flex items-center gap-2">
@@ -500,7 +779,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             <span className="text-ink-secondary truncate tabular-nums">
               {storageAvailable !== null
                 ? `Storage Free: ~${formatBytesCompact(storageAvailable)}`
-                : 'Browser OPFS / IndexedDB Cache'}
+                : 'Browser Model Cache'}
             </span>
           </div>
 
@@ -678,11 +957,13 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
             </>
           )}
         </div>
+        </>
+        )}
 
         {/* Footer Controls */}
         <div className="pt-3 flex flex-wrap justify-between items-center gap-2 border-t border-subtle text-xs">
           <div className="flex items-center gap-2">
-            {webLLM.clearAllModelCaches && cachedSet.size > 0 && (
+            {providerTab === 'webgpu' && webLLM.clearAllModelCaches && cachedSet.size > 0 && (
               <>
                 {!confirmClearAll ? (
                   <button
@@ -720,7 +1001,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {webLLM.status === 'ready' && (
+            {providerTab === 'webgpu' && webLLM.status === 'ready' && (
               <button
                 type="button"
                 data-testid="unload-webllm-btn"

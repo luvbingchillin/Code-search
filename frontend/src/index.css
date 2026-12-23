@@ -536,10 +536,16 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
   }
 }
 
+/* Composite-only sliding thumb for binary segmented toggles */
+.emil-seg-thumb {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .emil-press:active:not(:disabled) {
     transform: none;
   }
+  .emil-seg-thumb,
   .disclosure-chevron {
     transition: none;
   }

@@ -180,7 +180,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       await user.click(openRequestsBtn);
 
       // Open Source Evidence Inspector on demand
-      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+      await user.click(await screen.findByTestId('view-mode-code-btn'));
 
       // Verify inspector header is rendered with first chunk
       const header = await screen.findByTestId('inspector-header');
@@ -225,7 +225,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
 
       await user.click(screen.getByTestId('connect-repo-btn'));
       await user.click(await screen.findByTestId('open-repo-btn-requests'));
-      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+      await user.click(await screen.findByTestId('view-mode-code-btn'));
 
       await user.click(await screen.findByTestId('open-code-search-btn'));
       const searchInput = screen.getByTestId('code-search-input');
@@ -398,7 +398,7 @@ describe('Sequential Improvements Consolidated E2E Integration Suite', () => {
       await user.click(await screen.findByTestId('open-repo-btn-requests'));
 
       // Open Source Evidence Inspector & AST metadata drawer
-      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+      await user.click(await screen.findByTestId('view-mode-code-btn'));
       const toggleInspectorBtn = await screen.findByTestId('toggle-ast-inspector-btn');
       await user.click(toggleInspectorBtn);
 

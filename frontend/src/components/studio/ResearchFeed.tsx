@@ -8,6 +8,7 @@ import {
   FileCode,
   ListBullets,
   MagnifyingGlass,
+  PushPin,
   Stack,
   Stop,
   TerminalWindow,
@@ -93,7 +94,11 @@ export interface ResearchFeedProps {
   onDisconnectRepo?: () => void;
   onOpenFiles: () => void;
   onOpenAtlas: () => void;
+  onShowOnMap?: (chunkIds: string[]) => void;
+  pinnedSourceIds?: ReadonlySet<string>;
+  onPinAnswer?: (msg: ChatMessage, queryText?: string) => void;
   onLoadWebLLM?: () => void;
+  onOpenModelManager?: () => void;
   onOpenTraceAudit?: (snapshot?: TurnTraceSnapshot) => void;
 }
 
@@ -388,7 +393,11 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
   onDisconnectRepo,
   onOpenFiles,
   onOpenAtlas,
+  onShowOnMap,
+  pinnedSourceIds,
+  onPinAnswer,
   onLoadWebLLM,
+  onOpenModelManager,
   onOpenTraceAudit,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -473,13 +482,16 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
     return null;
   }, [visibleMessages]);
 
-  const handleSelectHit = (chunkId: string, lineNumber?: number) => {
-    if (onSelectChunkLine) {
-      onSelectChunkLine(chunkId, lineNumber);
-    } else {
-      onSelectChunk(chunkId);
-    }
-  };
+  const handleSelectHit = React.useCallback(
+    (chunkId: string, lineNumber?: number) => {
+      if (onSelectChunkLine) {
+        onSelectChunkLine(chunkId, lineNumber);
+      } else {
+        onSelectChunk(chunkId);
+      }
+    },
+    [onSelectChunk, onSelectChunkLine]
+  );
 
   return (
     <div
@@ -505,6 +517,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
           onOpenFiles={onOpenFiles}
           onOpenAtlas={onOpenAtlas}
           onLoadWebLLM={() => onLoadWebLLM?.()}
+          onOpenModelManager={onOpenModelManager}
           disabled={isBusy}
         />
       )}
@@ -586,8 +599,8 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                               msg.searchMatcher === 'exact' ? 'Exact' : 'Regex'
                             } Match Explained`
                           : msg.modelLabel
-                          ? `${msg.modelLabel} · Codebase RAG`
-                          : 'Codebase RAG'}
+                          ? `${msg.modelLabel} · AI Answer`
+                          : 'AI Answer'}
                       </span>
                     </span>
                   )}
@@ -610,7 +623,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                           ? 'Exact Match · Direct Search'
                           : msg.searchMatcher === 'regex'
                           ? 'Regex Match · Direct Search'
-                          : 'Codebase AST · No SLM'}
+                          : 'Code Search'}
                       </span>
                     </span>
                   )}
@@ -635,7 +648,7 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                       className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-panel border border-subtle text-ink-secondary font-mono text-[10px]"
                     >
                       <MagnifyingGlass size={12} weight="regular" className="text-ink-muted shrink-0" />
-                      <span>Codebase AST · No Match</span>
+                      <span>No Matches</span>
                     </span>
                   )}
                   {!showModeBadge && (
@@ -722,43 +735,61 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                   </div>
                 )}
 
-                {/* On-Demand AI Explanation Action Strip for Direct Exact / Regex Results */}
-                {isDirectMatcher &&
-                  msg.synthesisMode === 'ast-search' &&
+                {/* On-Demand AI Explanation Action Strip for Direct Exact/Regex or Pre-Loaded Hybrid Search Results */}
+                {msg.synthesisMode === 'ast-search' &&
                   msg.searchHits &&
                   msg.searchHits.length > 0 &&
-                  !isExplainingThisMsg && (
+                  !isExplainingThisMsg &&
+                  (isDirectMatcher || webLLMStatus === 'ready') && (
                     <div
                       data-testid="direct-search-explain-bar"
                       className="px-3 py-2 rounded-xl bg-panel border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted emil-hit-header"
                     >
                       <span>
-                        {webLLMStatus === 'loading'
-                          ? `Direct ${msg.searchMatcher} match · Loading ${selectedModelLabel} (${Math.min(100, Math.max(0, Math.round(webLLMProgress ?? 0)))}%)…`
-                          : `Direct ${msg.searchMatcher} search · AI bypassed`}
+                        {isDirectMatcher
+                          ? webLLMStatus === 'loading'
+                            ? `Direct ${msg.searchMatcher} match · Loading ${selectedModelLabel} (${Math.min(100, Math.max(0, Math.round(webLLMProgress ?? 0)))}%)…`
+                            : `Direct ${msg.searchMatcher} search · AI bypassed`
+                          : `Direct code search matches · ${selectedModelLabel} is ready`}
                       </span>
-                      {webLLMStatus === 'ready' && onExplainMessage ? (
-                        <button
-                          type="button"
-                          data-testid="explain-matches-btn"
-                          disabled={isBusy}
-                          onClick={() => onExplainMessage(msg.id)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent hover:text-accent-strong font-mono text-[11px] cursor-pointer disabled:opacity-50 transition-colors emil-press"
-                        >
-                          <LocalEngineIcon size={13} active className="shrink-0" />
-                          <span>Explain matches with AI</span>
-                        </button>
-                      ) : webLLMStatus === 'unloaded' && isWebGPUSupported && onLoadWebLLM ? (
-                        <button
-                          type="button"
-                          data-testid="explain-load-slm-btn"
-                          onClick={onLoadWebLLM}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas hover:bg-elevated border border-subtle hover:border-accent-border text-ink-secondary hover:text-accent font-mono text-[11px] cursor-pointer transition-colors emil-press"
-                        >
-                          <LocalEngineIcon size={13} className="shrink-0" />
-                          <span>Load {selectedModelLabel} to explain</span>
-                        </button>
-                      ) : null}
+                      <div className="flex items-center gap-1.5">
+                        {webLLMStatus === 'ready' && onExplainMessage ? (
+                          <button
+                            type="button"
+                            data-testid="explain-matches-btn"
+                            disabled={isBusy}
+                            onClick={() => onExplainMessage(msg.id)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent hover:text-accent-strong font-mono text-[11px] cursor-pointer disabled:opacity-50 transition-colors emil-press"
+                          >
+                            <LocalEngineIcon size={13} active className="shrink-0" />
+                            <span>Explain matches with AI</span>
+                          </button>
+                        ) : webLLMStatus === 'unloaded' ? (
+                          <>
+                            {isWebGPUSupported && onLoadWebLLM && (
+                              <button
+                                type="button"
+                                data-testid="explain-load-slm-btn"
+                                onClick={onLoadWebLLM}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas hover:bg-elevated border border-subtle hover:border-accent-border text-ink-secondary hover:text-accent font-mono text-[11px] cursor-pointer transition-colors emil-press"
+                              >
+                                <LocalEngineIcon size={13} className="shrink-0" />
+                                <span>Load {selectedModelLabel} to explain</span>
+                              </button>
+                            )}
+                            {onOpenModelManager && (
+                              <button
+                                type="button"
+                                data-testid="explain-connect-external-llm-btn"
+                                onClick={onOpenModelManager}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-canvas hover:bg-elevated border border-subtle hover:border-strong text-ink-secondary hover:text-ink font-mono text-[11px] cursor-pointer transition-colors"
+                              >
+                                <span>Ollama / API</span>
+                              </button>
+                            )}
+                          </>
+                        ) : null}
+                      </div>
                     </div>
                   )}
 
@@ -909,21 +940,33 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                       className="px-3 py-2 rounded-xl bg-panel border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
                     >
                       <span>
-                        {msg.synthesisMode === 'chat'
-                          ? 'Local AI model not loaded — load one to use General Chat'
-                          : msg.synthesisMode === 'no-match'
-                          ? 'Local AI model not loaded — load one for AI explanations or General Chat'
+                        {msg.synthesisMode === 'no-match'
+                          ? 'Local AI model not loaded — load one or connect Ollama for AI explanations'
                           : 'Local AI model not loaded — showing direct code search matches'}
                       </span>
-                      <button
-                        type="button"
-                        data-testid="inline-load-slm-btn"
-                        onClick={onLoadWebLLM}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent hover:text-accent-strong font-mono text-[11px] cursor-pointer transition-colors emil-press"
-                      >
-                        <LocalEngineIcon size={13} active className="shrink-0" />
-                        <span>Load {selectedModelLabel}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {isWebGPUSupported && (
+                          <button
+                            type="button"
+                            data-testid="inline-load-slm-btn"
+                            onClick={onLoadWebLLM}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent hover:text-accent-strong font-mono text-[11px] cursor-pointer transition-colors emil-press"
+                          >
+                            <LocalEngineIcon size={13} active className="shrink-0" />
+                            <span>Load {selectedModelLabel}</span>
+                          </button>
+                        )}
+                        {onOpenModelManager && (
+                          <button
+                            type="button"
+                            data-testid="inline-connect-external-llm-btn"
+                            onClick={onOpenModelManager}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-canvas hover:bg-elevated border border-subtle hover:border-strong text-ink-secondary hover:text-ink font-mono text-[11px] cursor-pointer transition-colors"
+                          >
+                            <span>Ollama / API</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -933,9 +976,9 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                     className="px-3 py-2 rounded-xl bg-panel border border-subtle text-xs text-ink-muted"
                   >
                     0 matching code definitions found, so{' '}
-                    <span className="font-mono text-accent">{selectedModelLabel}</span> was not called to avoid hallucinations. Try a symbol name,{' '}
-                    <code className="font-mono text-accent">/overview</code>, or switch to{' '}
-                    <strong className="text-ok">General</strong> mode.
+                    <span className="font-mono text-accent">{selectedModelLabel}</span> was not called to avoid hallucinations. Try a symbol name, switch to{' '}
+                    <strong className="text-ink">Exact</strong> search in Options, or run{' '}
+                    <code className="font-mono text-accent">/overview</code>.
                   </div>
                 )}
 
@@ -953,6 +996,43 @@ export const ResearchFeed: React.FC<ResearchFeedProps> = React.memo(({
                           <span>{msg.metrics.astNodesSearched} matches</span>
                         </span>
                       )}
+                    {msg.citedChunks && msg.citedChunks.length > 0 && onShowOnMap && (
+                      <button
+                        type="button"
+                        data-testid="show-citations-on-map-btn"
+                        onClick={() => onShowOnMap(msg.citedChunks!)}
+                        className="inline-flex items-center gap-1 text-ink-muted hover:text-accent transition-colors cursor-pointer focus:outline-none focus-visible:underline"
+                        title="Highlight cited files and call paths on the 2D Map"
+                      >
+                        <Code size={12} weight="duotone" />
+                        <span>Show on Map ({msg.citedChunks.length})</span>
+                      </button>
+                    )}
+                    {onPinAnswer &&
+                      msg.id !== 'welcome-msg' &&
+                      msg.synthesisMode !== 'system' &&
+                      !msg.cancelled && (() => {
+                        const isMsgPinned = pinnedSourceIds?.has(msg.id) ?? false;
+                        return (
+                          <button
+                            type="button"
+                            data-testid={`pin-answer-note-btn-${msg.id}`}
+                            aria-pressed={isMsgPinned}
+                            onClick={() => onPinAnswer(msg, msg.searchQuery)}
+                            className={`inline-flex items-center gap-1 transition-colors cursor-pointer focus:outline-none focus-visible:underline ${
+                              isMsgPinned ? 'text-accent font-semibold' : 'text-ink-muted hover:text-accent'
+                            }`}
+                            title={
+                              isMsgPinned
+                                ? 'Remove this answer from your exportable Context Pack'
+                                : 'Add this answer and its verified file citations to your exportable Context Pack'
+                            }
+                          >
+                            <PushPin size={12} weight={isMsgPinned ? 'fill' : 'regular'} />
+                            <span>{isMsgPinned ? 'In Pack' : 'Add to Pack'}</span>
+                          </button>
+                        );
+                      })()}
                     {((msg.traceSnapshot && onOpenTraceAudit) ||
                       (traceAvailable &&
                         onOpenTraceAudit &&

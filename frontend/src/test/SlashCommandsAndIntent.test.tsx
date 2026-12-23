@@ -268,8 +268,7 @@ describe('Slash Commands, Conversational Intent & Repository Gating Suite', () =
       const textarea = screen.getByTestId('chat-input-textarea');
       fireEvent.change(textarea, { target: { value: '/' } });
 
-      // Arrow down to /status (index 3: /search -> /chat -> /overview -> /status)
-      fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+      // Arrow down to /status (index 2: /search -> /overview -> /status)
       fireEvent.keyDown(textarea, { key: 'ArrowDown' });
       fireEvent.keyDown(textarea, { key: 'ArrowDown' });
       fireEvent.keyDown(textarea, { key: 'Enter' });

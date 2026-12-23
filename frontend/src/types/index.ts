@@ -153,7 +153,39 @@ export type ChatSynthesisMode = 'slm' | 'ast-search' | 'chat' | 'no-match' | 'sy
 
 export type InputQueryMode = 'search' | 'chat';
 
-export type InspectorMode = 'closed' | 'files' | 'source' | 'strata';
+export type InspectorMode = 'closed' | 'files' | 'source' | 'strata' | 'notes';
+
+export type ResearchNoteKind = 'symbol' | 'answer' | 'trace';
+
+export interface ResearchNoteCitation {
+  id: string;
+  identifier: string;
+  filePath?: string;
+  startLine?: number;
+  endLine?: number;
+}
+
+export interface ResearchNoteItem {
+  id: string;
+  sourceId: string;
+  repoId: string;
+  kind: ResearchNoteKind;
+  title: string;
+  filePath?: string;
+  startLine?: number;
+  endLine?: number;
+  astNodeType?: string;
+  language?: string;
+  code?: string;
+  summary?: string;
+  query?: string;
+  layerName?: string;
+  callers?: string[];
+  callees?: string[];
+  citedSymbols?: ResearchNoteCitation[];
+  userNote?: string;
+  createdAt: string;
+}
 
 export interface DeleteRepositoryResponse {
   repo_id: string;
@@ -217,6 +249,8 @@ export interface UseWebLLMReturn {
   progress: number;
   progressText: string;
   currentModel: string | null;
+  providerKind?: 'webgpu' | 'external';
+  providerLabel?: string;
   error: string | null;
   isWebGPUSupported: boolean;
   engine: unknown | null;

@@ -141,9 +141,10 @@ describe('Phase 4 Everyday Developer Ergonomics Suite', () => {
     expect(screen.getByTestId('briefing-load-slm-btn')).toHaveTextContent('Load Qwen 1.5B');
     expect(screen.getByTestId('briefing-open-atlas-btn')).toHaveTextContent('Explore Code Map');
     expect(screen.getByTestId('briefing-overview-btn')).toHaveTextContent('Run /overview');
-    // No verbose manifest blurb or Core Components card dump in empty chat
-    expect(screen.queryByText(/billing_engine is a Python codebase/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('InvoiceLedger')).not.toBeInTheDocument();
+    // Compact instant overview card shows manifest summary and clickable core component chips
+    expect(screen.getByTestId('briefing-instant-overview')).toBeInTheDocument();
+    expect(screen.getByText(/billing_engine is a Python codebase/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'InvoiceLedger' })).toBeInTheDocument();
   });
 
   it('renders live streaming token preview inside ResearchFeed during synthesis', () => {

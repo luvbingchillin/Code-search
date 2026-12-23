@@ -87,9 +87,9 @@ describe('RepoBriefing & Starter Queries Acceptance Suite', () => {
       />
     );
 
-    // Minimal canvas does not dump verbose manifest summaries or Core Components
-    expect(screen.queryByText(/Core components:/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Elegant HTTP library/i)).not.toBeInTheDocument();
+    // Instant overview card displays concise repo summary & core component pills
+    expect(screen.getByTestId('briefing-instant-overview')).toBeInTheDocument();
+    expect(screen.getByText(/Elegant HTTP library/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('briefing-overview-btn'));
     expect(handleSelect).toHaveBeenCalledTimes(1);

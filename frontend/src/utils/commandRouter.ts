@@ -3,45 +3,41 @@ import { detectConversationalIntent, detectOverviewIntent } from './intentDetect
 
 export type ParsedCommand =
   | { kind: 'search'; query: string; explicitPrefix: boolean }
-  | { kind: 'chat'; prompt: string; explicitPrefix: boolean }
   | { kind: 'overview'; explicitPrefix: boolean }
   | { kind: 'status' }
   | { kind: 'help' }
   | { kind: 'about' }
   | { kind: 'greeting' }
   | { kind: 'connect'; targetRepoId: 'requests' | 'sample_codebase'; targetRepoLabel: string }
-  | { kind: 'empty_argument'; command: '/search' | '/chat' }
+  | { kind: 'empty_argument'; command: '/search' }
   | { kind: 'unknown_command'; command: string };
 
 export const VALID_SLASH_COMMANDS = [
   '/search <query>',
-  '/chat <prompt>',
   '/overview',
   '/status',
   '/help',
 ] as const;
 
 /**
- * Deterministically parses user input into an explicit command.
+ * Deterministically parses user input into an explicit codebase research command.
  *
  * - Leading `/` commands are strictly validated (aliases `/ask`, `/reposearch` -> `/search`;
- *   `/ask-anything` -> `/chat`; `/repo` -> `/status`; `/about` -> `about`). Unknown `/...`
- *   commands are explicitly rejected instead of falling through to vector search.
- * - Unprefixed text binds strictly to `defaultMode` (`'search'` or `'chat'`). In `'chat'` mode,
- *   all unprefixed text routes directly to the local SLM.
+ *   `/repo` -> `/status`; `/about` -> `about`). Unknown `/...` commands are explicitly rejected
+ *   instead of falling through to vector search.
  */
 function isSlashRegexLiteral(trimmed: string): boolean {
   if (trimmed.length < 3 || !trimmed.startsWith('/') || !trimmed.endsWith('/')) {
     return false;
   }
-  return !/^\/(search|ask|reposearch|chat|ask-anything|overview|status|repo|help|about)(\s|$)/i.test(
+  return !/^\/(search|ask|reposearch|overview|status|repo|help|about)(\s|$)/i.test(
     trimmed
   );
 }
 
 export function parseCommandInput(
   rawInput: string,
-  defaultMode: InputQueryMode = 'search'
+  _defaultMode: InputQueryMode = 'search'
 ): ParsedCommand {
   const trimmed = rawInput.trim();
   const lower = trimmed.toLowerCase();
@@ -71,19 +67,9 @@ export function parseCommandInput(
           return { kind: 'overview', explicitPrefix: true };
         }
         return { kind: 'search', query: arg, explicitPrefix: true };
-      case '/chat':
-      case '/ask-anything':
-        return arg
-          ? { kind: 'chat', prompt: arg, explicitPrefix: true }
-          : { kind: 'empty_argument', command: '/chat' };
       default:
         return { kind: 'unknown_command', command: cmdToken };
     }
-  }
-
-  // Direct `/chat` mode pill: route all unprefixed text straight to local SLM without heuristics
-  if (defaultMode === 'chat') {
-    return { kind: 'chat', prompt: trimmed, explicitPrefix: false };
   }
 
   // Unprefixed chip / programmatic hook compatibility when called directly without ChatInput
@@ -129,11 +115,11 @@ export function parseCommandInput(
  * Formats an explicit command string from the input box + active pill mode so every UI
  * submission carries a deterministic leading `/` command.
  */
-export function formatCommandSubmission(rawInput: string, activeMode: InputQueryMode): string {
+export function formatCommandSubmission(rawInput: string, _activeMode: InputQueryMode = 'search'): string {
   const trimmed = rawInput.trim();
   if (!trimmed) return '';
   if (trimmed.startsWith('/') && !isSlashRegexLiteral(trimmed)) {
     return trimmed;
   }
-  return activeMode === 'chat' ? `/chat ${trimmed}` : `/search ${trimmed}`;
+  return `/search ${trimmed}`;
 }

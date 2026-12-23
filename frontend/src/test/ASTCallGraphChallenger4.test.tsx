@@ -74,7 +74,7 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
     const openBtn = await screen.findByTestId('open-repo-btn-requests');
     await user.click(openBtn);
 
-    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+    await user.click(await screen.findByTestId('view-mode-code-btn'));
 
     await waitFor(() => {
       expect(getSelect().value).toBe('chunk-a');
@@ -137,7 +137,7 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('connect-repo-btn'));
     await user.click(await screen.findByTestId('open-repo-btn-requests'));
-    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+    await user.click(await screen.findByTestId('view-mode-code-btn'));
 
     await waitFor(() => {
       expect(getSelect().value).toBe('chunk-root');
@@ -186,7 +186,7 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('connect-repo-btn'));
     await user.click(await screen.findByTestId('open-repo-btn-requests'));
-    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+    await user.click(await screen.findByTestId('view-mode-code-btn'));
 
     await waitFor(() => {
       expect(getSelect().value).toBe('chunk-empty-res');
@@ -240,7 +240,7 @@ describe('Adversarial Challenger Suite: Milestone 4 AST Call Graph & Navigation'
 
     await user.click(screen.getByTestId('connect-repo-btn'));
     await user.click(await screen.findByTestId('open-repo-btn-requests'));
-    await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+    await user.click(await screen.findByTestId('view-mode-code-btn'));
 
     await waitFor(() => {
       expect(getSelect().value).toBe('chunk-source');

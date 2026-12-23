@@ -415,7 +415,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('connect-repo-btn'));
       const openBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openBtn);
-      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+      await user.click(await screen.findByTestId('view-mode-code-btn'));
 
       await waitFor(() => {
         const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
@@ -482,7 +482,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('connect-repo-btn'));
       const openBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openBtn);
-      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+      await user.click(await screen.findByTestId('view-mode-code-btn'));
 
       await waitFor(() => {
         const sel = screen.getByTestId('definition-trail-select') as HTMLSelectElement;
@@ -758,7 +758,7 @@ describe('Challenger 2 Empirical Verification: Milestone 4 Component Integration
       await user.click(screen.getByTestId('connect-repo-btn'));
       const openBtn = await screen.findByTestId('open-repo-btn-requests');
       await user.click(openBtn);
-      await user.click(screen.getByTestId('toggle-source-inspector-btn'));
+      await user.click(await screen.findByTestId('view-mode-code-btn'));
 
       await waitFor(() => {
         expect((screen.getByTestId('definition-trail-select') as HTMLSelectElement).value).toBe(chunkEmptyLookup.id);

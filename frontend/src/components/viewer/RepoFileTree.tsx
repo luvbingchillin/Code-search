@@ -19,6 +19,7 @@ interface RepoFileTreeProps {
   activeChunkId: string | null;
   reconnectNonce?: number;
   onSelectSymbol: (symbol: FileSymbolNode, filePath: string) => void;
+  onOpenFile?: (filePath: string, fileName: string) => void;
   onClose?: () => void;
 }
 
@@ -53,6 +54,7 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
   activeChunkId,
   reconnectNonce = 0,
   onSelectSymbol,
+  onOpenFile,
   onClose,
 }) => {
   const [treeData, setTreeData] = useState<RepositoryTreeResponse | null>(null);
@@ -329,26 +331,56 @@ export const RepoFileTree: React.FC<RepoFileTreeProps> = ({
             return (
               <div key={fileNode.filePath} className="space-y-0.5" data-testid={`tree-file-${fileNode.fileName}`}>
                 {/* File Row */}
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  onClick={() => toggleFile(fileNode.filePath)}
-                  className="w-full text-left flex items-center justify-between px-2 py-1 rounded hover:bg-elevated text-ink-secondary hover:text-ink cursor-pointer group transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-                  title={fileNode.filePath}
-                >
-                  <div className="flex items-center gap-1.5 truncate">
-                    {isExpanded ? (
-                      <CaretDown size={11} weight="bold" className="text-ink-muted shrink-0" />
-                    ) : (
-                      <CaretRight size={11} weight="bold" className="text-ink-muted shrink-0" />
-                    )}
-                    <FileCode size={14} weight="regular" className="text-ink-muted shrink-0" />
-                    <span className="truncate font-medium">{fileNode.fileName}</span>
-                  </div>
-                  <span className="text-[10px] text-ink-muted group-hover:text-ink-secondary font-sans tabular-nums">
-                    {fileNode.symbolsCount}
-                  </span>
-                </button>
+                <div className="flex items-center gap-0.5 group rounded hover:bg-elevated transition-colors">
+                  <button
+                    type="button"
+                    aria-expanded={fileNode.symbolsCount > 0 ? isExpanded : undefined}
+                    onClick={() => {
+                      if (fileNode.symbolsCount === 0 && onOpenFile) {
+                        onOpenFile(fileNode.filePath, fileNode.fileName);
+                      } else {
+                        toggleFile(fileNode.filePath);
+                      }
+                    }}
+                    className="flex-1 min-w-0 text-left flex items-center justify-between px-2 py-1 rounded text-ink-secondary hover:text-ink cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                    title={
+                      fileNode.symbolsCount === 0
+                        ? `Open ${fileNode.filePath}`
+                        : `${fileNode.filePath} — click to expand definitions`
+                    }
+                  >
+                    <div className="flex items-center gap-1.5 truncate">
+                      {fileNode.symbolsCount > 0 ? (
+                        isExpanded ? (
+                          <CaretDown size={11} weight="bold" className="text-ink-muted shrink-0" />
+                        ) : (
+                          <CaretRight size={11} weight="bold" className="text-ink-muted shrink-0" />
+                        )
+                      ) : (
+                        <span className="w-[11px] shrink-0" aria-hidden="true" />
+                      )}
+                      <FileCode size={14} weight="regular" className="text-ink-muted shrink-0" />
+                      <span className="truncate font-medium">{fileNode.fileName}</span>
+                    </div>
+                    <span className="text-[10px] text-ink-muted group-hover:text-ink-secondary font-sans tabular-nums">
+                      {fileNode.symbolsCount}
+                    </span>
+                  </button>
+                  {onOpenFile && (
+                    <button
+                      type="button"
+                      data-testid={`tree-open-file-${fileNode.fileName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenFile(fileNode.filePath, fileNode.fileName);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 mr-1 rounded text-[10px] font-mono text-accent hover:bg-accent-tint cursor-pointer transition-opacity shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                      title={`Open full file ${fileNode.fileName} in Source view`}
+                    >
+                      Open
+                    </button>
+                  )}
+                </div>
 
                 {/* Nested Class -> Method Outline */}
                 {isExpanded && outline && (

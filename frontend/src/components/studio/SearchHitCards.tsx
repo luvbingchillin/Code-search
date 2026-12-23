@@ -124,7 +124,7 @@ function getDisplayLines(hit: AstCodeChunk): MatchLinePreview[] {
   return previews;
 }
 
-export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
+export const SearchHitCards: React.FC<SearchHitCardsProps> = React.memo(({
   hits,
   matcher = 'hybrid',
   scope = 'active',
@@ -317,4 +317,5 @@ export const SearchHitCards: React.FC<SearchHitCardsProps> = ({
       )}
     </section>
   );
-};
+});
+SearchHitCards.displayName = 'SearchHitCards';

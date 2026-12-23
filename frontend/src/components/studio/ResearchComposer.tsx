@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
-  ChatCircleText,
   CircleNotch,
-  Code,
   Compass,
   MagnifyingGlass,
   PaperPlaneRight,
@@ -47,6 +45,7 @@ export interface ResearchComposerProps {
   onSearchModeChange?: (mode: SearchMatcherMode) => void;
   scopeMode?: SearchScopeMode;
   onScopeModeChange?: (scope: SearchScopeMode) => void;
+  recentQueries?: readonly string[];
 }
 
 interface SlashCommandItem {
@@ -55,25 +54,15 @@ interface SlashCommandItem {
   desc: string;
   icon: React.ReactNode;
   directSubmit: boolean;
-  switchMode?: InputQueryMode;
 }
 
 const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     cmd: '/search ',
     label: '/search <query>',
-    desc: 'Search repository code and docs (Codebase mode)',
+    desc: 'Search repository code and docs',
     icon: <MagnifyingGlass size={14} weight="regular" className="text-accent" />,
     directSubmit: false,
-    switchMode: 'search',
-  },
-  {
-    cmd: '/chat ',
-    label: '/chat <prompt>',
-    desc: 'General chat with the local AI model (no repo search)',
-    icon: <ChatCircleText size={14} weight="regular" className="text-ok" />,
-    directSubmit: false,
-    switchMode: 'chat',
   },
   {
     cmd: '/overview',
@@ -85,14 +74,14 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   {
     cmd: '/status',
     label: '/status',
-    desc: 'Inspect active repository, indexed files, and local AI model state',
+    desc: 'Inspect active repository, indexed files, and AI engine state',
     icon: <Pulse size={14} weight="regular" className="text-ok" />,
     directSubmit: true,
   },
   {
     cmd: '/help',
     label: '/help',
-    desc: 'Show deterministic command reference',
+    desc: 'Show command and search operator reference',
     icon: <Question size={14} weight="regular" className="text-accent" />,
     directSubmit: true,
   },
@@ -104,12 +93,12 @@ const SEARCH_FILTER_CHIPS = [
   { label: 'path:', snippet: 'path:', desc: 'Include matching file path' },
   { label: '-path:', snippet: '-path:', desc: 'Exclude matching file path' },
   { label: 'lang:', snippet: 'lang:', desc: 'Filter by language (py, ts, go)' },
-  { label: 'type:', snippet: 'type:', desc: 'Filter by AST kind (class, fn)' },
+  { label: 'type:', snippet: 'type:', desc: 'Filter by symbol type (class, fn)' },
   { label: '"exact"', snippet: '""', desc: 'Exact phrase match' },
   { label: '/regex/', snippet: '//', desc: 'Regex match (combines with lang:/path:)' },
 ] as const;
 
-export const ResearchComposer: React.FC<ResearchComposerProps> = ({
+export const ResearchComposer: React.FC<ResearchComposerProps> = React.memo(({
   status,
   onSubmit,
   onCancel,
@@ -120,16 +109,13 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
   webLLMStatus = 'unloaded',
   selectedModelLabel = 'Qwen 1.5B',
   webLLMProgress = 0,
-  onLoadWebLLM,
-  activeMode: controlledMode,
-  onModeChange,
   searchMode: controlledSearchMode,
   onSearchModeChange,
   scopeMode: controlledScopeMode,
   onScopeModeChange,
+  recentQueries = [],
 }) => {
   const [input, setInput] = useState('');
-  const [internalMode, setInternalMode] = useState<InputQueryMode>('search');
   const [internalSearchMode, setInternalSearchMode] = useState<SearchMatcherMode>('hybrid');
   const [internalScopeMode, setInternalScopeMode] = useState<SearchScopeMode>('active');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -137,17 +123,8 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
-
-  const effectiveMode = controlledMode ?? internalMode;
-  const setMode = (next: InputQueryMode) => {
-    if (controlledMode === undefined) {
-      setInternalMode(next);
-    }
-    onModeChange?.(next);
-    if (next === 'chat') {
-      setIsSearchOptionsOpen(false);
-    }
-  };
+  const historyIdxRef = useRef<number>(-1);
+  const draftBeforeHistoryRef = useRef<string>('');
 
   const effectiveSearchMode = controlledSearchMode ?? internalSearchMode;
   const setSearchMode = (next: SearchMatcherMode) => {
@@ -237,10 +214,10 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
     setIsSearchOptionsOpen(false);
     const formatted = overrideQuery
       ? rawTarget
-      : formatCommandSubmission(rawTarget, effectiveMode);
+      : formatCommandSubmission(rawTarget, 'search');
     if (!formatted) return;
     const isOverviewCmd = /^\/overview\b/i.test(formatted);
-    if (effectiveMode === 'search' && !isOverviewCmd && (effectiveSearchMode !== 'hybrid' || effectiveScopeMode === 'all')) {
+    if (!isOverviewCmd && (effectiveSearchMode !== 'hybrid' || effectiveScopeMode === 'all')) {
       onSubmit(formatted, {
         ...(effectiveSearchMode !== 'hybrid' ? { searchMode: effectiveSearchMode } : {}),
         ...(effectiveScopeMode === 'all' ? { scopeMode: 'all' } : {}),
@@ -248,6 +225,8 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
     } else {
       onSubmit(formatted);
     }
+    historyIdxRef.current = -1;
+    draftBeforeHistoryRef.current = '';
     setInput('');
   };
 
@@ -255,12 +234,7 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
     if (item.directSubmit) {
       handleSubmit(item.cmd);
     } else {
-      if (item.switchMode) {
-        setMode(item.switchMode);
-        setInput('');
-      } else {
-        setInput(item.cmd);
-      }
+      setInput(item.cmd);
       setIsMenuOpen(false);
       textareaRef.current?.focus();
     }
@@ -293,6 +267,31 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       }
     }
 
+    if (!isMenuOpen && recentQueries.length > 0) {
+      const el = textareaRef.current;
+      const atStart = !el || (el.selectionStart === 0 && el.selectionEnd === 0);
+      const isBrowsingHistory = historyIdxRef.current >= 0;
+
+      if (e.key === 'ArrowUp' && (input.length === 0 || isBrowsingHistory || atStart)) {
+        e.preventDefault();
+        if (historyIdxRef.current === -1) {
+          draftBeforeHistoryRef.current = input;
+        }
+        const nextIdx = Math.min(recentQueries.length - 1, historyIdxRef.current + 1);
+        historyIdxRef.current = nextIdx;
+        setInput(recentQueries[nextIdx]);
+        return;
+      }
+
+      if (e.key === 'ArrowDown' && isBrowsingHistory) {
+        e.preventDefault();
+        const nextIdx = historyIdxRef.current - 1;
+        historyIdxRef.current = nextIdx;
+        setInput(nextIdx < 0 ? draftBeforeHistoryRef.current : recentQueries[nextIdx]);
+        return;
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -314,10 +313,8 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       : activeRepoName || 'repository';
 
   const placeholderText =
-    effectiveMode === 'chat'
-      ? 'Ask General Chat (local AI model, no repo lookup)...'
-      : !(effectiveScopeMode === 'all' || activeGroup || hasActiveRepo || activeRepoName)
-      ? 'Connect a repository to search code, or switch to General mode...'
+    !(effectiveScopeMode === 'all' || activeGroup || hasActiveRepo || activeRepoName)
+      ? 'Connect a repository to search code, or switch scope to All Repos in Options...'
       : effectiveSearchMode === 'exact'
       ? `Exact text match in ${scopeTargetLabel} (direct search, no AI)...`
       : effectiveSearchMode === 'regex'
@@ -391,7 +388,7 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
         )}
 
         {/* Progressive-Disclosure Search Options Popover */}
-        {isSearchOptionsOpen && effectiveMode === 'search' && !isBusy && (
+        {isSearchOptionsOpen && !isBusy && (
           <div
             data-testid="search-options-popover"
             role="region"
@@ -551,7 +548,10 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
             ref={textareaRef}
             data-testid="chat-input-textarea"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              historyIdxRef.current = -1;
+              setInput(e.target.value);
+            }}
             onKeyDown={handleKeyDown}
             placeholder={placeholderText}
             rows={1}
@@ -562,119 +562,56 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
 
           {/* Clean Bottom Action Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-subtle">
-            {/* Left: Mode Switcher + Compact Search Options Popover Trigger */}
+            {/* Left: Compact Search Options Trigger + Active Scope Pill */}
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              <div
-                data-testid="chat-mode-selector"
-                role="group"
-                aria-label="Chat mode"
-                className="h-7 p-0.5 rounded-lg bg-canvas border border-subtle flex items-center shrink-0 select-none"
+              <button
+                type="button"
+                data-testid="search-options-toggle-btn"
+                aria-expanded={isSearchOptionsOpen}
+                onClick={() => setIsSearchOptionsOpen((prev) => !prev)}
+                disabled={isBusy}
+                className={`h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
+                  isSearchOptionsOpen || hasNonDefaultSearchOptions
+                    ? 'bg-accent-tint border-accent-border text-accent'
+                    : 'bg-canvas border-subtle text-ink-muted hover:text-ink hover:border-strong'
+                }`}
+                title="Configure match mode (Hybrid / Exact / Regex), filter operators, and Repo Groups"
               >
-                <button
-                  type="button"
-                  data-testid="mode-pill-search"
-                  aria-pressed={effectiveMode === 'search'}
-                  onClick={() => setMode('search')}
-                  disabled={isBusy}
-                  className={`h-full px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
-                    effectiveMode === 'search'
-                      ? 'bg-accent-tint text-accent border border-accent-border'
-                      : 'text-ink-muted hover:text-ink border border-transparent'
-                  }`}
-                  title="Codebase Search (/search): Keyword, regex, and semantic code search"
-                >
-                  <Code size={13} weight={effectiveMode === 'search' ? 'duotone' : 'regular'} className="shrink-0" />
-                  <span>Codebase</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="mode-pill-chat"
-                  aria-pressed={effectiveMode === 'chat'}
-                  onClick={() => setMode('chat')}
-                  disabled={isBusy}
-                  className={`h-full px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-ok ${
-                    effectiveMode === 'chat'
-                      ? 'bg-ok-tint text-ok border border-ok-border'
-                      : 'text-ink-muted hover:text-ink border border-transparent'
-                  }`}
-                  title="General Chat (/chat): Multi-turn local WebGPU SLM chat"
-                >
-                  <ChatCircleText size={13} weight={effectiveMode === 'chat' ? 'duotone' : 'regular'} className="shrink-0" />
-                  <span>General</span>
-                </button>
-              </div>
-
-              {effectiveMode === 'search' && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="search-options-toggle-btn"
-                    aria-expanded={isSearchOptionsOpen}
-                    onClick={() => setIsSearchOptionsOpen((prev) => !prev)}
-                    disabled={isBusy}
-                    className={`h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
-                      isSearchOptionsOpen || hasNonDefaultSearchOptions
-                        ? 'bg-accent-tint border-accent-border text-accent'
-                        : 'bg-canvas border-subtle text-ink-muted hover:text-ink hover:border-strong'
-                    }`}
-                    title="Configure match mode (Hybrid / Exact / Regex), clickable filter operators, and Repo Groups"
+                <SlidersHorizontal
+                  size={13}
+                  weight={isSearchOptionsOpen || hasNonDefaultSearchOptions ? 'duotone' : 'regular'}
+                  className="shrink-0"
+                />
+                <span>Options</span>
+                {effectiveSearchMode !== 'hybrid' && (
+                  <span className="px-1 rounded bg-warn-tint text-warn border border-warn-border font-mono text-[10px] capitalize">
+                    {effectiveSearchMode}
+                  </span>
+                )}
+                {effectiveScopeMode === 'all' && (
+                  <span
+                    data-testid="options-all-repos-badge"
+                    className="px-1 rounded bg-accent-tint text-accent border border-accent-border font-mono text-[10px]"
                   >
-                    <SlidersHorizontal
-                      size={13}
-                      weight={isSearchOptionsOpen || hasNonDefaultSearchOptions ? 'duotone' : 'regular'}
-                      className="shrink-0"
-                    />
-                    <span>Options</span>
-                    {effectiveSearchMode !== 'hybrid' && (
-                      <span className="px-1 rounded bg-warn-tint text-warn border border-warn-border font-mono text-[10px] capitalize">
-                        {effectiveSearchMode}
-                      </span>
-                    )}
-                    {effectiveScopeMode === 'all' && (
-                      <span
-                        data-testid="options-all-repos-badge"
-                        className="px-1 rounded bg-accent-tint text-accent border border-accent-border font-mono text-[10px]"
-                      >
-                        All Repos
-                      </span>
-                    )}
-                  </button>
+                    All Repos
+                  </span>
+                )}
+              </button>
 
-                  {activeGroup && effectiveScopeMode !== 'all' && (
-                    <button
-                      type="button"
-                      data-testid="composer-active-group-pill"
-                      onClick={() => onOpenRepoGroups?.()}
-                      disabled={isBusy || !onOpenRepoGroups}
-                      className="h-7 px-2 rounded-lg bg-accent-tint border border-accent-border text-accent hover:bg-accent-tint-hover text-[11px] font-mono flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                      title={`Searching group "${activeGroup.name}" (${activeGroup.repoIds.join(', ')}). Click to manage Repo Groups.`}
-                    >
-                      <Stack size={13} weight="duotone" className="shrink-0" />
-                      <span className="max-w-[130px] truncate">
-                        {activeGroup.name} ({activeGroup.repoIds.length})
-                      </span>
-                    </button>
-                  )}
-                </>
-              )}
-
-              {effectiveMode === 'chat' && !isSlmReady && !isSlmLoading && (
-                <div
-                  data-testid="general-chat-slm-notice"
-                  className="flex items-center gap-1.5 text-[11px] text-warn"
+              {activeGroup && effectiveScopeMode !== 'all' && (
+                <button
+                  type="button"
+                  data-testid="composer-active-group-pill"
+                  onClick={() => onOpenRepoGroups?.()}
+                  disabled={isBusy || !onOpenRepoGroups}
+                  className="h-7 px-2 rounded-lg bg-accent-tint border border-accent-border text-accent hover:bg-accent-tint-hover text-[11px] font-mono flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  title={`Searching group "${activeGroup.name}" (${activeGroup.repoIds.join(', ')}). Click to manage Repo Groups.`}
                 >
-                  <span>Needs local AI model</span>
-                  {onLoadWebLLM && (
-                    <button
-                      type="button"
-                      data-testid="composer-load-slm-btn"
-                      onClick={onLoadWebLLM}
-                      className="px-2 h-6 rounded-md bg-accent-tint hover:bg-accent-tint-hover border border-accent-border text-accent font-mono text-[11px] font-medium cursor-pointer transition-colors emil-press"
-                    >
-                      Load {selectedModelLabel}
-                    </button>
-                  )}
-                </div>
+                  <Stack size={13} weight="duotone" className="shrink-0" />
+                  <span className="max-w-[130px] truncate">
+                    {activeGroup.name} ({activeGroup.repoIds.length})
+                  </span>
+                </button>
               )}
 
               {isSlmLoading && (
@@ -694,6 +631,15 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
 
             {/* Right: Shortcut Hint + Submit / Stop */}
             <div className="flex items-center gap-2 shrink-0">
+              {!input && !isBusy && recentQueries.length > 0 && (
+                <span
+                  data-testid="composer-history-hint"
+                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-canvas text-ink-muted border border-subtle rounded select-none"
+                  title="Press ArrowUp / ArrowDown to recall recent queries for this repository"
+                >
+                  ↑↓ History
+                </span>
+              )}
               {!input && !isBusy && (
                 <kbd
                   data-testid="chat-focus-shortcut"
@@ -722,14 +668,10 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
                   data-testid="chat-send-btn"
                   disabled={!input.trim()}
                   onClick={() => handleSubmit()}
-                  className={`h-8 px-3 rounded-lg disabled:bg-elevated disabled:text-ink-muted disabled:opacity-60 disabled:cursor-not-allowed text-on-solid font-medium text-xs flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer emil-press focus:outline-none ${
-                    effectiveMode === 'chat'
-                      ? 'bg-ok-solid hover:bg-ok-solid-hover focus-visible:ring-2 focus-visible:ring-ok'
-                      : 'bg-accent-solid hover:bg-accent-solid-hover focus-visible:ring-2 focus-visible:ring-accent'
-                  }`}
+                  className="h-8 px-3 rounded-lg disabled:bg-elevated disabled:text-ink-muted disabled:opacity-60 disabled:cursor-not-allowed bg-accent-solid hover:bg-accent-solid-hover focus-visible:ring-2 focus-visible:ring-accent text-on-solid font-medium text-xs flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer emil-press focus:outline-none"
                 >
                   <PaperPlaneRight size={13} weight="fill" />
-                  <span>{effectiveMode === 'chat' ? 'Ask AI' : isSlmReady ? 'Ask Code' : 'Search'}</span>
+                  <span>{isSlmReady ? 'Ask Code' : 'Search'}</span>
                 </button>
               )}
             </div>
@@ -738,4 +680,5 @@ export const ResearchComposer: React.FC<ResearchComposerProps> = ({
       </form>
     </div>
   );
-};
+});
+ResearchComposer.displayName = 'ResearchComposer';

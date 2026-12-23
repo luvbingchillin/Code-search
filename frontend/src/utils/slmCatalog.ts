@@ -184,9 +184,10 @@ export function resolveModelTokenBudget(
     };
   }
 
-  // Extract parameter size like "0.5B", "1.5B", "3B", "7B", "8B", "9B", "360M"
+  // Extract parameter size like "0.5B", "1.5B", "3B", "7B", "8B", "9B", "14B", "360M"
   const paramMatch = id.match(/(\d+(?:\.\d+)?)([BM])\b/i);
-  let billions = 1.5;
+  const isExternalApiModel = !/-MLC(-1k)?$/i.test(id) && !CURATED_PROFILE_BY_ID.has(id);
+  let billions = isExternalApiModel ? 7.0 : 1.5;
   if (paramMatch) {
     const val = parseFloat(paramMatch[1]);
     billions = paramMatch[2].toUpperCase() === 'M' ? val / 1000 : val;
@@ -232,9 +233,14 @@ export function resolveModelTokenBudget(
  * (including incomplete `<think>...` prefixes while streaming).
  */
 export function stripReasoningThinkTags(text: string): string {
-  if (!text || !text.includes('<think>')) return text;
+  if (!text || !/<\/?think>/i.test(text)) return text;
   // Remove complete <think>...</think> blocks
   let cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  // If an orphaned closing </think> appears without an opening tag, strip everything up to it
+  const orphanCloseIdx = cleaned.search(/<\/think>/i);
+  if (orphanCloseIdx !== -1 && cleaned.search(/<think>/i) === -1) {
+    cleaned = cleaned.slice(orphanCloseIdx + '</think>'.length);
+  }
   // If an unclosed <think>... block is currently streaming, hide everything after <think>
   const unclosedIdx = cleaned.search(/<think>/i);
   if (unclosedIdx !== -1) {

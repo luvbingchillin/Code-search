@@ -139,11 +139,7 @@ describe('Open-Source Code Search Engine UI', () => {
     expect(onSubmit).toHaveBeenLastCalledWith('/search /async def\\s+\\w+/', {
       searchMode: 'regex',
     });
-
-    // Hiding search options in General Chat mode
-    fireEvent.click(screen.getByTestId('mode-pill-chat'));
-    expect(screen.queryByTestId('search-options-toggle-btn')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('search-matcher-selector')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mode-pill-chat')).not.toBeInTheDocument();
   });
 
   it('ResearchFeed prioritizes SearchHitCards before summary in ast-search mode and below answer in slm mode', () => {

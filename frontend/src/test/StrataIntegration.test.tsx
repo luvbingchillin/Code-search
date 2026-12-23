@@ -31,7 +31,7 @@ const InspectorHarness: React.FC<{
   onToggleViewMode,
   focusRequest,
 }) => {
-  const [mode, setMode] = useState<'files' | 'source' | 'strata'>(viewMode === 'strata' ? 'strata' : 'source');
+  const [mode, setMode] = useState<'files' | 'source' | 'strata' | 'notes'>(viewMode === 'strata' ? 'strata' : 'source');
 
   useEffect(() => {
     if (viewMode) {
@@ -236,11 +236,11 @@ describe('3D Layered Strata Code Dependency Model Integration Suite', () => {
       expect(screen.getByText('Code Map Canvas (Headless Mode)')).toBeInTheDocument();
       expect(screen.getByText(/nodes · .* caller-callee edges · 4 layered tiers/)).toBeInTheDocument();
 
-      // All 4 tiers are rendered
-      expect(screen.getByText('Tier 0')).toBeInTheDocument();
-      expect(screen.getByText('Tier 1')).toBeInTheDocument();
-      expect(screen.getByText('Tier 2')).toBeInTheDocument();
-      expect(screen.getByText('Tier 3')).toBeInTheDocument();
+      // All 4 layers are rendered
+      expect(screen.getByText('Layer 0')).toBeInTheDocument();
+      expect(screen.getByText('Layer 1')).toBeInTheDocument();
+      expect(screen.getByText('Layer 2')).toBeInTheDocument();
+      expect(screen.getByText('Layer 3')).toBeInTheDocument();
 
       // Node chips are clickable without WebGL context
       const sessionChip = screen.getByTestId('strata-node-requests:Session');

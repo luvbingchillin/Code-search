@@ -33,10 +33,10 @@ describe('StrataCanvas Component Suite', () => {
     expect(screen.getByText(/Code Map Canvas/i)).toBeInTheDocument();
     expect(screen.getByText(/4 nodes · 3 caller-callee edges · 4 layered tiers/i)).toBeInTheDocument();
 
-    expect(screen.getByText('Tier 0')).toBeInTheDocument();
-    expect(screen.getByText('Tier 1')).toBeInTheDocument();
-    expect(screen.getByText('Tier 2')).toBeInTheDocument();
-    expect(screen.getByText('Tier 3')).toBeInTheDocument();
+    expect(screen.getByText('Layer 0')).toBeInTheDocument();
+    expect(screen.getByText('Layer 1')).toBeInTheDocument();
+    expect(screen.getByText('Layer 2')).toBeInTheDocument();
+    expect(screen.getByText('Layer 3')).toBeInTheDocument();
   });
 
   it('renders interactive node chips and triggers onSelectNode on click', () => {

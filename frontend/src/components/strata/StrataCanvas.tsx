@@ -36,6 +36,8 @@ export interface StrataCanvasProps {
   defaultGranularity?: StrataGranularity;
 }
 
+let cachedWebGLSupport: boolean | null = null;
+
 /**
  * Checks if WebGL is available in the current environment.
  * Gracefully returns false in JSDOM / headless CI test environments.
@@ -45,13 +47,20 @@ export function isWebGLAvailable(): boolean {
   if (typeof process !== 'undefined' && (process.env?.NODE_ENV === 'test' || Boolean(process.env?.VITEST))) {
     return false;
   }
+  if (cachedWebGLSupport !== null) return cachedWebGLSupport;
   try {
     const canvas = document.createElement('canvas');
-    return Boolean(
+    const gl =
       window.WebGLRenderingContext &&
-        (canvas.getContext('webgl') || canvas.getContext('experimental-webgl') || canvas.getContext('webgl2'))
-    );
+      (canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl'));
+    const supported = Boolean(gl);
+    if (gl && typeof (gl as WebGLRenderingContext).getExtension === 'function') {
+      (gl as WebGLRenderingContext).getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    cachedWebGLSupport = supported;
+    return supported;
   } catch {
+    cachedWebGLSupport = false;
     return false;
   }
 }
@@ -190,6 +199,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
   const [dimUnfocused, setDimUnfocused] = useState<boolean>(true);
   const [isolatedTier, setIsolatedTier] = useState<number | null>(null);
   const [ecoMode, setEcoMode] = useState<boolean>(detectDefaultEcoMode);
+  const [isViewMenuOpen, setIsViewMenuOpen] = useState<boolean>(false);
 
   // Refs synced for 0-React-rerender render loop
   const labelTargetsRef = useRef<Array<{ id: string; label: string; x: number; y: number; z: number; clickId: string }>>([]);
@@ -236,6 +246,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
 
   // Demand-driven dirty-flag render loop state
   const isDirtyRef = useRef<boolean>(true);
+  const isContextLostRef = useRef<boolean>(false);
   const rafIdRef = useRef<number | null>(null);
   const cameraTransitionRef = useRef<{
     startTime: number;
@@ -397,7 +408,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           : (tier.discRadius ?? 38);
       targets.push({
         id: `tier-badge-${tier.tier}`,
-        text: `T${tier.tier} · ${tier.name.split(' ')[0]}`,
+        text: `L${tier.tier} · ${tier.name.split(' ')[0]}`,
         subtext: `${countInMode}`,
         kind: 'tier',
         color: tier.color,
@@ -476,6 +487,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
    * Demand-driven render frame scheduler (0 FPS when idle).
    */
   const markDirty = useCallback(() => {
+    if (isContextLostRef.current) return;
     isDirtyRef.current = true;
     if (rafIdRef.current === null) {
       rafIdRef.current = requestAnimationFrame(() => {
@@ -750,6 +762,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
 
     const handleContextLost = (event: Event) => {
       event.preventDefault();
+      isContextLostRef.current = true;
       setIsContextLost(true);
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
@@ -757,6 +770,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
       }
     };
     const handleContextRestored = () => {
+      isContextLostRef.current = false;
       setIsContextLost(false);
       markDirty();
     };
@@ -963,6 +977,16 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     }
 
     markDirty();
+    return () => {
+      tierGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material.dispose();
+        }
+      });
+      tierGroup.clear();
+    };
   }, [hasWebGL, graphData.tiers, granularity, isolatedTier, showTierPlanes, isLightTheme, markDirty]);
 
   // 3. Build InstancedMeshes for active Granularity + Outline Pool + Edge Pool
@@ -1099,6 +1123,23 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
     }
 
     markDirty();
+    return () => {
+      disposeMesh(moduleInstancedMeshRef);
+      disposeMesh(classInstancedMeshRef);
+      disposeMesh(funcInstancedMeshRef);
+      if (nodeEdgesLineRef.current) {
+        scene.remove(nodeEdgesLineRef.current);
+        nodeEdgesLineRef.current.geometry.dispose();
+        (nodeEdgesLineRef.current.material as THREE.Material).dispose();
+        nodeEdgesLineRef.current = null;
+      }
+      if (edgesLineRef.current) {
+        scene.remove(edgesLineRef.current);
+        edgesLineRef.current.geometry.dispose();
+        (edgesLineRef.current.material as THREE.Material).dispose();
+        edgesLineRef.current = null;
+      }
+    };
   }, [hasWebGL, granularity, graphData.modules, graphData.moduleEdges, classNodes, funcNodes, graphData.edges, markDirty]);
 
   // 3b. Build static CAD wireframe outlines ONLY when graph, granularity, tier filter, or theme changes (ZERO hover churn!)
@@ -1886,7 +1927,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="font-mono font-bold" style={{ color: tierTextColor }}>
-                    Tier {t.tier}
+                    Layer {t.tier}
                   </span>
                   <span className="text-[10px] font-mono text-ink-muted bg-canvas px-1.5 py-0.5 rounded tabular-nums">
                     {t.nodeCount} nodes
@@ -1944,8 +1985,8 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         className="w-full h-full block outline-none"
       />
 
-      {/* Floating View, Granularity, Projection & Edge Controls HUD */}
-      <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-end gap-1.5 z-10 pointer-events-none">
+      {/* Floating View, Granularity, Projection & Edge Controls HUD (single-row + View popover) */}
+      <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-end gap-1.5 z-10 pointer-events-none">
         {/* Modules | Symbols Granularity Switcher */}
         <div
           role="group"
@@ -2020,90 +2061,111 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
           </button>
         </div>
 
-        {/* Edge Visibility Mode */}
-        <div
-          role="group"
-          aria-label="Edge visibility mode"
-          className="inline-flex items-center rounded border border-strong bg-panel/95 p-0.5 text-[10px] @[520px]:text-[11px] font-mono shadow-sm backdrop-blur-xs pointer-events-auto shrink-0"
-        >
-          {(
-            [
-              { id: 'focused', label: 'Focused' },
-              { id: 'cross-tier', label: 'Cross-Tier' },
-              { id: 'all', label: 'All' },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              data-testid={`strata-edge-mode-${opt.id}`}
-              onClick={() => setEdgeMode(opt.id)}
-              aria-pressed={edgeMode === opt.id}
-              className={`min-h-[24px] px-2 rounded transition-colors cursor-pointer whitespace-nowrap ${
-                edgeMode === opt.id
-                  ? 'bg-accent-tint text-accent font-semibold'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
+        {/* Secondary Display Options Popover */}
+        <div className="relative pointer-events-auto shrink-0">
+          <button
+            type="button"
+            data-testid="strata-view-options-btn"
+            aria-expanded={isViewMenuOpen}
+            aria-haspopup="true"
+            onClick={() => setIsViewMenuOpen((prev) => !prev)}
+            className={`min-h-[26px] px-2.5 text-[10px] @[520px]:text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm whitespace-nowrap ${
+              isViewMenuOpen
+                ? 'border-accent-border bg-accent-tint text-accent'
+                : 'border-strong bg-panel/95 text-ink-secondary hover:text-ink'
+            }`}
+          >
+            View ▾
+          </button>
+          {isViewMenuOpen && (
+            <div
+              data-testid="strata-view-options-popover"
+              className="absolute right-0 mt-1.5 w-52 rounded-xl border border-strong bg-panel/98 p-2.5 shadow-xl backdrop-blur-md space-y-2.5 text-[11px] font-mono z-30"
             >
-              {opt.label}
-            </button>
-          ))}
+              <div className="space-y-1">
+                <div className="text-[10px] uppercase tracking-wider text-ink-muted">Connections</div>
+                <div role="group" aria-label="Edge visibility mode" className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'focused', label: 'Focused' },
+                      { id: 'cross-tier', label: 'Layers' },
+                      { id: 'all', label: 'All' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`strata-edge-mode-${opt.id}`}
+                      onClick={() => setEdgeMode(opt.id)}
+                      aria-pressed={edgeMode === opt.id}
+                      className={`py-1 px-1.5 rounded border text-[10px] transition-colors cursor-pointer ${
+                        edgeMode === opt.id
+                          ? 'border-accent-border bg-accent-tint text-accent font-semibold'
+                          : 'border-subtle bg-canvas text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1 border-t border-subtle">
+                <button
+                  type="button"
+                  data-testid="strata-toggle-labels-btn"
+                  onClick={() => {
+                    setShowLandmarks((prev) => !prev);
+                    markDirty();
+                  }}
+                  aria-pressed={showLandmarks}
+                  className={`flex-1 py-1 px-2 text-[10px] rounded border transition-colors cursor-pointer ${
+                    showLandmarks
+                      ? 'border-accent-border bg-accent-tint text-accent'
+                      : 'border-subtle bg-canvas text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  Labels
+                </button>
+                <button
+                  type="button"
+                  data-testid="strata-toggle-dim-btn"
+                  onClick={() => {
+                    setDimUnfocused((prev) => !prev);
+                    markDirty();
+                  }}
+                  aria-pressed={dimUnfocused}
+                  className={`flex-1 py-1 px-2 text-[10px] rounded border transition-colors cursor-pointer ${
+                    dimUnfocused
+                      ? 'border-accent-border bg-accent-tint text-accent'
+                      : 'border-subtle bg-canvas text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  Focus Dim
+                </button>
+                <button
+                  type="button"
+                  data-testid="strata-toggle-eco-btn"
+                  onClick={() => setEcoMode((prev) => !prev)}
+                  aria-pressed={ecoMode}
+                  className={`py-1 px-2 text-[10px] rounded border transition-colors cursor-pointer ${
+                    ecoMode
+                      ? 'border-ok-border bg-ok-tint text-ok'
+                      : 'border-subtle bg-canvas text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  Eco
+                </button>
+              </div>
+            </div>
+          )}
         </div>
-
-        <button
-          type="button"
-          data-testid="strata-toggle-labels-btn"
-          onClick={() => {
-            setShowLandmarks((prev) => !prev);
-            markDirty();
-          }}
-          aria-pressed={showLandmarks}
-          className={`min-h-[26px] px-2 text-[10px] @[520px]:text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap ${
-            showLandmarks
-              ? 'border-accent-border bg-accent-tint text-accent'
-              : 'border-strong bg-panel/95 text-ink-muted hover:text-ink'
-          }`}
-        >
-          Labels
-        </button>
-
-        <button
-          type="button"
-          data-testid="strata-toggle-dim-btn"
-          onClick={() => {
-            setDimUnfocused((prev) => !prev);
-            markDirty();
-          }}
-          aria-pressed={dimUnfocused}
-          className={`min-h-[26px] px-2 text-[10px] @[520px]:text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap ${
-            dimUnfocused
-              ? 'border-accent-border bg-accent-tint text-accent'
-              : 'border-strong bg-panel/95 text-ink-muted hover:text-ink'
-          }`}
-        >
-          Focus Dim
-        </button>
-
-        <button
-          type="button"
-          data-testid="strata-toggle-eco-btn"
-          onClick={() => setEcoMode((prev) => !prev)}
-          aria-pressed={ecoMode}
-          className={`min-h-[26px] px-2 text-[10px] @[520px]:text-[11px] font-mono rounded border transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap ${
-            ecoMode
-              ? 'border-ok-border bg-ok-tint text-ok'
-              : 'border-strong bg-panel/95 text-ink-muted hover:text-ink'
-          }`}
-        >
-          Eco
-        </button>
 
         {hasFocusableNodes && (
           <button
             type="button"
             data-testid="strata-focus-cited-btn"
             onClick={handleFocusCited}
-            className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-semibold rounded border border-accent-solid bg-accent-solid text-on-solid hover:bg-accent-solid-hover transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press"
+            className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-semibold rounded border border-accent-solid bg-accent-solid text-on-solid hover:bg-accent-solid-hover transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press shrink-0"
           >
             Focus Cited
           </button>
@@ -2111,7 +2173,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
         <button
           type="button"
           onClick={handleResetCamera}
-          className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-medium rounded border border-strong bg-panel/95 text-ink hover:border-accent-border hover:text-accent transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press"
+          className="min-h-[26px] px-2.5 text-[10px] @[520px]:text-xs font-mono font-medium rounded border border-strong bg-panel/95 text-ink hover:border-accent-border hover:text-accent transition-colors cursor-pointer shadow-sm pointer-events-auto whitespace-nowrap emil-press shrink-0"
         >
           Reset View
         </button>
@@ -2195,7 +2257,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
               onClick={() => setIsolatedTier(null)}
               className="text-[10px] text-accent hover:text-accent-strong underline cursor-pointer"
             >
-              All Tiers
+              All Layers
             </button>
           )}
         </div>
@@ -2223,7 +2285,7 @@ export const StrataCanvas: React.FC<StrataCanvasProps> = React.memo(({
             >
               <span className="w-2.5 h-2.5 rounded-sm inline-block shrink-0" style={{ backgroundColor: tierTextColor }} />
               <span className="font-semibold shrink-0" style={{ color: tierTextColor }}>
-                T{tier.tier}:
+                L{tier.tier}:
               </span>
               <span className="truncate max-w-[120px] @[480px]:max-w-[175px]">{tier.name}</span>
               <span className="text-[10px] text-ink-muted ml-auto shrink-0 tabular-nums">({count})</span>

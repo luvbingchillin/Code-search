@@ -14,10 +14,14 @@ import {
   FolderSimple,
   GitBranch,
   MagnifyingGlass,
+  NotePencil,
+  PushPin,
   SidebarSimple,
   X,
 } from '@phosphor-icons/react';
 import { AstCodeChunk, FileSymbolNode, RepoGroup, RepositoryItem } from '../../types';
+import type { UseResearchNotesReturn } from '../../hooks/useResearchNotes';
+import { ResearchNotesPanel } from './ResearchNotesPanel';
 import { CodeDisplay } from '../viewer/CodeDisplay';
 import { ASTMetadataInspector } from '../viewer/ASTMetadataInspector';
 import { RepoFileTree } from '../viewer/RepoFileTree';
@@ -42,7 +46,20 @@ const isTestEnv =
     (process.env?.NODE_ENV === 'test' || Boolean(process.env?.VITEST))) ||
   (typeof window !== 'undefined' && Boolean((window as any).__VITEST_ENVIRONMENT__));
 
+const MAX_STRATA_CACHE_ENTRIES = 8;
 const strataGraphCache = new Map<string, StrataGraphData>();
+
+function cacheStrataGraph(repoId: string, data: StrataGraphData): void {
+  if (strataGraphCache.has(repoId)) {
+    strataGraphCache.delete(repoId);
+  }
+  strataGraphCache.set(repoId, data);
+  while (strataGraphCache.size > MAX_STRATA_CACHE_ENTRIES) {
+    const oldestKey = strataGraphCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    strataGraphCache.delete(oldestKey);
+  }
+}
 
 export function invalidateStrataGraphCache(repoId?: string): void {
   if (repoId) {
@@ -74,13 +91,13 @@ function formatReadableKind(chunk: AstCodeChunk): { shortLabel: string; longLabe
     case 'Block':
       return { shortLabel: 'block', longLabel: 'Code Block' };
     default:
-      return { shortLabel: chunk.astNodeType, longLabel: chunk.astNodeType };
+      return { shortLabel: 'def', longLabel: 'Definition' };
   }
 }
 
 export interface EvidenceInspectorProps {
-  mode: 'files' | 'source' | 'strata';
-  onChangeMode: (mode: 'files' | 'source' | 'strata') => void;
+  mode: 'files' | 'source' | 'strata' | 'notes';
+  onChangeMode: (mode: 'files' | 'source' | 'strata' | 'notes') => void;
   onClose: () => void;
   isExpanded: boolean;
   onToggleExpand: () => void;
@@ -104,6 +121,7 @@ export interface EvidenceInspectorProps {
   targetLineRequest?: { chunkId: string; line: number; nonce: number } | null;
   repoSwitchNonce?: number;
   reconnectNonce?: number;
+  researchNotes?: UseResearchNotesReturn;
 }
 
 export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
@@ -132,6 +150,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   targetLineRequest,
   repoSwitchNonce = 0,
   reconnectNonce = 0,
+  researchNotes,
 }) => {
   const [localExpandedFilesPinned, setLocalExpandedFilesPinned] = useState(true);
   const effectiveExpandedFilesPinned =
@@ -162,6 +181,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   const [strataErrorKind, setStrataErrorKind] = useState<'offline' | 'http' | null>(null);
   const [strataErrorDetail, setStrataErrorDetail] = useState<string | null>(null);
   const [strataRetryTick, setStrataRetryTick] = useState<number>(0);
+  const lastConsumedRetryTickRef = React.useRef<number>(0);
   const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
   const [traceSymbolId, setTraceSymbolId] = useState<string | null>(null);
   const [activeCameraFocus, setActiveCameraFocus] = useState<{
@@ -195,11 +215,13 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
       return;
     }
 
-    if (mode !== 'strata' && !isInspectorRefsOpen) {
+    if (mode !== 'strata' && mode !== 'notes' && !isInspectorRefsOpen) {
       return;
     }
 
-    if (strataRetryTick > 0) {
+    const isExplicitRetry = strataRetryTick > lastConsumedRetryTickRef.current;
+    if (isExplicitRetry) {
+      lastConsumedRetryTickRef.current = strataRetryTick;
       strataGraphCache.delete(activeRepoId);
     } else if (!isTestEnv) {
       const cached = strataGraphCache.get(activeRepoId);
@@ -213,16 +235,17 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     }
 
     let isMounted = true;
+    const ac = new AbortController();
     setIsLoadingStrata(true);
     setStrataErrorKind(null);
     setStrataErrorDetail(null);
     apiClient
-      .getRepoStrataGraph(activeRepoId)
+      .getRepoStrataGraph(activeRepoId, { signal: ac.signal })
       .then((rawGraph) => {
         if (isMounted && rawGraph && rawGraph.nodes) {
           const layouted = computeStrataLayout(rawGraph, STRATA_VIEW_LAYOUT_OPTIONS);
           if (!isTestEnv) {
-            strataGraphCache.set(activeRepoId, layouted);
+            cacheStrataGraph(activeRepoId, layouted);
           }
           setStrataGraphData(layouted);
           setStrataErrorKind(null);
@@ -230,6 +253,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
         }
       })
       .catch((err) => {
+        if (ac.signal.aborted || err?.name === 'AbortError') return;
         console.warn('Failed to load strata graph from backend:', err);
         if (isMounted) {
           setStrataGraphData(
@@ -238,9 +262,12 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
           if (err instanceof ApiHttpError) {
             setStrataErrorKind('http');
             setStrataErrorDetail(`HTTP ${err.status}: ${err.detail}`);
-          } else {
+          } else if (isBackendOfflineError(err)) {
             setStrataErrorKind('offline');
             setStrataErrorDetail(null);
+          } else {
+            setStrataErrorKind('http');
+            setStrataErrorDetail(err instanceof Error ? err.message : 'Unable to load Code Map');
           }
         }
       })
@@ -250,6 +277,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
 
     return () => {
       isMounted = false;
+      ac.abort();
     };
   }, [activeRepoId, strataRetryTick, mode, isInspectorRefsOpen]);
 
@@ -267,11 +295,15 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
       return;
     }
     let isMounted = true;
+    const ac = new AbortController();
     setIsLoadingFullFile(true);
     setFullFileError(null);
     const targetRepoId = resolveChunkRepoId(selectedChunk, activeRepoId, activeGroup);
     apiClient
-      .getRepoFileContent(targetRepoId, selectedChunk.filePath, { throwOnError: true })
+      .getRepoFileContent(targetRepoId, selectedChunk.filePath, {
+        signal: ac.signal,
+        throwOnError: true,
+      })
       .then((resp) => {
         if (!isMounted) return;
         if (resp?.content !== undefined && resp?.content !== null) {
@@ -283,7 +315,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
         }
       })
       .catch((err) => {
-        if (!isMounted) return;
+        if (!isMounted || ac.signal.aborted || err?.name === 'AbortError') return;
         setFullFileContent(null);
         setIsFullFileMode(false);
         const detail =
@@ -299,6 +331,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
       });
     return () => {
       isMounted = false;
+      ac.abort();
     };
   }, [isFullFileMode, activeRepoId, activeGroup, selectedChunk?.filePath, selectedChunk?.repoFullName]);
 
@@ -399,16 +432,34 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
   };
 
   useEffect(() => {
-    if (!inspectedNodeId) return;
+    const hasStrataOverlay = mode === 'strata' && Boolean(inspectedNodeId || traceSymbolId);
+    const hasSourceOverlay = mode === 'source' && (isSearchActive || isInspectorRefsOpen);
+    if (!hasStrataOverlay && !hasSourceOverlay) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
+      if (e.key !== 'Escape') return;
+      // Never steal Escape from an open modal dialog
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      e.stopPropagation();
+      if (mode === 'source') {
+        if (isSearchActive) {
+          setSearchTerm('');
+          setIsSearchActive(false);
+          return;
+        }
+        if (isInspectorRefsOpen) {
+          setIsInspectorRefsOpen(false);
+          return;
+        }
+      }
+      if (traceSymbolId) {
+        setTraceSymbolId(null);
+      } else {
         setInspectedNodeId(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [inspectedNodeId]);
+  }, [mode, inspectedNodeId, traceSymbolId, isSearchActive, isInspectorRefsOpen]);
 
   const inspectedNode = useMemo(() => {
     if (!inspectedNodeId || !strataGraphData) return null;
@@ -676,6 +727,61 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
     onChangeMode('source');
   };
 
+  const handleCodeMapSelectNode = React.useCallback(
+    (id: string) => {
+      handleSelectStrataNode(id, false);
+    },
+    [handleSelectStrataNode]
+  );
+
+  const handleCodeMapClearSelection = React.useCallback(() => {
+    setInspectedNodeId(null);
+    setTraceSymbolId(null);
+  }, []);
+
+  const handleOpenTreeFile = async (filePath: string, fileName: string) => {
+    const targetRepo = activeRepoId;
+    if (!targetRepo) return;
+    // If a chunk for this file is already loaded, select it and expand to full file immediately
+    const existing = chunks.find(
+      (c) =>
+        c.filePath === filePath ||
+        c.filePath.replace(/\\/g, '/').endsWith(`/${filePath.replace(/\\/g, '/')}`)
+    );
+    if (existing) {
+      onSelectChunk(existing.id);
+      setIsFullFileMode(true);
+      onChangeMode('source');
+      return;
+    }
+    const resp = await apiClient.getRepoFileContent(targetRepo, filePath);
+    if (!resp) return;
+    const totalLines = Math.max(1, resp.total_lines || resp.content.split(/\r?\n/).length);
+    const syntheticChunk: AstCodeChunk = {
+      id: `file:${targetRepo}:${filePath}`,
+      filePath,
+      fileName,
+      astNodeType: 'Block',
+      identifier: fileName,
+      startLine: 1,
+      endLine: totalLines,
+      code: resp.content,
+      relevanceScore: 1,
+      repoFullName: targetRepo,
+    };
+    onAddChunk?.(syntheticChunk);
+    setFullFileContent(resp.content);
+    setIsFullFileMode(true);
+    onChangeMode('source');
+  };
+
+  const formatGroupMemberLabel = (memberId: string): string => {
+    if (memberId.includes('__')) {
+      return memberId.replace(/__/g, '/');
+    }
+    return memberId;
+  };
+
   const renderFilesBrowser = (allowSidebarClose: boolean) => (
     <div className="h-full flex flex-col min-h-0">
       {activeGroup && activeGroup.repoIds.length > 1 && onSelectGroupMember && (
@@ -710,7 +816,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                       : 'bg-panel text-ink-muted hover:text-ink border border-subtle'
                   }`}
                 >
-                  {memberId}
+                  {formatGroupMemberLabel(memberId)}
                 </button>
               );
             })}
@@ -723,6 +829,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
           activeChunkId={selectedChunkId}
           reconnectNonce={reconnectNonce}
           onSelectSymbol={handleDefaultTreeSymbolSelect}
+          onOpenFile={handleOpenTreeFile}
           onClose={allowSidebarClose ? handleToggleExpandedFiles : undefined}
         />
       </div>
@@ -775,7 +882,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               data-testid="view-mode-files-btn"
               aria-pressed={mode === 'files'}
               onClick={() => onChangeMode('files')}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`h-6 px-1.5 @[480px]:px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                 mode === 'files'
                   ? 'bg-accent-tint text-accent border border-accent-border'
                   : 'text-ink-muted hover:text-ink border border-transparent'
@@ -789,7 +896,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               data-testid="view-mode-code-btn"
               aria-pressed={mode === 'source'}
               onClick={() => onChangeMode('source')}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`h-6 px-1.5 @[480px]:px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
                 mode === 'source'
                   ? 'bg-accent-tint text-accent border border-accent-border'
                   : 'text-ink-muted hover:text-ink border border-transparent'
@@ -803,15 +910,42 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
               data-testid="view-mode-strata-btn"
               aria-pressed={mode === 'strata'}
               onClick={() => onChangeMode('strata')}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`h-6 px-1.5 @[480px]:px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                 mode === 'strata'
                   ? 'bg-accent-tint text-accent border border-accent-border'
                   : 'text-ink-muted hover:text-ink border border-transparent'
               }`}
             >
               <StrataIcon size={13} active={mode === 'strata'} className="shrink-0" />
-              <span>Code Map</span>
+              <span className="hidden @[480px]:inline">Code Map</span>
+              <span className="@[480px]:hidden">Map</span>
             </button>
+            {researchNotes && (
+              <button
+                type="button"
+                data-testid="view-mode-notes-btn"
+                aria-pressed={mode === 'notes'}
+                onClick={() => onChangeMode('notes')}
+                className={`h-6 px-1.5 @[480px]:px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                  mode === 'notes'
+                    ? 'bg-accent-tint text-accent border border-accent-border'
+                    : 'text-ink-muted hover:text-ink border border-transparent'
+                }`}
+                title="Context Pack — curate functions, traces & answers to export as AGENT_CONTEXT.md or an onboarding brief"
+              >
+                <NotePencil size={13} weight={mode === 'notes' ? 'duotone' : 'regular'} className="shrink-0" />
+                <span className="hidden @[540px]:inline">Context Pack</span>
+                <span className="@[540px]:hidden">Pack</span>
+                {researchNotes.notes.length > 0 && (
+                  <span
+                    data-testid="notes-count-badge"
+                    className="px-1 rounded bg-canvas text-accent font-mono text-[10px] tabular-nums"
+                  >
+                    {researchNotes.notes.length}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {mode === 'source' && navHistory.length > 0 && (
@@ -916,23 +1050,42 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                 </button>
               )}
 
-              <button
-                type="button"
-                data-testid="toggle-full-file-btn"
-                aria-pressed={isFullFileMode}
-                onClick={() => setIsFullFileMode((prev) => !prev)}
-                className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors emil-press ${
-                  isFullFileMode
-                    ? 'bg-accent-tint text-accent border-accent-border'
-                    : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
-                }`}
-                title={isFullFileMode ? 'Show definition only' : 'Show full file'}
+              <div
+                role="group"
+                aria-label="Source display mode"
+                className="inline-flex items-center h-7 rounded-md border border-subtle bg-panel p-0.5 text-xs"
               >
-                <FileText size={14} weight={isFullFileMode ? 'duotone' : 'regular'} className="shrink-0" />
-                <span className="hidden @[520px]:inline whitespace-nowrap">
-                  {isFullFileMode ? 'Snippet' : 'Full File'}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="source-snippet-mode-btn"
+                  aria-pressed={!isFullFileMode}
+                  onClick={() => setIsFullFileMode(false)}
+                  className={`h-6 px-2 rounded text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                    !isFullFileMode
+                      ? 'bg-accent-tint text-accent font-medium'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                  title="Show matching definition snippet"
+                >
+                  <span className="hidden @[560px]:inline">Snippet</span>
+                  <span className="@[560px]:hidden">Def</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="toggle-full-file-btn"
+                  aria-pressed={isFullFileMode}
+                  onClick={() => setIsFullFileMode((prev) => !prev)}
+                  className={`h-6 px-2 rounded text-[11px] flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                    isFullFileMode
+                      ? 'bg-accent-tint text-accent font-medium'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                  title={isFullFileMode ? 'Viewing full file (click to return to snippet)' : 'View full file'}
+                >
+                  <FileText size={13} weight={isFullFileMode ? 'duotone' : 'regular'} className="shrink-0" />
+                  <span className="hidden @[520px]:inline">Full File</span>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -979,6 +1132,48 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   >
                     <ArrowSquareOut size={14} weight="bold" />
                   </a>
+                );
+              })()}
+
+              {researchNotes && selectedChunk && (() => {
+                const pinned = researchNotes.isPinned(selectedChunk.id);
+                return (
+                  <button
+                    type="button"
+                    data-testid="pin-source-note-btn"
+                    aria-pressed={pinned}
+                    onClick={() =>
+                      researchNotes.togglePinNote({
+                        sourceId: selectedChunk.id,
+                        kind: 'symbol',
+                        title: selectedChunk.identifier,
+                        filePath: selectedChunk.filePath,
+                        startLine: selectedChunk.startLine,
+                        endLine: selectedChunk.endLine,
+                        astNodeType: selectedChunk.astNodeType,
+                        language: selectedChunk.language,
+                        code: selectedChunk.code,
+                        callers: selectedChunkCallers.map((c) => c.identifier),
+                        callees: selectedChunk.calls ?? [],
+                      })
+                    }
+                    className={`h-7 px-2 rounded-md text-xs flex items-center gap-1 border cursor-pointer transition-colors emil-press ${
+                      pinned
+                        ? 'bg-accent-tint border-accent-border text-accent'
+                        : 'bg-panel text-ink-secondary hover:text-ink border-subtle hover:border-strong'
+                    }`}
+                    title={
+                      pinned
+                        ? 'Remove this definition from your exportable Context Pack'
+                        : 'Add this definition (exact file:line, callers/callees & code) to your exportable Context Pack'
+                    }
+                    aria-label={pinned ? 'Remove from Context Pack' : 'Add to Context Pack'}
+                  >
+                    <PushPin size={13} weight={pinned ? 'fill' : 'regular'} className="shrink-0" />
+                    <span className="hidden @[600px]:inline whitespace-nowrap">
+                      {pinned ? 'In Pack' : 'Add to Pack'}
+                    </span>
+                  </button>
                 );
               })()}
 
@@ -1080,7 +1275,25 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
 
       {/* Body */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative bg-canvas">
-        {mode === 'files' ? (
+        {mode === 'notes' && researchNotes ? (
+          <ResearchNotesPanel
+            repo={activeRepo}
+            notes={researchNotes.notes}
+            strataGraph={strataGraphData}
+            onRemoveNote={researchNotes.removeNote}
+            onUpdateComment={researchNotes.updateNoteComment}
+            onClearNotes={researchNotes.clearRepoNotes}
+            onOpenSymbol={(chunkId) => {
+              onChangeMode('source');
+              onSelectChunk(chunkId);
+            }}
+            onOpenTrace={(symbolId) => {
+              onChangeMode('strata');
+              setInspectedNodeId(symbolId);
+              setTraceSymbolId(symbolId);
+            }}
+          />
+        ) : mode === 'files' ? (
           <div data-testid="files-rail-container" className="flex-1 min-h-0 flex flex-col">
             {renderFilesBrowser(false)}
           </div>
@@ -1107,7 +1320,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                           : 'bg-panel text-ink-muted hover:text-ink border border-subtle'
                       }`}
                     >
-                      {memberId}
+                      {formatGroupMemberLabel(memberId)}
                     </button>
                   ))}
                 </div>
@@ -1125,7 +1338,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   </div>
                   <p className="text-sm font-semibold text-ink">No repository connected</p>
                   <p className="text-xs text-ink-muted max-w-xs leading-relaxed">
-                    Connect a local or GitHub repository to explore its 3D architecture and call-graph Code Map.
+                    Connect a local or GitHub repository to explore its 2D and 3D architecture and call-graph Code Map.
                   </p>
                   <button
                     type="button"
@@ -1192,11 +1405,8 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                   graphData={strataGraphData}
                   highlightedChunkIds={highlightedChunkIds}
                   selectedChunkId={inspectedNodeId}
-                  onSelectNode={(id) => handleSelectStrataNode(id, false)}
-                  onClearSelection={() => {
-                    setInspectedNodeId(null);
-                    setTraceSymbolId(null);
-                  }}
+                  onSelectNode={handleCodeMapSelectNode}
+                  onClearSelection={handleCodeMapClearSelection}
                   traceSymbolId={traceSymbolId}
                   onTraceSymbol={setTraceSymbolId}
                   focusTargetId={resolvedFocusTargetId}
@@ -1267,34 +1477,98 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 mb-3">
+                  <div className="space-y-1.5 mb-3">
                     <button
                       type="button"
                       data-testid="open-in-code-viewer-btn"
                       onClick={handleOpenInSourceView}
-                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap"
+                      className="w-full py-1.5 px-2.5 rounded-lg bg-accent-solid hover:bg-accent-solid-hover text-on-solid font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap"
                     >
                       <FileCode size={13} weight="duotone" />
                       <span>Open in Source View</span>
                       <ArrowSquareOut size={12} weight="bold" />
                     </button>
-                    <button
-                      type="button"
-                      data-testid="trace-in-codemap-btn"
-                      onClick={() =>
-                        setTraceSymbolId((prev) => (prev === inspectedNode.id ? null : inspectedNode.id))
-                      }
-                      aria-pressed={traceSymbolId === inspectedNode.id}
-                      className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap ${
-                        traceSymbolId === inspectedNode.id
-                          ? 'border-accent bg-accent-tint text-accent'
-                          : 'border-strong bg-canvas hover:border-accent-border text-ink-secondary hover:text-accent'
-                      }`}
-                      title="Show focused 3-column caller & callee trace"
-                    >
-                      <GitBranch size={12} weight="bold" />
-                      <span>Trace</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="trace-in-codemap-btn"
+                        onClick={() =>
+                          setTraceSymbolId((prev) => (prev === inspectedNode.id ? null : inspectedNode.id))
+                        }
+                        aria-pressed={traceSymbolId === inspectedNode.id}
+                        className={`flex-1 py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap ${
+                          traceSymbolId === inspectedNode.id
+                            ? 'border-accent bg-accent-tint text-accent'
+                            : 'border-strong bg-canvas hover:border-accent-border text-ink-secondary hover:text-accent'
+                        }`}
+                        title="Show focused 3-column caller & callee trace"
+                      >
+                        <GitBranch size={12} weight="bold" />
+                        <span>Trace</span>
+                      </button>
+                      {researchNotes && (() => {
+                        const isTracing = traceSymbolId === inspectedNode.id;
+                        const pinKey = isTracing ? `trace:${inspectedNode.id}` : inspectedNode.id;
+                        const pinned = researchNotes.isPinned(pinKey);
+                        const handleToggleMapPin = async () => {
+                          if (pinned) {
+                            researchNotes.togglePinNote({
+                              sourceId: pinKey,
+                              kind: isTracing ? 'trace' : 'symbol',
+                              title: inspectedNode.identifier,
+                            });
+                            return;
+                          }
+                          let hydratedChunk = chunks.find(
+                            (c) => c.id === inspectedNode.id || c.identifier === inspectedNode.identifier
+                          );
+                          if (!isTracing && !hydratedChunk) {
+                            try {
+                              hydratedChunk = (await apiClient.getChunkById(inspectedNode.id)) ?? undefined;
+                            } catch {
+                              // Fall back cleanly to metadata-only pin if offline
+                            }
+                          }
+                          researchNotes.togglePinNote({
+                            sourceId: pinKey,
+                            kind: isTracing ? 'trace' : 'symbol',
+                            title: inspectedNode.identifier,
+                            filePath: inspectedNode.filePath,
+                            startLine: hydratedChunk?.startLine ?? inspectedNode.startLine,
+                            endLine: hydratedChunk?.endLine ?? inspectedNode.endLine,
+                            astNodeType: inspectedNode.astNodeType,
+                            language: hydratedChunk?.language,
+                            code: hydratedChunk?.code,
+                            layerName: `Layer ${inspectedNode.tier}: ${inspectedNode.tierName}`,
+                            callers: inspectedNodeCallers.map((c) => c.identifier),
+                            callees: inspectedNodeCallees.map((e) => e.callName || e.target),
+                          });
+                        };
+                        return (
+                          <button
+                            type="button"
+                            data-testid="pin-map-note-btn"
+                            aria-pressed={pinned}
+                            onClick={() => void handleToggleMapPin()}
+                            className={`flex-1 py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors emil-press font-mono whitespace-nowrap ${
+                              pinned
+                                ? 'border-accent bg-accent-tint text-accent'
+                                : 'border-strong bg-canvas hover:border-accent-border text-ink-secondary hover:text-accent'
+                            }`}
+                            title={
+                              pinned
+                                ? 'Remove from your exportable Context Pack'
+                                : isTracing
+                                ? 'Add this call-chain trace (upstream callers & downstream callees) to your exportable Context Pack'
+                                : 'Add this definition (exact file:line, callers/callees & source code) to your exportable Context Pack'
+                            }
+                          >
+                            <PushPin size={12} weight={pinned ? 'fill' : 'regular'} />
+                            <span>{pinned ? 'In Pack' : isTracing ? 'Add Trace' : 'Add to Pack'}</span>
+                          </button>
+                        );
+                      })()}
+                    </div>
                   </div>
 
                   <div className="mb-2.5 pt-2 border-t border-subtle">
@@ -1314,7 +1588,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                             className="w-full text-left flex items-center justify-between p-1 rounded bg-canvas hover:bg-elevated border border-subtle text-[10px] cursor-pointer"
                           >
                             <span className="text-ok truncate">&larr; {caller.identifier}</span>
-                            <span className="text-ink-muted text-[9px] ml-1">T{caller.tier}</span>
+                            <span className="text-ink-muted text-[9px] ml-1">L{caller.tier}</span>
                           </button>
                         ))}
                       </div>
@@ -1342,7 +1616,7 @@ export const EvidenceInspector: React.FC<EvidenceInspectorProps> = React.memo(({
                             <span className="text-accent truncate">
                               &rarr; {edge.callName || edge.target}
                             </span>
-                            <span className="text-ink-muted text-[9px] ml-1">T{edge.targetTier}</span>
+                            <span className="text-ink-muted text-[9px] ml-1">L{edge.targetTier}</span>
                           </button>
                         ))}
                       </div>

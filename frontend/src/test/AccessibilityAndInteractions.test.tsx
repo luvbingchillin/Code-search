@@ -190,13 +190,16 @@ describe('Accessibility, Layout & Interaction Hardening Suite', () => {
       />
     );
 
+    const snippetBtn = screen.getByTestId('source-snippet-mode-btn');
     const btn = screen.getByTestId('toggle-full-file-btn');
     expect(btn).toHaveTextContent('Full File');
+    expect(snippetBtn).toHaveAttribute('aria-pressed', 'true');
     expect(btn).toHaveAttribute('aria-pressed', 'false');
 
     await user.click(btn);
-    expect(btn).toHaveTextContent('Snippet');
+    expect(btn).toHaveTextContent('Full File');
     expect(btn).toHaveAttribute('aria-pressed', 'true');
+    expect(snippetBtn).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('StudioShell separator supports touch-none and pointer-event resizing', () => {

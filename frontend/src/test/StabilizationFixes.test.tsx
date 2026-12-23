@@ -498,23 +498,6 @@ describe('Application Flows & UX Stabilization Suite', () => {
       });
     }
 
-    // General chat displays inline 1-click Load prompt when SLM is unloaded
-    const onLoadWebLLM = vi.fn();
-    render(
-      <ResearchComposer
-        status={{ state: 'Idle', currentStepMessage: 'Ready', elapsedMs: 0, activeChunkCount: 0 }}
-        onSubmit={vi.fn()}
-        onCancel={vi.fn()}
-        activeMode="chat"
-        webLLMStatus="unloaded"
-        selectedModelLabel="Qwen 1.5B"
-        onLoadWebLLM={onLoadWebLLM}
-      />
-    );
-    expect(screen.getByTestId('general-chat-slm-notice')).toBeInTheDocument();
-    await user.click(screen.getByTestId('composer-load-slm-btn'));
-    expect(onLoadWebLLM).toHaveBeenCalledTimes(1);
-
     // ConnectRepoModal exposes Disconnect button on the active repository row
     vi.spyOn(apiClient, 'getRepositories').mockResolvedValue([
       {

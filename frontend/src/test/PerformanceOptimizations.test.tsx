@@ -21,7 +21,7 @@ describe('Performance & Hardware Optimization Regressions', () => {
       .mockImplementation(async (repoId: string) => getMockStrataGraph(repoId));
 
     const Harness: React.FC = () => {
-      const [mode, setMode] = React.useState<'files' | 'source' | 'strata'>('source');
+      const [mode, setMode] = React.useState<'files' | 'source' | 'strata' | 'notes'>('source');
       return (
         <EvidenceInspector
           mode={mode}
@@ -44,7 +44,7 @@ describe('Performance & Hardware Optimization Regressions', () => {
     await user.click(screen.getByTestId('view-mode-strata-btn'));
     expect(await screen.findByTestId('architecture-flow-canvas')).toBeInTheDocument();
     expect(strataSpy).toHaveBeenCalledTimes(1);
-    expect(strataSpy).toHaveBeenCalledWith('requests');
+    expect(strataSpy).toHaveBeenCalledWith('requests', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it('unloads WebLLM cleanly when invoked with DOM click event object', async () => {

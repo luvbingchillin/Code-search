@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { CircleNotch, Cube, FlowArrow } from '@phosphor-icons/react';
 import type { StrataGraphData } from '../../services/strata/strataLayout';
+import { loadWorkspacePrefs, saveWorkspacePrefs } from '../../utils/workspacePrefs';
 import { ArchitectureFlowCanvas } from './ArchitectureFlowCanvas';
 
 const LazyStrataCanvas = lazy(() =>
@@ -28,9 +29,11 @@ const VIEW_STORAGE_KEY = 'codeseek.codemap.viewMode';
 function readInitialViewMode(fallback: CodeMapViewMode): CodeMapViewMode {
   try {
     if (typeof sessionStorage !== 'undefined') {
-      const saved = sessionStorage.getItem(VIEW_STORAGE_KEY);
-      if (saved === 'flow2d' || saved === 'strata3d') return saved;
+      const sessionSaved = sessionStorage.getItem(VIEW_STORAGE_KEY);
+      if (sessionSaved === 'flow2d' || sessionSaved === 'strata3d') return sessionSaved;
     }
+    const persisted = loadWorkspacePrefs().codeMapView;
+    if (persisted === 'flow2d' || persisted === 'strata3d') return persisted;
   } catch {
     // ignore storage errors in restricted environments
   }
@@ -61,6 +64,7 @@ export const CodeMapPanel: React.FC<CodeMapPanelProps> = React.memo(({
 
   const handleSwitchMode = (next: CodeMapViewMode) => {
     setViewMode(next);
+    saveWorkspacePrefs({ codeMapView: next });
     try {
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem(VIEW_STORAGE_KEY, next);
