@@ -2,6 +2,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 import App from '../App';
 import { GITHUB_REPO_URL } from '../components/Navbar';
+import { runLocalShowcaseSearch } from '../data/liveSearchFixtures';
 
 describe('Showcase Marketing Landing Page Suite', () => {
   it('renders unified branding, skip link, GitHub CTA, and accessible mobile menu drawer', () => {
@@ -101,7 +102,7 @@ describe('Showcase Marketing Landing Page Suite', () => {
     expect(screen.getByText(/Turn Off Wi-Fi\./i)).toBeInTheDocument();
     expect(screen.getByTestId('flow-airgap-badge')).toBeInTheDocument();
     expect(screen.getByTestId('flow-airgap-deflection')).toBeInTheDocument();
-    expect(screen.getByText('EXTERNAL CLOUD')).toBeInTheDocument();
+    expect(screen.getAllByText('EXTERNAL CLOUD').length).toBeGreaterThan(0);
 
     const wifiSwitch = screen.getByTestId('flow-wifi-toggle');
     expect(wifiSwitch).toHaveAttribute('aria-checked', 'true');
@@ -111,8 +112,37 @@ describe('Showcase Marketing Landing Page Suite', () => {
 
     expect(screen.queryByTestId('benchmark-proof-ledger')).not.toBeInTheDocument();
     expect(screen.getByTestId('copy-terminal-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('copy-step-install')).toBeInTheDocument();
+    expect(screen.getByTestId('copy-step-backend')).toBeInTheDocument();
+    expect(screen.getByTestId('copy-step-frontend')).toBeInTheDocument();
     expect(screen.getByText(/React, TypeScript & Tailwind CSS/i)).toBeInTheDocument();
-    expect(screen.getByText(/Python & FastAPI/i)).toBeInTheDocument();
+    expect(screen.getByText(/Python, FastAPI & SQLite \/ LanceDB/i)).toBeInTheDocument();
     expect(screen.getByTestId('github-footer-link')).toHaveAttribute('href', GITHUB_REPO_URL);
+  });
+
+  it('supports Hybrid, Exact, and Regex modes plus TypeScript AST records in Hero live search', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByTestId('hero-preset-TypeScript workflow'));
+    expect(screen.getByTestId('hero-hit-ts-workflow-runner')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('hero-mode-regex'));
+    fireEvent.change(screen.getByTestId('hero-search-input'), { target: { value: '[unclosed' } });
+    expect(screen.getByTestId('hero-regex-error')).toBeInTheDocument();
+
+    const tsExact = runLocalShowcaseSearch('executeCodeRetrievalWorkflowStream', 'exact');
+    expect(tsExact.hits.length).toBe(1);
+    expect(tsExact.hits[0].record.lang).toBe('ts');
+  });
+
+  it('toggles torn-blueprint stage via keyboard Enter and Space', () => {
+    render(<App />);
+
+    const stage = screen.getByTestId('torn-blueprint-stage');
+    expect(stage).not.toHaveClass('is-snapped');
+    fireEvent.keyDown(stage, { key: 'Enter' });
+    expect(stage).toHaveClass('is-snapped');
+    fireEvent.keyDown(stage, { key: ' ' });
+    expect(stage).not.toHaveClass('is-snapped');
   });
 });

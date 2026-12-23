@@ -197,6 +197,7 @@ export const StrataShowcaseCanvas: React.FC<StrataShowcaseCanvasProps> = ({
     controls.enableDamping = !prefersReducedMotion;
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
+    controls.enableZoom = false;
     controls.autoRotate = false;
     controls.autoRotateSpeed = 0.72;
     controls.minDistance = 28;
@@ -558,7 +559,13 @@ export const StrataShowcaseCanvas: React.FC<StrataShowcaseCanvasProps> = ({
       }
     };
 
+    let pendingReplay = false;
     const startBuildSequence = () => {
+      if (!isVisible && !prefersReducedMotion) {
+        pendingReplay = true;
+        return;
+      }
+      pendingReplay = false;
       hasStartedInitialBuild = true;
       if (prefersReducedMotion) {
         resetSettledState(false);
@@ -767,7 +774,7 @@ export const StrataShowcaseCanvas: React.FC<StrataShowcaseCanvasProps> = ({
           const ratio = entry?.intersectionRatio ?? 0;
           isVisible = Boolean(entry?.isIntersecting && ratio >= 0.05);
 
-          if (entry?.isIntersecting && ratio >= 0.35 && !hasStartedInitialBuild) {
+          if (entry?.isIntersecting && ratio >= 0.25 && (!hasStartedInitialBuild || pendingReplay)) {
             startBuildSequence();
             return;
           }
@@ -779,7 +786,7 @@ export const StrataShowcaseCanvas: React.FC<StrataShowcaseCanvasProps> = ({
             rafId = 0;
           }
         },
-        { threshold: [0.05, 0.35] }
+        { threshold: [0.05, 0.25] }
       );
       intersectionObserver.observe(container);
     } else {

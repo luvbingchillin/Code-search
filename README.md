@@ -1,22 +1,23 @@
 # Generative Code Retrieval: Search Engine for Open Source Software
 
-An autonomous, privacy-first developer onboarding tool that retrieves, visualizes, and explains Python codebase architectures using local Edge AI.
+An autonomous, local-first developer onboarding and research workbench that indexes, maps, searches, and explains multi-language codebases with optional browser WebGPU AI, local Ollama / LM Studio, and `AGENT_CONTEXT.md` context export.
 
 This project evolved from the CodeOrient baseline to solve its three critical flaws: semantic fragmentation, cloud latency, and lack of data privacy.
 
 ## Features
 
-- **100% Edge-Computed Privacy**: Zero cloud API dependencies. All local WebGPU LLM inference runs inside the browser via a dedicated Web Worker (`webllm.worker.ts`), while AST indexing, embeddings, and LanceDB search run on your local FastAPI service (`localhost:8000`) guarded by a declarative NemoIR `deny http.fetch` policy that permits only local/relative endpoints.
-- **Curated Multi-SLM WebGPU Runtime (`@nemoir/web-runtime`)**:
-  - Powered by `@nemoir/web-runtime`'s `createWebllmSession()` lifecycle manager with off-main-thread Web Worker inference.
-  - **Curated Coding Shortlist**: `Qwen2.5-Coder` (`0.5B` Turbo, `1.5B` Balanced default, `3B` Code Pro, `7B` Workstation), `Llama-3.2-3B-Instruct`, and `Phi-3.5-mini-instruct (1K)`—plus an optional **Show all WebLLM models** toggle to inspect the full prebuilt WebLLM LLM catalog.
-  - **Hardware Fit & Cache Control**: Pre-flight WebGPU probing (`shader-f16`, adapter info, `navigator.storage.estimate()`), hardware fit badges, OPFS/IndexedDB cached-model grouping, per-model & Clear-All cache deletion, corrupt-shard recovery (`retryLoad`), async WGSL warmup, and adaptive AST prompt/output token budgets (with `<think>` sanitization for reasoning models).
-- **Structural AST-Driven Ingestion**: Tree-sitter Python parser extracting complete function, async function, method, and class nodes with decorators, docstrings, base-class inheritance (`bases`), and call-graph metadata to eliminate semantic fragmentation.
-- **Index-Time Architecture Manifests**: Pre-computed architectural summaries stored per repository for instant (`< 5ms`) `/overview` retrieval.
-- **End-to-End Deterministic NemoIR Orchestration**:
-  - `@nemoir/compiler-wasm` JIT-compiles `codeRetrieval.nemo` (`target: 'web'`) with SHA-256 IR provenance (`irSha256`).
-  - `@nemoir/web-runtime` `WorkflowAgent` executes the 4-stage retrieval workflow (`SearchingAST` $\to$ `EnrichCallees` $\to$ `Synthesizing` / `EmptyFallback`) with `modelOutputValidators` semantic retries and structured event streaming.
-  - `@nemoir/web-ui` `WorkflowTraceDrawer` coalesces live stage/tool telemetry in the chat runner and supports verifiable `.nemotrace` ZIP audit archive export (`TraceRecorder`).
+- **Local-First Architecture with Optional Network Integrations**: Core indexing, search, architecture mapping, and WebGPU/Ollama inference run entirely on your machine (`localhost:8000` + browser Web Worker) with zero required cloud accounts or API keys. The browser retrieval workflow enforces a declarative NemoIR `deny http.fetch` policy restricted to local/relative URLs. *(Optional features—such as public GitHub repo discovery/cloning, public symbol issue lookup, and user-configured OpenAI API endpoints—make network calls only when explicitly invoked.)*
+- **Flexible Local AI: Browser WebGPU SLMs (`@nemoir/web-runtime`) + Ollama / LM Studio / OpenAI-Compatible API**:
+  - **Browser WebGPU**: Powered by `@nemoir/web-runtime`'s `createWebllmSession()` in a dedicated Web Worker (`webllm.worker.ts`) with curated coding models (`Qwen2.5-Coder` `0.5B` / `1.5B` default / `3B` / `7B`, `Llama-3.2-3B-Instruct`, `Phi-3.5-mini-instruct`), hardware fit probing, OPFS cache management, and corrupt-shard recovery (`retryLoad`).
+  - **Local Ollama / LM Studio & OpenAI-Compatible Proxy**: Connect stronger local models (e.g., `qwen2.5-coder:7b` / `14b` via Ollama on `localhost:11434` or LM Studio on `localhost:1234`) or an OpenAI-compatible API routed through `/api/v1/llm/*` with SSRF guards and session-only API key handling.
+- **Structural AST-Driven Multi-Language Ingestion**: Tree-sitter AST parsers for **Python** (`tree-sitter-python`) and **TypeScript / JavaScript** (`tree-sitter-typescript`, `tree-sitter-javascript`) extracting complete functions, methods, classes, decorators, base classes, imports, and call edges—plus structural symbol extraction for Go, Rust, Java, C/C++, C#, Markdown, YAML, JSON, SQL, and Shell.
+- **Index-Time Architecture Manifests & Persistent Workspace Memory**:
+  - Pre-computed architectural summaries stored per repository for instant (`< 5ms`) `/overview` retrieval.
+  - Per-repository and per-group conversation threads persist in local SQLite (`data/workspace.db`), Strata architecture graphs cache persistently in SQLite (`repo_strata_cache`), and UI preferences + per-repo `↑↓` query history persist across reloads.
+- **Build-Time Precompiled NemoIR Workflows & Verified Audit Traces**:
+  - Custom Vite plugin (`vite-plugin-nemoir.ts`) precompiles `codeRetrieval.nemo` and `explainMatches.nemo` at build/dev/test time via `@nemoir/compiler-wasm` (shipping zero runtime WASM to the browser) with canonical `sha256:` IR provenance.
+  - `@nemoir/web-runtime` `WorkflowAgent` executes conditional retrieval/explanation stages with `modelOutputValidators` grounding retries (`maxModelRetries: 1`) and captures live-verified `.nemotrace` audit archives (`verifyArchive()`).
+- **Research Notes & `AGENT_CONTEXT.md` / `Human Brief` Export**: Pin code definitions (with exact line coordinates + callers/callees), call-chain traces, and AI answers into a per-repo **Notes** drawer with developer annotations, live token budget estimates, and one-click Markdown export tailored for coding agents (`AGENT_CONTEXT.md`) or teammates (`onboarding-notes.md`).
 - **GitHub REST API Discovery, Deep-Links & Semantic Code Recommendations**: Search public GitHub repositories by keyword & language (`GET /api/v1/github/search`) with pre-clone size warnings (`> 50 MB`), automatically enrich cloned repos with stars/license/topics/commit SHA (`github_meta`), open commit-pinned line links (`blob/<sha>/<file>#L10-L42`) directly from the Source viewer, check upstream commit freshness (`GET /api/v1/repos/{id}/github-status`), run on-demand public GitHub issue lookups for debugging symbols (strictly disabled for local/private repos), and discover semantically similar code via local vector neighbors (`GET /api/v1/chunks/{id}/similar`) inside the tabbed **`Details`** drawer (`Graph | Imports | Similar | Issues`).
 - **Hybrid Open-Source Code Search, Direct Exact/Regex Bypass & Repo Groups**: Sub-150ms local search combining SQLite FTS5 BM25, Tree-sitter AST structure, and LanceDB embeddings via Reciprocal Rank Fusion (`Hybrid`, `Exact`, and `Regex` modes). Explicit **`Exact`** and **`Regex`** modes run strict direct text/pattern matching and bypass the local SLM by default—even when a model is loaded—while providing an on-demand in-place **`Explain matches with AI`** action directly below the hit cards. Supports inline filter operators (`repo:`, `repo:*`, `path:`, `-path:`, `lang:`, `type:`, `"exact"`, `/regex/`), `Active Repo | All Repos` scope toggle, multi-language symbol/call extraction (Python AST + TypeScript/JS, Go, Rust, Java, C/C++, C#, Markdown, YAML, JSON, SQL, Shell), hardened public GitHub shallow cloning (`core.hooksPath=`, `core.symlinks=false`, `protocol.file.allow=never`, `--no-recurse-submodules`), symlink-escape scanning guards, live stage/batch indexing progress (`GET /api/v1/index/progress/{job_id}`), SHA-256 incremental file-hash re-indexing with atomic LanceDB MVCC / SQLite dual-store rollback, safe repository deletion (`DELETE /api/v1/repos/{id}`), and **Repo Groups**.
 - **Precision Light & Dark Codebase Research Studio (`frontend/`)**:
@@ -36,10 +37,10 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
 
 **Backend (Retrieval & Ingestion Engine — `backend/`)**
 - **Language & Framework**: Python 3.12, FastAPI, Uvicorn
-- **AST & Multi-Language Indexing**: Tree-sitter (`tree-sitter-python`) + regex-based multi-language structural extractor (with symlink & path-escape hardening)
+- **AST & Multi-Language Indexing**: Tree-sitter (`tree-sitter-python`, `tree-sitter-typescript`, `tree-sitter-javascript`) + multi-language structural extractor (with symlink & path-escape hardening)
 - **Embeddings**: SentenceTransformers (`all-MiniLM-L6-v2`, 384 dimensions)
-- **Storage & Search**: LanceDB (columnar vector storage with MVCC rollback) + SQLite FTS5 (BM25 / exact / regex search + SHA-256 incremental file hashes)
-- **Automated Testing**: Pytest 9 (**358 passed tests**)
+- **Storage & Search**: LanceDB (columnar vector storage with MVCC rollback) + WAL-mode SQLite FTS5 (BM25 / exact / regex search, SHA-256 incremental file hashes, persistent Strata graph cache) + SQLite workspace conversation store (`data/workspace.db`)
+- **Automated Testing**: Pytest 9 + Vitest 3 (940+ automated tests across backend, frontend, and showcase)
 
 **Showcase Landing Page (`showcase/`)**
 - **Design System**: React 19 + TailwindCSS v4 (**Neo-Tactile Editorial Brutalism** — `Phudu` / `Inter` / `JetBrains Mono`, parchment `#f4f3eb`, forest moss `#0a1f10`, electric acid lime `#68f12b`), featuring interactive AST vs. naive chunking comparisons and empirical benchmark scorecards.
@@ -48,15 +49,16 @@ This project evolved from the CodeOrient baseline to solve its three critical fl
 
 ### Prerequisites
 - Node.js (v18 or higher) & npm
-- Python 3.10+ (Python 3.12 recommended) with pip
-- A WebGPU-compatible browser (Google Chrome 113+, Microsoft Edge 113+)
+- Python 3.11+ (Python 3.12 recommended) with pip
+- A WebGPU-compatible browser (Chrome 113+, Edge 113+) for in-browser SLMs, or local **Ollama** / **LM Studio**
 
 ---
 
 ### Running the Backend Server
-1. Navigate to the backend directory and install dependencies:
+1. Install Python dependencies (using either `requirements.txt` or editable install from `pyproject.toml`):
    ```bash
    pip install -r backend/requirements.txt
+   # or: pip install -e backend
    ```
 2. Start the FastAPI retrieval server on port 8000:
    ```bash
@@ -94,15 +96,15 @@ npm run dev
 
 Run the automated suites for frontend, showcase, and backend:
 
-- **Frontend Vitest Suite** (`frontend/`, **526 passed**):
+- **Frontend Vitest Suite** (`frontend/`):
   ```bash
   npm --prefix frontend test -- --run
   ```
-- **Showcase Vitest Suite** (`showcase/`, **6 passed**):
+- **Showcase Vitest Suite** (`showcase/`):
   ```bash
   npm --prefix showcase test -- --run
   ```
-- **Backend Pytest Suite** (`backend/`, **361 passed**):
+- **Backend Pytest Suite** (`backend/`):
   ```bash
   pytest backend/app/tests -q
   ```
@@ -118,8 +120,9 @@ Run the automated suites for frontend, showcase, and backend:
    - Click **`Options`** in the composer to switch between `Hybrid`, `Exact` (`Direct · No AI`), and `Regex` (`Direct · No AI`), toggle `Active Repo | All Repos`, insert filter chips (`repo:`, `path:`, `-path:`, `lang:`, `type:`), or manage Repo Groups.
    - `Exact` and `Regex` bypass the SLM by default for instant matches and offer an on-demand in-place **`Explain matches with AI`** button directly below the results.
    - Click **`Qwen 1.5B Load`** in the topbar (or **`Load Qwen 1.5B`** on the empty canvas) for 1-click WebGPU loading, or click **`▾`** to open **Local AI Models** to switch models, inspect GPU/storage fit, and manage cached weights.
-3. **Query Code Architecture & Audit Execution**:
-   - Run `/overview` for instant index-time Architecture Manifests, ask natural-language code questions in `Hybrid` mode, or switch to **`General`** (`/chat`) for multi-turn local chat.
-   - Click **`Audit Trace`** on any response to inspect the compiled NemoIR timeline (`IR sha256`, `policy_checked`, stage transitions) and export a verifiable `.nemotrace` archive.
-4. **Inspect `Files`, `Source`, Tabbed `Details` & Dual-Mode `Code Map` (`2D Map | 3D Map`)**:
-   - Click any matched code line or toggle **`Code`** (`Ctrl+E`) to browse `Files`, inspect syntax-highlighted `Source` (`Snippet` / `Full File` + multi-token `Find`), open **`Details`** (`Graph | Imports | Similar | Issues`), or explore the Light/Dark **Code Map** (`2D Map` layered architecture flow + `3D Map` with `Files | Classes & Funcs` and `3D | Iso` views).
+3. **Query Code Architecture, Audit Execution & Export Notes**:
+   - Run `/overview` for instant index-time Architecture Manifests, ask natural-language code questions in `Hybrid` mode, or press `↑` / `↓` in the composer to recall recent queries for the active repo.
+   - Click **`Audit Trace`** on any response to inspect the live-verified NemoIR timeline (`Verified` badge, stage path) and export a `.nemotrace` archive.
+   - Pin symbols, traces, or answers to the **`Notes`** tab and export a token-estimated **`AGENT_CONTEXT.md`** pack for your coding agent or a **Human Brief** onboarding doc.
+4. **Inspect `Files`, `Source`, Tabbed `Details`, `Notes` & Dual-Mode `Code Map` (`2D Map | 3D Map`)**:
+   - Click any matched code line or toggle **`Code`** (`Ctrl+E`) to browse `Files` (expand symbols or click `Open` on any file), inspect syntax-highlighted `Source` (`Snippet` / `Full File` + multi-token `Find`), open **`Details`** (`Graph | Imports | Similar | Issues`), explore the **2D Map** (default) or **3D Map** with interactive 3-column call-chain **Trace**, or compile findings in **`Notes`**.

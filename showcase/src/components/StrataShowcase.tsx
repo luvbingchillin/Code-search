@@ -257,7 +257,7 @@ export const StrataShowcase: React.FC<StrataShowcaseProps> = ({ externalReplaySe
       id="strata"
       ref={sectionRef}
       data-testid="strata-showcase-section"
-      className="py-16 md:py-24 relative chande-perforated"
+      className="py-16 md:py-24 relative chande-perforated scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-8">
         <div className="max-w-3xl mb-8 text-left">
@@ -266,7 +266,7 @@ export const StrataShowcase: React.FC<StrataShowcaseProps> = ({ externalReplaySe
             <span className="highlight-sweep">Become Architecture</span>
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[#243d2c] leading-relaxed font-sans">
-            Every function and class funnels through a local parser and rises into a living 4-layer 3D map — drag anywhere to orbit or zoom.
+            Inside the studio, every repo opens into a crisp 2D Layered Flow with a 3-column Call-Chain Trace — and flips to this interactive 3D architecture map on demand. Drag below to orbit.
           </p>
         </div>
 
@@ -323,10 +323,10 @@ export const StrataShowcase: React.FC<StrataShowcaseProps> = ({ externalReplaySe
                 <span className="w-2 h-2 rounded-xs bg-[#f4f3eb]" /> Entrypoints
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-xs bg-[#dad0a7]" /> Core Logic
+                <span className="w-2 h-2 rounded-xs bg-[#dad0a7]" /> Core Flows
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-xs bg-[#309d47]" /> Helpers
+                <span className="w-2 h-2 rounded-xs bg-[#309d47]" /> Shared Modules
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-xs bg-[#195f2d] border border-[#dad0a7]/40" /> Foundations

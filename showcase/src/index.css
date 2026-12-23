@@ -64,8 +64,15 @@
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid var(--ed-acid);
+    outline: 2px solid var(--ed-moss);
     outline-offset: 2px;
+  }
+
+  header :focus-visible,
+  footer :focus-visible,
+  .editorial-plate-dark :focus-visible,
+  [data-dark-surface="true"] :focus-visible {
+    outline-color: var(--ed-acid);
   }
 }
 
@@ -253,82 +260,19 @@ button:active {
   transform: translate(34px, 5px) rotate(8deg);
 }
 
-/* Editorial Range Slider (AST Guillotine Scrubber) */
-.guillotine-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-}
-.guillotine-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 2px;
-  background: rgba(218, 208, 167, 0.28);
-  border: 1px solid rgba(218, 208, 167, 0.38);
-}
-.guillotine-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  background: var(--ed-acid);
-  border: 2px solid var(--ed-moss);
-  margin-top: -7px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-}
-.guillotine-slider::-moz-range-track {
-  height: 6px;
-  border-radius: 2px;
-  background: rgba(218, 208, 167, 0.28);
-  border: 1px solid rgba(218, 208, 167, 0.38);
-}
-.guillotine-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  background: var(--ed-acid);
-  border: 2px solid var(--ed-moss);
-}
-
-/* Flowing Circuit Lines (halted when paused or reduced-motion) */
-@keyframes flowDash {
-  from {
-    stroke-dashoffset: 24;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-.flowing-wire {
-  stroke-dasharray: 6 6;
-  animation: flowDash 1.2s linear infinite;
-}
-
-.flowing-wire-paused {
-  stroke-dasharray: 6 6;
-  animation: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto !important;
   }
-  .flowing-wire,
   .animate-pulse,
   .animate-ping,
   .animate-spin {
     animation: none !important;
   }
-  .chande-card-hover,
-  .chande-card-surface,
-  .seam-collapse-grid,
-  .torn-strip,
-  .cord-plug-group,
-  .acid-btn,
-  button {
-    transition: none !important;
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
   }
   .torn-strip-1,
   .torn-strip-2,

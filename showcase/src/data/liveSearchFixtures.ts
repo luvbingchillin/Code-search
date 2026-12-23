@@ -3,9 +3,9 @@ export type ShowcaseSearchMode = 'hybrid' | 'exact' | 'regex';
 export interface LiveSearchRecord {
   id: string;
   strataNodeId: string;
-  repo: 'psf/requests' | 'encode/httpx' | 'gin-gonic/gin';
+  repo: 'psf/requests' | 'encode/httpx' | 'gin-gonic/gin' | 'codeseek/frontend';
   filePath: string;
-  lang: 'py' | 'go';
+  lang: 'py' | 'go' | 'ts';
   kind: 'class' | 'method' | 'fn';
   symbol: string;
   startLine: number;
@@ -126,6 +126,24 @@ export const LIVE_SEARCH_CORPUS: LiveSearchRecord[] = [
       { line: 54, text: 'func (group *RouterGroup) Use(middleware ...HandlerFunc) IRoutes {' },
     ],
     keywords: ['routergroup', 'middleware', 'router', 'handlers', 'group', 'gin', 'go'],
+  },
+  {
+    id: 'ts-workflow-runner',
+    strataNodeId: 'session-send',
+    repo: 'codeseek/frontend',
+    filePath: 'src/services/nemoRuntimeBridge.ts',
+    lang: 'ts',
+    kind: 'fn',
+    symbol: 'executeCodeRetrievalWorkflowStream',
+    startLine: 492,
+    endLine: 558,
+    summary: 'Streams precompiled NemoIR retrieval stages with local-only policy checks and self-correcting citation grounding.',
+    lines: [
+      { line: 492, text: 'export async function* executeCodeRetrievalWorkflowStream(' },
+      { line: 495, text: '  params: CodeRetrievalWorkflowRunParams,' },
+      { line: 518, text: '): AsyncGenerator<WorkflowEvent> {' },
+    ],
+    keywords: ['typescript', 'ts', 'workflow', 'nemoir', 'stream', 'grounding', 'policy', 'retrieval'],
   },
 ];
 

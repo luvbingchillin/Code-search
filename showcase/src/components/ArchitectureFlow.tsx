@@ -17,12 +17,12 @@ export const ArchitectureFlow: React.FC = () => {
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting && (entries[0]?.intersectionRatio ?? 0) >= 0.3) {
+        if (entries[0]?.isIntersecting && (entries[0]?.intersectionRatio ?? 0) >= 0.15) {
           setPulseSeq((prev) => (prev === 0 ? 1 : prev));
           observer.disconnect();
         }
       },
-      { threshold: [0.3] }
+      { threshold: [0.15] }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -37,7 +37,7 @@ export const ArchitectureFlow: React.FC = () => {
     <section
       id="pipeline"
       ref={sectionRef}
-      className="py-16 md:py-24 relative chande-perforated"
+      className="py-16 md:py-24 relative chande-perforated scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
@@ -47,7 +47,7 @@ export const ArchitectureFlow: React.FC = () => {
               <span className="highlight-sweep">It Still Works.</span>
             </h2>
             <p className="mt-4 text-base sm:text-lg text-[#243d2c] leading-relaxed font-sans">
-              Flip the switch below to unplug the internet. Search, local browser AI, and 3D mapping keep running at full speed — because zero bytes ever leave your laptop.
+              Once your embeddings and local model are cached, unplug the internet completely. Hybrid/regex search, WebGPU or Ollama AI, and 2D/3D mapping keep running locally — optional GitHub or API features only activate when you invoke them.
             </p>
           </div>
 
@@ -98,9 +98,46 @@ export const ArchitectureFlow: React.FC = () => {
           style={{ contain: 'layout paint' }}
         >
           <div className="p-4 sm:p-7 bg-[#040e07]">
+            {/* Crisp Stacked Mobile Layout (avoids 3px scaled SVG labels on narrow phones) */}
+            <div className="md:hidden space-y-3 font-mono text-xs">
+              <div className="rounded-xl bg-[#0a1f10] border-2 border-[#68f12b]/80 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[#68f12b] font-bold">LOCAL MACHINE · SEALED</span>
+                  <span className="text-[#dad0a7]">&lt; 150ms · LOCAL</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  {[
+                    { title: 'INDEX', sub: 'FTS5 + AST' },
+                    { title: 'LOCAL AI', sub: 'GPU / Ollama' },
+                    { title: '2D/3D MAP', sub: 'Call Trace' },
+                  ].map((chip) => (
+                    <div
+                      key={chip.title}
+                      className="rounded-lg bg-[#040e07] border border-[#68f12b]/70 p-2"
+                    >
+                      <div className="text-[10.5px] font-bold text-[#f4f3eb]">{chip.title}</div>
+                      <div className="text-[9.5px] text-[#dad0a7] mt-0.5">{chip.sub}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div
+                className={`rounded-xl border border-dashed p-3 flex items-center justify-between gap-2 ${
+                  wifiOff
+                    ? 'bg-[#07160c] border-[#68f12b]/50 text-[#68f12b]'
+                    : 'bg-[#14090b] border-red-400/50 text-red-200'
+                }`}
+              >
+                <span className="font-bold">EXTERNAL CLOUD</span>
+                <span className="text-[11px]">
+                  {wifiOff ? 'UNPLUGGED · 0B' : 'SHIELDED · 0B'}
+                </span>
+              </div>
+            </div>
+
             <svg
               viewBox="0 0 920 330"
-              className="w-full h-auto"
+              className="hidden md:block w-full h-auto"
               role="img"
               aria-label="Laptop sealed inside an air-gapped Faraday ring while external cloud stays unplugged"
             >
@@ -206,7 +243,7 @@ export const ArchitectureFlow: React.FC = () => {
                 fontSize="10"
                 fontFamily="JetBrains Mono, monospace"
               >
-                1.1ms · LOCAL
+                &lt; 150ms · LOCAL
               </text>
 
               {/* Harmonic Signal Wave & Bus */}
@@ -245,9 +282,9 @@ export const ArchitectureFlow: React.FC = () => {
 
               {/* 3 Compact Internal Silicon Die Nodes */}
               {[
-                { cx: 185, title: 'INDEX', sub: 'Files' },
-                { cx: 326, title: 'WEBGPU', sub: 'Local AI' },
-                { cx: 467, title: '3D MAP', sub: 'Links' },
+                { cx: 185, title: 'INDEX', sub: 'FTS5 + AST' },
+                { cx: 326, title: 'LOCAL AI', sub: 'GPU / Ollama' },
+                { cx: 467, title: '2D/3D MAP', sub: 'Call Trace' },
               ].map((chip) => (
                 <g key={chip.title}>
                   <rect
@@ -462,10 +499,10 @@ export const ArchitectureFlow: React.FC = () => {
               {wifiOff ? (
                 <>
                   <WifiSlash size={15} weight="bold" className="text-[#68f12b]" />
-                  <span>Unplugged — local search &amp; browser AI need zero internet</span>
+                  <span>Unplugged — cached search, WebGPU &amp; Ollama need zero internet</span>
                 </>
               ) : (
-                <span>No API keys · No telemetry · Safe for proprietary codebases</span>
+                <span>Local-first by default · Optional GitHub &amp; OpenAI-compatible endpoints</span>
               )}
             </span>
           </div>

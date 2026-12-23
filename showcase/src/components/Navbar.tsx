@@ -7,7 +7,7 @@ export const GITHUB_REPO_URL = 'https://github.com/luvbingchillin/Code-search';
 const NAV_CHAPTERS = [
   { id: 'architecture', label: 'Why CodeSeek' },
   { id: 'comparison', label: 'Whole-Code Context' },
-  { id: 'strata', label: '3D Map' },
+  { id: 'strata', label: 'Code Map' },
   { id: 'pipeline', label: 'How It Works' },
   { id: 'quickstart', label: 'Run Locally' },
 ] as const;
@@ -17,6 +17,8 @@ export const Navbar: React.FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const progressBarRef = useRef<HTMLDivElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+  const mobileDrawerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let rafId = 0;
@@ -95,10 +97,27 @@ export const Navbar: React.FC = () => {
   useEffect(() => {
     if (!mobileMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        mobileToggleRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !mobileDrawerRef.current?.contains(target) &&
+        !mobileToggleRef.current?.contains(target)
+      ) {
+        setMobileMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
   }, [mobileMenuOpen]);
 
   return (
@@ -178,6 +197,7 @@ export const Navbar: React.FC = () => {
           </a>
 
           <button
+            ref={mobileToggleRef}
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -190,12 +210,14 @@ export const Navbar: React.FC = () => {
         </div>
       </header>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Navigation Drawer (absolutely positioned so opening never pushes page content down) */}
       {mobileMenuOpen && (
         <nav
+          ref={mobileDrawerRef}
           id="mobile-nav-drawer"
+          data-dark-surface="true"
           aria-label="Mobile sections"
-          className="lg:hidden max-w-sm ml-auto mt-2 p-3 rounded-2xl bg-[#0a1f10] border border-[#dad0a7]/40 shadow-2xl pointer-events-auto"
+          className="lg:hidden absolute right-4 top-full mt-2 w-[calc(100%-2rem)] max-w-sm p-3 rounded-2xl bg-[#0a1f10] border border-[#dad0a7]/40 shadow-2xl pointer-events-auto"
         >
           <div className="grid grid-cols-1 gap-1 font-mono text-xs">
             {NAV_CHAPTERS.map((chap) => {

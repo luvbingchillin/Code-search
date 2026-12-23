@@ -17,8 +17,8 @@ const FUNCTION_STRIPS: CodeStrip[] = [
     tornBadge: 'CHUNK #1 · SENT TO AI',
     lines: [
       { num: '01', code: 'def send(self, request, **kwargs):' },
-      { num: '02', code: '    """Dispatch PreparedRequest and return Response."""' },
-      { num: '03', code: '    adapter = self.get_adapter(url=request.url)' },
+      { num: '02', code: '    """Send a given PreparedRequest."""' },
+      { num: '03', code: '    kwargs.setdefault("stream", self.stream)' },
     ],
   },
   {
@@ -26,9 +26,9 @@ const FUNCTION_STRIPS: CodeStrip[] = [
     stripClass: 'torn-strip-2',
     tornBadge: 'DROPPED FRAGMENT',
     lines: [
-      { num: '04', code: '    if not request.url.startswith("https://") and self.verify:' },
-      { num: '05', code: '        raise InsecureTransportError("TLS certificate required")' },
-      { num: '06', code: '    response = adapter.send(request, timeout=self.timeout)' },
+      { num: '04', code: '    kwargs.setdefault("verify", self.verify)' },
+      { num: '05', code: '    adapter = self.get_adapter(url=request.url)' },
+      { num: '06', code: '    r = adapter.send(request, **kwargs)' },
     ],
   },
   {
@@ -36,8 +36,8 @@ const FUNCTION_STRIPS: CodeStrip[] = [
     stripClass: 'torn-strip-3',
     tornBadge: 'NEVER READ BY AI',
     lines: [
-      { num: '07', code: '    response.elapsed = preferred_clock() - start_time' },
-      { num: '08', code: '    return dispatch_hook("response", request.hooks, response)' },
+      { num: '07', code: '    r.elapsed = timedelta(seconds=preferred_clock() - start)' },
+      { num: '08', code: '    return dispatch_hook("response", hooks, r, **kwargs)' },
     ],
   },
 ];
@@ -78,7 +78,7 @@ const JaggedTearEdge: React.FC<{ flip?: boolean; hidden: boolean }> = ({ flip = 
 );
 
 export const ChunkComparisonVisualizer: React.FC = () => {
-  const sectionRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const [isLockedSnapped, setIsLockedSnapped] = useState(false);
   const [isStageHovered, setIsStageHovered] = useState(false);
   // Start intact off-screen in real browsers so the visitor watches the function tear apart upon scrolling into view
@@ -97,21 +97,21 @@ export const ChunkComparisonVisualizer: React.FC = () => {
 
   useEffect(() => {
     if (hasTornOnScroll) return;
-    const el = sectionRef.current;
+    const el = stageRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
 
     let tearTimer: number | null = null;
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (entry && entry.isIntersecting && entry.intersectionRatio >= 0.35) {
+        if (entry && entry.isIntersecting && entry.intersectionRatio >= 0.15) {
           observer.disconnect();
           tearTimer = window.setTimeout(() => {
             setHasTornOnScroll(true);
-          }, 240);
+          }, 220);
         }
       },
-      { threshold: [0.35] }
+      { threshold: [0.15] }
     );
     observer.observe(el);
 
@@ -122,6 +122,21 @@ export const ChunkComparisonVisualizer: React.FC = () => {
   }, [hasTornOnScroll]);
 
   const isSnapped = !hasTornOnScroll || isLockedSnapped || isStageHovered;
+
+  const toggleStageSnap = () => {
+    if (!hasTornOnScroll) {
+      setHasTornOnScroll(true);
+      setIsLockedSnapped(false);
+      setIsStageHovered(false);
+      return;
+    }
+    if (isLockedSnapped) {
+      setIsLockedSnapped(false);
+      setIsStageHovered(false);
+    } else {
+      setIsLockedSnapped(true);
+    }
+  };
 
   const highlightedStrips = useMemo(
     () =>
@@ -138,8 +153,7 @@ export const ChunkComparisonVisualizer: React.FC = () => {
   return (
     <section
       id="comparison"
-      ref={sectionRef}
-      className="py-16 md:py-24 relative chande-perforated"
+      className="py-16 md:py-24 relative chande-perforated scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
@@ -157,22 +171,15 @@ export const ChunkComparisonVisualizer: React.FC = () => {
             <button
               type="button"
               data-testid="snap-ast-btn"
-              aria-pressed={!hasTornOnScroll || isLockedSnapped}
-              onClick={() => {
-                if (!hasTornOnScroll) {
-                  setHasTornOnScroll(true);
-                  setIsLockedSnapped(false);
-                } else {
-                  setIsLockedSnapped((prev) => !prev);
-                }
-              }}
+              aria-pressed={isLockedSnapped}
+              onClick={toggleStageSnap}
               className={`inline-flex items-center gap-2 px-4 min-h-[42px] rounded-xl font-mono text-xs uppercase tracking-wider cursor-pointer ${
-                !hasTornOnScroll || isLockedSnapped
+                isLockedSnapped
                   ? 'bg-[#0a1f10] text-[#68f12b] border border-[#0a1f10] font-bold'
                   : 'acid-btn'
               }`}
             >
-              {!hasTornOnScroll || isLockedSnapped ? (
+              {isLockedSnapped ? (
                 <>
                   <Scissors size={15} weight="duotone" />
                   <span>Tear Apart Again</span>
@@ -189,10 +196,21 @@ export const ChunkComparisonVisualizer: React.FC = () => {
 
         {/* Stationary Outer Hit-Box Stage (prevents pointer-edge hover flicker) */}
         <div
+          ref={stageRef}
+          role="button"
+          tabIndex={0}
+          aria-pressed={isSnapped}
+          aria-label={isSnapped ? 'Tear function apart to inspect naive slicing' : 'Snap function back together as whole AST node'}
           data-testid="torn-blueprint-stage"
           onPointerEnter={() => setIsStageHovered(true)}
           onPointerLeave={() => setIsStageHovered(false)}
-          onClick={() => setIsLockedSnapped((prev) => !prev)}
+          onClick={toggleStageSnap}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleStageSnap();
+            }
+          }}
           className={`max-w-4xl mx-auto py-4 px-2 sm:px-6 cursor-pointer select-none ${
             isSnapped ? 'is-snapped' : ''
           }`}
@@ -255,7 +273,7 @@ export const ChunkComparisonVisualizer: React.FC = () => {
           >
             <div className="seam-collapse-inner">
               <div className="py-2.5 flex items-center justify-center gap-2 font-mono text-[11px] font-bold text-[#991b1b]">
-                <span>✂ TORN AT 200-CHAR LIMIT — TLS CHECK SEVERED</span>
+                <span>✂ TORN AT 200-CHAR LIMIT — ADAPTER &amp; VERIFY LOGIC SEVERED</span>
               </div>
             </div>
           </div>

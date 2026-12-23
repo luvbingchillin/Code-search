@@ -19,6 +19,13 @@ export const MosaicTileReveal: React.FC = () => {
   });
   const wakeRenderRef = useRef<(() => void) | null>(null);
 
+  const isRevealedRef = useRef<boolean>(isRevealed);
+  isRevealedRef.current = isRevealed;
+
+  useEffect(() => {
+    wakeRenderRef.current?.();
+  }, [isRevealed]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -148,7 +155,7 @@ export const MosaicTileReveal: React.FC = () => {
       if (!isVisible && !force) return;
 
       ctx.clearRect(0, 0, width, height);
-      if (isRevealed) return;
+      if (isRevealedRef.current) return;
 
       const mx = mouseRef.current.x;
       const my = mouseRef.current.y;
@@ -283,7 +290,7 @@ export const MosaicTileReveal: React.FC = () => {
       resizeObserver?.disconnect();
       observer?.disconnect();
     };
-  }, [isRevealed]);
+  }, []);
 
   const handlePointerEnter = useCallback(() => {
     setIsHovered(true);
@@ -317,25 +324,25 @@ export const MosaicTileReveal: React.FC = () => {
         ref={containerRef}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        className="relative h-32 rounded-xl bg-[#040e07] border border-[#68f12b]/35 overflow-hidden cursor-crosshair select-none"
+        className="relative min-h-[8rem] sm:h-32 rounded-xl bg-[#040e07] border border-[#68f12b]/35 overflow-hidden cursor-crosshair select-none"
         style={{ contain: 'layout paint' }}
       >
         {/* Glowing 3-Hop Call-Circuit Diagram Underneath Tiles */}
         <div
           data-testid="mosaic-circuit-diagram"
-          className="absolute inset-0 p-3 font-mono flex flex-col justify-center z-0"
+          className="relative sm:absolute sm:inset-0 p-3 font-mono flex flex-col justify-center z-0"
         >
           <div className="text-[#68f12b] font-bold text-[10px] uppercase tracking-wider mb-2">
             3-Hop Static Call Circuit
           </div>
 
-          <div className="flex items-center justify-between gap-1.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
             <div className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0a1f10] border border-[#f4f3eb]/45">
               <div className="text-[11px] font-bold text-[#f4f3eb] truncate">Session.send()</div>
               <div className="text-[9px] text-[#dad0a7] truncate">sessions.py:703</div>
             </div>
 
-            <svg width="26" height="14" viewBox="0 0 26 14" className="shrink-0" aria-hidden="true">
+            <svg width="26" height="14" viewBox="0 0 26 14" className="hidden sm:block shrink-0" aria-hidden="true">
               <line x1="1" y1="7" x2="21" y2="7" stroke="#68f12b" strokeWidth="1.6" strokeDasharray="3 2" />
               <polygon points="20,3.5 25,7 20,10.5" fill="#68f12b" />
             </svg>
@@ -345,7 +352,7 @@ export const MosaicTileReveal: React.FC = () => {
               <div className="text-[9px] text-[#dad0a7] truncate">adapters.py:472</div>
             </div>
 
-            <svg width="26" height="14" viewBox="0 0 26 14" className="shrink-0" aria-hidden="true">
+            <svg width="26" height="14" viewBox="0 0 26 14" className="hidden sm:block shrink-0" aria-hidden="true">
               <line x1="1" y1="7" x2="21" y2="7" stroke="#68f12b" strokeWidth="1.6" strokeDasharray="3 2" />
               <polygon points="20,3.5 25,7 20,10.5" fill="#68f12b" />
             </svg>

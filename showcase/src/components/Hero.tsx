@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GITHUB_REPO_URL } from './Navbar';
 import { GithubIcon } from './GithubIcon';
 import {
@@ -12,7 +12,7 @@ import {
   MagnifyingGlass,
   StrataIcon,
 } from './ShowcaseIcons';
-import { runLocalShowcaseSearch } from '../data/liveSearchFixtures';
+import { runLocalShowcaseSearch, type ShowcaseSearchMode } from '../data/liveSearchFixtures';
 
 interface HeroProps {
   onExploreStrata?: () => void;
@@ -22,13 +22,21 @@ const PRESET_QUESTIONS = [
   { label: 'How are redirects handled?', query: 'Session.send redirect' },
   { label: 'Find HTTPAdapter', query: 'HTTPAdapter retry' },
   { label: 'Go router entrypoint', query: 'Engine.ServeHTTP' },
+  { label: 'TypeScript workflow', query: 'lang:ts workflow' },
 ];
 
 export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
   const [copiedClone, setCopiedClone] = useState(false);
   const [query, setQuery] = useState('Session.send redirect');
+  const [searchMode, setSearchMode] = useState<ShowcaseSearchMode>('hybrid');
   const copyTimerRef = useRef<number | null>(null);
   const cloneCommand = `git clone ${GITHUB_REPO_URL}.git`;
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const hasWebGPU = useMemo(() => {
     return (
@@ -49,15 +57,15 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
     }
   };
 
-  const { hits, elapsedMs } = useMemo(
-    () => runLocalShowcaseSearch(query, 'hybrid'),
-    [query]
+  const { hits, elapsedMs, regexError } = useMemo(
+    () => runLocalShowcaseSearch(query, searchMode),
+    [query, searchMode]
   );
 
   return (
     <section
       id="hero"
-      className="relative pt-8 pb-16 md:pt-14 md:pb-24 overflow-x-clip"
+      className="relative pt-8 pb-16 md:pt-14 md:pb-24 overflow-x-clip scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-8">
         {/* Benefit-First Editorial Top Spread */}
@@ -73,7 +81,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
 
           <div className="lg:col-span-5 lg:pt-1.5 space-y-4 text-left">
             <p className="text-base sm:text-lg text-[#243d2c] leading-relaxed font-sans">
-              Instant local code search, interactive 3D architecture maps, and optional on-device AI — built for developers who don&apos;t want to upload their code to the cloud.
+              Instant local code search, interactive 2D &amp; 3D architecture maps, Browser WebGPU or local Ollama AI, and one-click <code className="font-mono text-sm font-semibold text-[#0a1f10]">AGENT_CONTEXT.md</code> export — without uploading your source code.
             </p>
 
             {/* Primary Actions */}
@@ -92,18 +100,19 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
 
               <a
                 href="#strata"
-                onClick={() => {
-                  window.setTimeout(() => onExploreStrata?.(), 420);
-                }}
+                onClick={() => onExploreStrata?.()}
                 className="inline-flex items-center justify-center gap-2 px-5 h-11 rounded-xl bg-[#0a1f10] hover:bg-[#143520] text-[#f4f3eb] border border-[#0a1f10] font-mono font-bold text-xs uppercase tracking-wider transition-colors"
               >
                 <StrataIcon size={15} className="text-[#68f12b]" />
-                <span>Explore 3D Map</span>
+                <span>Explore Code Map</span>
               </a>
             </div>
 
             {/* Compact Clone Bar */}
-            <div className="flex items-center gap-2 p-1.5 rounded-xl bg-[#0a1f10] border border-[#dad0a7]/35 shadow-sm">
+            <div
+              data-dark-surface="true"
+              className="flex items-center gap-2 p-1.5 rounded-xl bg-[#0a1f10] border border-[#dad0a7]/35 shadow-sm"
+            >
               <div className="flex-1 flex items-center gap-2 px-2.5 text-xs font-mono text-[#dad0a7] overflow-x-auto whitespace-nowrap">
                 <span className="text-[#68f12b] select-none font-bold">$</span>
                 <code className="text-[#f4f3eb] select-all">{cloneCommand}</code>
@@ -116,7 +125,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
                 className="inline-flex items-center justify-center gap-1.5 px-3 min-h-[36px] rounded-lg bg-[#143520] hover:bg-[#1e4b2e] border border-[#68f12b]/40 text-[#68f12b] text-xs font-mono font-bold cursor-pointer shrink-0"
               >
                 {copiedClone ? <Check size={14} weight="bold" /> : <Copy size={14} weight="regular" />}
-                <span>{copiedClone ? 'Copied' : 'Copy'}</span>
+                <span aria-live="polite">{copiedClone ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
 
@@ -128,12 +137,12 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
               {hasWebGPU ? (
                 <>
                   <LocalEngineIcon size={14} className="text-[#195f2d] shrink-0" />
-                  <span>Your browser supports local GPU AI · 0 bytes sent to cloud</span>
+                  <span>Browser GPU AI supported · Local Ollama &amp; 0 source uploads</span>
                 </>
               ) : (
                 <>
                   <CheckCircle size={15} weight="duotone" className="text-[#195f2d] shrink-0" />
-                  <span>Instant local search ready · 0 bytes sent to cloud</span>
+                  <span>Instant local search + Ollama ready · 0 source uploads</span>
                 </>
               )}
             </div>
@@ -158,55 +167,101 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
                 aria-label="Try searching sample open-source repositories"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Ask a question or search a symbol (e.g. redirect, HTTPAdapter, ServeHTTP)..."
-                className="w-full bg-[#040e07] border border-[#dad0a7]/35 focus:border-[#68f12b] rounded-xl pl-10 pr-32 py-2.5 text-sm font-mono text-[#f4f3eb] placeholder:text-[#dad0a7]/65"
+                placeholder="Try redirect, HTTPAdapter, ServeHTTP, or lang:ts workflow..."
+                className="w-full bg-[#040e07] border border-[#dad0a7]/35 focus:border-[#68f12b] rounded-xl pl-10 pr-24 sm:pr-32 py-2.5 text-sm font-mono text-[#f4f3eb] placeholder:text-[#dad0a7]/65"
               />
               <span
                 data-testid="hero-search-latency"
-                className="absolute right-3 px-2 py-0.5 rounded bg-[#143520] text-[#68f12b] font-mono text-[11px] font-bold tabular-nums"
+                aria-live="polite"
+                className="absolute right-2.5 sm:right-3 px-2 py-0.5 rounded bg-[#143520] text-[#68f12b] font-mono text-[10.5px] sm:text-[11px] font-bold tabular-nums"
               >
                 {hits.length} {hits.length === 1 ? 'hit' : 'hits'} · {elapsedMs}ms
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-              <span className="text-[#dad0a7]">Try a question:</span>
-              {PRESET_QUESTIONS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  data-testid={`hero-preset-${preset.label}`}
-                  onClick={() => setQuery(preset.query)}
-                  className={`px-3 min-h-[30px] rounded-lg border cursor-pointer transition-colors ${
-                    query === preset.query
-                      ? 'bg-[#68f12b] text-[#0a1f10] border-[#68f12b] font-bold'
-                      : 'bg-[#07160c] hover:bg-[#143520] border-[#dad0a7]/30 text-[#f4f3eb]'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[#dad0a7]">Try:</span>
+                {PRESET_QUESTIONS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    data-testid={`hero-preset-${preset.label}`}
+                    onClick={() => {
+                      setSearchMode('hybrid');
+                      setQuery(preset.query);
+                    }}
+                    className={`px-2.5 min-h-[30px] rounded-lg border cursor-pointer transition-colors ${
+                      query === preset.query && searchMode === 'hybrid'
+                        ? 'bg-[#68f12b] text-[#0a1f10] border-[#68f12b] font-bold'
+                        : 'bg-[#07160c] hover:bg-[#143520] border-[#dad0a7]/30 text-[#f4f3eb]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Search match mode"
+                className="inline-flex items-center rounded-lg bg-[#040e07] border border-[#dad0a7]/30 p-0.5 text-[11px]"
+              >
+                {(
+                  [
+                    { id: 'hybrid', label: 'Hybrid' },
+                    { id: 'exact', label: 'Exact' },
+                    { id: 'regex', label: 'Regex' },
+                  ] as const
+                ).map((modeOpt) => (
+                  <button
+                    key={modeOpt.id}
+                    type="button"
+                    data-testid={`hero-mode-${modeOpt.id}`}
+                    aria-pressed={searchMode === modeOpt.id}
+                    onClick={() => setSearchMode(modeOpt.id)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      searchMode === modeOpt.id
+                        ? 'bg-[#68f12b] text-[#0a1f10] font-bold'
+                        : 'text-[#dad0a7] hover:text-[#f4f3eb]'
+                    }`}
+                  >
+                    {modeOpt.label}
+                  </button>
+                ))}
+              </div>
             </div>
+            {regexError && (
+              <div
+                role="alert"
+                data-testid="hero-regex-error"
+                className="px-3 py-1.5 rounded-lg bg-red-950/80 border border-red-400/50 text-red-200 font-mono text-xs"
+              >
+                {regexError}
+              </div>
+            )}
           </div>
 
           {/* Perforated Results Well */}
           <div className="chande-perforated-dark p-4 sm:p-5 bg-[#07160c]">
             {hits.length === 0 ? (
               <div className="p-4 text-center font-mono text-xs text-[#dad0a7]">
-                No matches found in this mini preview for &ldquo;{query}&rdquo;. Try one of the preset questions above.
+                No matches found in this preview for &ldquo;{query}&rdquo;. Try switching match mode or picking a preset above.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {hits.slice(0, 4).map(({ record }) => (
-                  <article
+                  <a
                     key={record.id}
+                    href="#strata"
+                    onClick={() => onExploreStrata?.()}
                     data-testid={`hero-hit-${record.id}`}
-                    className="rounded-xl bg-[#040e07] border border-[#dad0a7]/30 overflow-hidden flex flex-col"
+                    className="group rounded-xl bg-[#040e07] border border-[#dad0a7]/30 hover:border-[#68f12b] overflow-hidden flex flex-col transition-colors text-left"
                   >
                     <div className="px-3 py-2 bg-[#0a1f10] border-b border-[#dad0a7]/20 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <FileCode size={13} weight="duotone" className="text-[#68f12b] shrink-0" />
-                        <span className="text-[#68f12b] font-bold truncate">{record.symbol}</span>
+                        <span className="text-[#68f12b] font-bold truncate group-hover:underline">{record.symbol}</span>
                         <span className="text-[#dad0a7]/75 shrink-0 tabular-nums">
                           L{record.startLine}–{record.endLine}
                         </span>
@@ -228,10 +283,13 @@ export const Hero: React.FC<HeroProps> = ({ onExploreStrata }) => {
                       ))}
                     </div>
 
-                    <div className="px-3 py-2 bg-[#08190e] border-t border-[#dad0a7]/15 text-xs font-sans text-[#dad0a7]">
-                      {record.summary}
+                    <div className="px-3 py-2 bg-[#08190e] border-t border-[#dad0a7]/15 text-xs font-sans text-[#dad0a7] flex items-center justify-between gap-2">
+                      <span>{record.summary}</span>
+                      <span className="font-mono text-[10px] text-[#68f12b] shrink-0 opacity-80 group-hover:opacity-100">
+                        Map →
+                      </span>
                     </div>
-                  </article>
+                  </a>
                 ))}
               </div>
             )}

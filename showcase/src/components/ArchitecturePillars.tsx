@@ -9,7 +9,7 @@ const REPO_GROUPS = [
     label: 'All Grouped (3)',
     items: [
       { lang: 'Python', path: 'sessions.py · Session.send', badge: 'psf/requests' },
-      { lang: 'Python + Go', path: '_client.py · gin.go', badge: 'httpx + gin' },
+      { lang: 'TS + Go', path: 'nemoRuntimeBridge.ts · gin.go', badge: 'multi-lang' },
     ],
   },
   {
@@ -45,7 +45,7 @@ export const ArchitecturePillars: React.FC = () => {
   return (
     <section
       id="architecture"
-      className="py-16 md:py-24 relative chande-perforated"
+      className="py-16 md:py-24 relative chande-perforated scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-8">
         <div className="max-w-3xl mb-12 text-left">
@@ -70,7 +70,7 @@ export const ArchitecturePillars: React.FC = () => {
                 Private by Design
               </h3>
               <p className="text-sm sm:text-base text-[#dad0a7] leading-relaxed font-sans mb-6 max-w-xl">
-                Your repository never leaves your laptop. Code search runs locally and optional AI explanations run right inside your browser — even with Wi-Fi turned off.
+                Indexing, embeddings, and per-repo SQLite conversation threads stay on your machine. Run AI inside your browser via WebGPU or point it at local Ollama / LM Studio — offline-ready once models are cached.
               </p>
 
               <div className="mb-6">
@@ -84,8 +84,8 @@ export const ArchitecturePillars: React.FC = () => {
             </div>
 
             <div className="chande-perforated-dark pt-3.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#dad0a7]">
-              <span className="text-[#68f12b] font-bold">0 BYTES SENT TO THE CLOUD</span>
-              <span>No API keys required</span>
+              <span className="text-[#68f12b] font-bold">0 SOURCE BYTES UPLOADED</span>
+              <span>WebGPU · Ollama · LM Studio</span>
             </div>
           </article>
 
@@ -171,7 +171,7 @@ export const ArchitecturePillars: React.FC = () => {
                 Trace Every Caller and Dependency
               </h3>
               <p className="text-sm sm:text-base text-[#dad0a7] leading-relaxed font-sans">
-                Click any search match or symbol citation to open the full source file, see every function it calls and is called by, and jump straight to where it lives in the architecture.
+                Inspect full files, trace upstream callers and downstream callees in 2D or 3D, and pin verified symbols into a token-estimated <code className="font-mono text-xs text-[#68f12b]">AGENT_CONTEXT.md</code> pack for Cursor, Claude Code, or onboarding teammates.
               </p>
             </div>
 

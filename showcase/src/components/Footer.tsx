@@ -43,7 +43,7 @@ export const Footer: React.FC = () => {
               {[
                 { href: '#architecture', label: 'Why CodeSeek' },
                 { href: '#comparison', label: 'Whole-Code Context' },
-                { href: '#strata', label: '3D Architecture Map' },
+                { href: '#strata', label: '2D & 3D Code Maps' },
                 { href: '#pipeline', label: 'How It Works' },
                 { href: '#quickstart', label: 'Run Locally' },
               ].map((link) => (
@@ -66,10 +66,10 @@ export const Footer: React.FC = () => {
             </h2>
             <ul className="space-y-2 text-[#dad0a7] font-mono text-xs">
               <li>React, TypeScript &amp; Tailwind CSS</li>
-              <li>Python &amp; FastAPI</li>
-              <li>Three.js (3D Visualization)</li>
-              <li>Browser WebGPU (Local AI)</li>
-              <li>Open Source · MIT License</li>
+              <li>Python, FastAPI &amp; SQLite / LanceDB</li>
+              <li>2D Flow &amp; 3D Maps (SVG + Three.js)</li>
+              <li>Browser WebGPU &amp; Local Ollama</li>
+              <li>AGENT_CONTEXT.md &amp; Open Source</li>
             </ul>
           </div>
         </div>
@@ -77,7 +77,7 @@ export const Footer: React.FC = () => {
         {/* Perforated Bottom Bar */}
         <div className="chande-perforated-dark pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[11px] font-mono text-[#dad0a7]/80">
           <div>© 2026 CODESEEK · OPEN SOURCE</div>
-          <div className="text-[#68f12b] font-bold">RUNS 100% ON YOUR MACHINE</div>
+          <div className="text-[#68f12b] font-bold">LOCAL-FIRST · ZERO SOURCE UPLOADS</div>
         </div>
       </div>
     </footer>

@@ -72,7 +72,7 @@ export const TrackingEye: React.FC<TrackingEyeProps> = ({
           { transform: 'scaleY(0.05)', opacity: 1, offset: 0.15 },
           { transform: 'scaleY(1)', opacity: 1 },
         ],
-        { duration: 520, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' }
+        { duration: 520, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
       );
     }
 
@@ -164,6 +164,7 @@ export const TrackingEye: React.FC<TrackingEyeProps> = ({
       type="button"
       data-testid="tracking-eye-shutter-toggle"
       aria-pressed={isShutterLocked}
+      data-dark-surface="true"
       onClick={() => setIsShutterLocked((prev) => !prev)}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
