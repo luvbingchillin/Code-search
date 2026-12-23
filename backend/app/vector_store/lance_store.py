@@ -170,10 +170,7 @@ class LanceDBVectorStore(BaseVectorStore):
         for i in range(0, len(chunk_ids), 50):
             batch = chunk_ids[i : i + 50]
             clause = ", ".join("'" + cid.replace("'", "''") + "'" for cid in batch)
-            try:
-                self._table.delete(f"id IN ({clause})")
-            except Exception:
-                pass
+            self._table.delete(f"id IN ({clause})")
         self._repo_where_cache.clear()
         return max(0, before_count - len(self._table))
 
@@ -186,10 +183,7 @@ class LanceDBVectorStore(BaseVectorStore):
         if not where_clause:
             return 0
         before_count = len(self._table)
-        try:
-            self._table.delete(where_clause)
-        except Exception:
-            pass
+        self._table.delete(where_clause)
         self._repo_where_cache.clear()
         return max(0, before_count - len(self._table))
 
@@ -206,10 +200,7 @@ class LanceDBVectorStore(BaseVectorStore):
         for i in range(0, len(norm_paths), 50):
             batch = norm_paths[i : i + 50]
             in_clause = ", ".join("'" + p.replace("'", "''") + "'" for p in batch)
-            try:
-                self._table.delete(f"({where_repo}) AND filePath IN ({in_clause})")
-            except Exception:
-                pass
+            self._table.delete(f"({where_repo}) AND filePath IN ({in_clause})")
         self._repo_where_cache.clear()
         return max(0, before_count - len(self._table))
 
@@ -263,7 +254,7 @@ class LanceDBVectorStore(BaseVectorStore):
             if stale_files:
                 self.delete_by_repo_files(repo_id, stale_files)
             if new_chunks:
-                self.add_chunks(new_chunks, new_embeddings, deduplicate=True)
+                self.add_chunks(new_chunks, new_embeddings, deduplicate=not bool(stale_files))
         except Exception:
             if prev_version is not None:
                 self.restore_snapshot(prev_version)
@@ -378,7 +369,12 @@ class LanceDBVectorStore(BaseVectorStore):
         where_clause = f"{ident_clause} AND {repo_clause}" if repo_clause else ident_clause
 
         results = self._table.search().where(where_clause).to_list()
-        output: List[AstCodeChunk] = [self._record_to_chunk(r, relevance_override=1.0) for r in results]
+        output: List[AstCodeChunk] = [
+            chunk
+            for r in results
+            for chunk in (self._record_to_chunk(r, relevance_override=1.0),)
+            if chunk.identifier == identifier or chunk.identifier.endswith(f".{identifier}")
+        ]
 
         # Rank exact matches ahead of qualified suffix matches
         output.sort(key=lambda c: (0 if c.identifier == identifier else 1, c.filePath, c.startLine))

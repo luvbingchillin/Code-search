@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from app.models.chunk import AstCodeChunk
 from app.parser.extractor import PythonAstExtractor
+from app.parser.ts_extractor import TS_JS_EXTENSIONS, TypeScriptAstExtractor
 
 logger = logging.getLogger(__name__)
 
@@ -197,14 +198,17 @@ class CodebaseScanner:
         self,
         extractor: Optional[PythonAstExtractor] = None,
         exclude_patterns: Optional[List[str]] = None,
+        ts_extractor: Optional[TypeScriptAstExtractor] = None,
     ) -> None:
-        """Initialize the scanner with an AST extractor and exclusion patterns.
+        """Initialize the scanner with AST extractors and exclusion patterns.
 
         Args:
             extractor: Optional PythonAstExtractor instance. If None, a new instance is created.
             exclude_patterns: Optional list of glob patterns to exclude from scanning.
+            ts_extractor: Optional TypeScriptAstExtractor instance for TS/TSX/JS/JSX files.
         """
         self.extractor = extractor or PythonAstExtractor()
+        self.ts_extractor = ts_extractor or TypeScriptAstExtractor()
         self.exclude_patterns = exclude_patterns if exclude_patterns is not None else list(DEFAULT_EXCLUDE_PATTERNS)
 
     def is_excluded(self, path: str, name: str) -> bool:
@@ -223,10 +227,10 @@ class CodebaseScanner:
         return False
 
     def _is_safe_path(self, candidate: Path, root_path: Path) -> bool:
-        """Reject symlinks and paths that resolve outside the repository root."""
+        """Reject symlinks, NTFS junctions, and paths that resolve outside the repository root."""
         try:
-            if candidate.is_symlink():
-                logger.warning("Skipping symlink outside security boundary: %s", candidate)
+            if candidate.is_symlink() or getattr(candidate, "is_junction", lambda: False)():
+                logger.warning("Skipping symlink/junction outside security boundary: %s", candidate)
                 return False
             resolved = candidate.resolve()
             resolved.relative_to(root_path)
@@ -500,6 +504,16 @@ class CodebaseScanner:
             except Exception as e:
                 logger.error(f"Failed to parse Python AST {file_path}: {e}", exc_info=True)
                 return []
+        if p.suffix.lower() in TS_JS_EXTENSIONS and self.ts_extractor.is_available:
+            try:
+                ts_chunks = self.ts_extractor.parse_file(
+                    file_path=file_path,
+                    repo_root=effective_root,
+                )
+                if ts_chunks:
+                    return ts_chunks
+            except Exception as e:
+                logger.error(f"Failed to parse TS/JS AST {file_path}: {e}", exc_info=True)
         return self._chunk_generic_text_file(file_path, effective_root, lang)
 
     def scan_repository(self, root_dir: str, repo_root: Optional[str] = None) -> List[AstCodeChunk]:

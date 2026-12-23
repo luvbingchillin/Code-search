@@ -83,8 +83,10 @@ def test_scanner_extracts_symbols_calls_and_imports_for_ts_go_rust(tmp_path: Pat
     assert "ApiClient" in by_ident
     assert by_ident["ApiClient"].ast_node_type == "ClassDef"
     assert "BaseClient" in by_ident["ApiClient"].bases
-    assert "fetchJson" in by_ident["ApiClient"].calls
     assert "./http" in by_ident["ApiClient"].imports
+    assert "ApiClient.request" in by_ident
+    assert by_ident["ApiClient.request"].ast_node_type == "AsyncFunctionDef"
+    assert "fetchJson" in by_ident["ApiClient.request"].calls
 
     assert "buildHeaders" in by_ident
     assert by_ident["buildHeaders"].ast_node_type == "FunctionDef"

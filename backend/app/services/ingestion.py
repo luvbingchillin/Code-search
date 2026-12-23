@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
@@ -13,6 +14,7 @@ from app.parser.scanner import CodebaseScanner
 from app.vector_store.base import BaseVectorStore
 
 logger = logging.getLogger(__name__)
+_DUAL_STORE_WRITE_LOCK = threading.RLock()
 
 
 def compute_file_sha256(file_path: Union[str, Path]) -> str:
@@ -203,70 +205,72 @@ class VectorIngestionService:
 
         if not chunks:
             if replace_repo and repo_id:
-                snap_version, backup_rows = self._capture_vector_rollback(repo_id)
-                if isinstance(self.vector_store, BaseVectorStore):
-                    self.vector_store.replace_repo_chunks(repo_id, [], np.empty((0, 0), dtype=np.float32))
-                elif hasattr(self.vector_store, "delete_by_repo"):
-                    self.vector_store.delete_by_repo(repo_id)
-                if self.fts_index is not None:
-                    try:
-                        if hasattr(self.fts_index, "replace_repo_chunks"):
-                            self.fts_index.replace_repo_chunks(repo_id, [], file_hashes=file_hashes)
-                        else:
-                            self.fts_index.delete_by_repo(repo_id)
-                    except Exception:
-                        self._rollback_vector_store(repo_id, snap_version, backup_rows)
-                        raise
-                if file_hashes is not None:
-                    self._file_hashes_fallback[repo_id.strip().lower()] = dict(file_hashes)
+                with _DUAL_STORE_WRITE_LOCK:
+                    snap_version, backup_rows = self._capture_vector_rollback(repo_id)
+                    if isinstance(self.vector_store, BaseVectorStore):
+                        self.vector_store.replace_repo_chunks(repo_id, [], np.empty((0, 0), dtype=np.float32))
+                    elif hasattr(self.vector_store, "delete_by_repo"):
+                        self.vector_store.delete_by_repo(repo_id)
+                    if self.fts_index is not None:
+                        try:
+                            if hasattr(self.fts_index, "replace_repo_chunks"):
+                                self.fts_index.replace_repo_chunks(repo_id, [], file_hashes=file_hashes)
+                            else:
+                                self.fts_index.delete_by_repo(repo_id)
+                        except Exception:
+                            self._rollback_vector_store(repo_id, snap_version, backup_rows)
+                            raise
+                    if file_hashes is not None:
+                        self._file_hashes_fallback[repo_id.strip().lower()] = dict(file_hashes)
             return 0
 
         total = len(chunks)
         logger.info(f"Staging embeddings for {total} AST chunks in batches of {self.batch_size}...")
         all_embeddings = self._embed_staged_chunks(chunks, progress_callback=progress_callback)
 
-        snap_version, backup_rows = self._capture_vector_rollback(repo_id)
+        with _DUAL_STORE_WRITE_LOCK:
+            snap_version, backup_rows = self._capture_vector_rollback(repo_id)
 
-        if replace_repo and repo_id:
-            if isinstance(self.vector_store, BaseVectorStore):
-                self.vector_store.replace_repo_chunks(repo_id, chunks, all_embeddings)
+            if replace_repo and repo_id:
+                if isinstance(self.vector_store, BaseVectorStore):
+                    self.vector_store.replace_repo_chunks(repo_id, chunks, all_embeddings)
+                else:
+                    if hasattr(self.vector_store, "delete_by_repo"):
+                        self.vector_store.delete_by_repo(repo_id)
+                    self.vector_store.add_chunks(chunks, all_embeddings)
+                if self.fts_index is not None:
+                    try:
+                        if hasattr(self.fts_index, "replace_repo_chunks"):
+                            self.fts_index.replace_repo_chunks(repo_id, chunks, file_hashes=file_hashes)
+                        else:
+                            self.fts_index.delete_by_repo(repo_id)
+                            self.fts_index.upsert_chunks(chunks)
+                    except Exception:
+                        self._rollback_vector_store(repo_id, snap_version, backup_rows)
+                        raise
+                if file_hashes is not None:
+                    self._file_hashes_fallback[repo_id.strip().lower()] = dict(file_hashes)
             else:
-                if hasattr(self.vector_store, "delete_by_repo"):
-                    self.vector_store.delete_by_repo(repo_id)
-                self.vector_store.add_chunks(chunks, all_embeddings)
-            if self.fts_index is not None:
-                try:
-                    if hasattr(self.fts_index, "replace_repo_chunks"):
-                        self.fts_index.replace_repo_chunks(repo_id, chunks, file_hashes=file_hashes)
-                    else:
-                        self.fts_index.delete_by_repo(repo_id)
+                use_upsert = hasattr(self.vector_store, "upsert_chunks") and callable(
+                    getattr(self.vector_store, "upsert_chunks")
+                )
+                if use_upsert:
+                    self.vector_store.upsert_chunks(chunks, all_embeddings)  # type: ignore[attr-defined]
+                else:
+                    self.vector_store.add_chunks(chunks, all_embeddings)
+
+                if self.fts_index is not None:
+                    try:
                         self.fts_index.upsert_chunks(chunks)
-                except Exception:
-                    self._rollback_vector_store(repo_id, snap_version, backup_rows)
-                    raise
-            if file_hashes is not None:
-                self._file_hashes_fallback[repo_id.strip().lower()] = dict(file_hashes)
-        else:
-            use_upsert = hasattr(self.vector_store, "upsert_chunks") and callable(
-                getattr(self.vector_store, "upsert_chunks")
-            )
-            if use_upsert:
-                self.vector_store.upsert_chunks(chunks, all_embeddings)  # type: ignore[attr-defined]
-            else:
-                self.vector_store.add_chunks(chunks, all_embeddings)
+                    except Exception:
+                        self._rollback_vector_store(repo_id, snap_version, backup_rows)
+                        raise
 
-            if self.fts_index is not None:
+            if hasattr(self.vector_store, "create_ann_index") and self.vector_store.count() >= 256:
                 try:
-                    self.fts_index.upsert_chunks(chunks)
+                    self.vector_store.create_ann_index()  # type: ignore[attr-defined]
                 except Exception:
-                    self._rollback_vector_store(repo_id, snap_version, backup_rows)
-                    raise
-
-        if hasattr(self.vector_store, "create_ann_index") and self.vector_store.count() >= 256:
-            try:
-                self.vector_store.create_ann_index()  # type: ignore[attr-defined]
-            except Exception:
-                pass
+                    pass
 
         logger.info(f"Successfully committed {total} chunks across vector + FTS stores.")
         return total
@@ -277,6 +281,7 @@ class VectorIngestionService:
         root_dir: Union[str, Path],
         files: Sequence[Union[str, Path]],
         include_all_languages: bool = True,
+        force_reindex: bool = False,
         progress_callback: Optional[Callable[[int, int], None]] = None,
         scan_progress_callback: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
@@ -319,8 +324,8 @@ class VectorIngestionService:
                         pass
             return parsed
 
-        # Full atomic replace when no prior hash baseline exists or store has no live chunks
-        if not prev_hashes or existing_count == 0:
+        # Full atomic replace when force_reindex is set, no prior hash baseline exists, or store has no live chunks
+        if force_reindex or not prev_hashes or existing_count == 0:
             all_rels = sorted(file_by_rel.keys())
             extracted = _parse_files(all_rels)
             total_chunks = self.ingest_chunks(
@@ -372,37 +377,38 @@ class VectorIngestionService:
         )
 
         stale_files = sorted(set(removed_files) | set(changed_or_added))
-        snap_version, backup_rows = self._capture_vector_rollback(repo_id)
+        with _DUAL_STORE_WRITE_LOCK:
+            snap_version, backup_rows = self._capture_vector_rollback(repo_id)
 
-        self.vector_store.apply_repo_file_delta(
-            repo_id=repo_id,
-            stale_files=stale_files,
-            new_chunks=delta_chunks,
-            new_embeddings=delta_embeddings,
-        )
+            self.vector_store.apply_repo_file_delta(
+                repo_id=repo_id,
+                stale_files=stale_files,
+                new_chunks=delta_chunks,
+                new_embeddings=delta_embeddings,
+            )
 
-        if self.fts_index is not None:
-            try:
-                if hasattr(self.fts_index, "apply_repo_file_delta"):
-                    self.fts_index.apply_repo_file_delta(
-                        repo_id=repo_id,
-                        stale_files=stale_files,
-                        updated_chunks=delta_chunks,
-                        file_hashes=current_hashes,
-                    )
-                else:
-                    self.fts_index.upsert_chunks(delta_chunks)
-            except Exception:
-                self._rollback_vector_store(repo_id, snap_version, backup_rows)
-                raise
+            if self.fts_index is not None:
+                try:
+                    if hasattr(self.fts_index, "apply_repo_file_delta"):
+                        self.fts_index.apply_repo_file_delta(
+                            repo_id=repo_id,
+                            stale_files=stale_files,
+                            updated_chunks=delta_chunks,
+                            file_hashes=current_hashes,
+                        )
+                    else:
+                        self.fts_index.upsert_chunks(delta_chunks)
+                except Exception:
+                    self._rollback_vector_store(repo_id, snap_version, backup_rows)
+                    raise
 
-        self._file_hashes_fallback[repo_id.strip().lower()] = dict(current_hashes)
+            self._file_hashes_fallback[repo_id.strip().lower()] = dict(current_hashes)
 
-        if hasattr(self.vector_store, "create_ann_index") and self.vector_store.count() >= 256:
-            try:
-                self.vector_store.create_ann_index()  # type: ignore[attr-defined]
-            except Exception:
-                pass
+            if hasattr(self.vector_store, "create_ann_index") and self.vector_store.count() >= 256:
+                try:
+                    self.vector_store.create_ann_index()  # type: ignore[attr-defined]
+                except Exception:
+                    pass
 
         try:
             final_total = int(self.vector_store.count(repo_id=repo_id))

@@ -1,12 +1,20 @@
 """Repository registry and metadata endpoints."""
 
+from collections import OrderedDict
+import threading
 from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.dependencies import get_retrieval_service
+from app.api.dependencies import get_retrieval_service, get_workspace_store
+from app.services.workspace_store import SQLiteWorkspaceStore
 from app.models.chunk import AstCodeChunk
-from app.parser.scanner import CodebaseScanner, LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
+from app.parser.scanner import (
+    CodebaseScanner,
+    LANGUAGE_BY_EXTENSION,
+    MAX_TEXT_FILE_BYTES,
+    SPECIAL_FILENAMES,
+)
 from app.schemas.ast_chunk import (
     DeleteRepositoryResponse,
     GitHubSyncStatusResponse,
@@ -19,29 +27,48 @@ from app.schemas.ast_chunk import (
     StrataGraphResponse,
 )
 from app.services.github_client import GitHubApiError, github_client
+from app.services.ingestion import _DUAL_STORE_WRITE_LOCK
 from app.services.repo_registry import repo_registry
 from app.services.retrieval import RetrievalService
 from app.services.strata import build_strata_graph
 
 router = APIRouter()
 
-# In-memory caches for computed 3D strata graphs & repository symbol trees,
-# keyed by (store_identity, store_count, repo_id)
-_strata_graph_cache: dict[tuple[int, int, str], StrataGraphResponse] = {}
-_repo_tree_cache: dict[tuple[int, int, str], RepositoryTreeResponse] = {}
+# Bounded, lock-protected LRU caches for computed strata graphs & symbol trees
+_CACHE_LOCK = threading.RLock()
+_MAX_CACHE_ENTRIES = 32
+_strata_graph_cache: "OrderedDict[tuple[int, int, str], StrataGraphResponse]" = OrderedDict()
+_repo_tree_cache: "OrderedDict[tuple[int, int, str], RepositoryTreeResponse]" = OrderedDict()
+
+
+def _cache_get(cache: OrderedDict, key: tuple[int, int, str]):
+    with _CACHE_LOCK:
+        val = cache.get(key)
+        if val is not None:
+            cache.move_to_end(key)
+        return val
+
+
+def _cache_set(cache: OrderedDict, key: tuple[int, int, str], value) -> None:
+    with _CACHE_LOCK:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > _MAX_CACHE_ENTRIES:
+            cache.popitem(last=False)
 
 
 def invalidate_strata_cache(repo_id: Optional[str] = None) -> None:
     """Clear cached strata graphs and repository symbol trees (all or for a specific repository)."""
-    if repo_id is None:
-        _strata_graph_cache.clear()
-        _repo_tree_cache.clear()
-        return
-    clean_id = repo_id.strip().lower()
-    for k in [k for k in _strata_graph_cache if k[2].lower() == clean_id]:
-        _strata_graph_cache.pop(k, None)
-    for k in [k for k in _repo_tree_cache if k[2].lower() == clean_id]:
-        _repo_tree_cache.pop(k, None)
+    with _CACHE_LOCK:
+        if repo_id is None:
+            _strata_graph_cache.clear()
+            _repo_tree_cache.clear()
+            return
+        clean_id = repo_id.strip().lower()
+        for k in [k for k in _strata_graph_cache if k[2].lower() == clean_id]:
+            _strata_graph_cache.pop(k, None)
+        for k in [k for k in _repo_tree_cache if k[2].lower() == clean_id]:
+            _repo_tree_cache.pop(k, None)
 
 
 @router.get("/repos", response_model=RepositoriesResponse, summary="List Indexed & Available Repositories")
@@ -86,6 +113,7 @@ def get_repository_manifest(repo_id: str) -> RepositoryManifestResponse:
 def delete_repository(
     repo_id: str,
     retrieval_service: RetrievalService = Depends(get_retrieval_service),
+    workspace_store: SQLiteWorkspaceStore = Depends(get_workspace_store),
 ) -> DeleteRepositoryResponse:
     """Remove a repository from the registry, vector store, and FTS5 index.
 
@@ -101,21 +129,39 @@ def delete_repository(
 
     deleted_chunks = 0
     vs = retrieval_service.vector_store
-    if vs is not None and hasattr(vs, "delete_by_repo"):
-        try:
-            deleted_chunks = int(vs.delete_by_repo(repo.id) or 0)
-        except Exception:
-            deleted_chunks = 0
-
     fts = getattr(retrieval_service, "fts_index", None)
-    if fts is not None and hasattr(fts, "delete_by_repo"):
-        try:
-            fts.delete_by_repo(repo.id)
-        except Exception:
-            pass
+    with _DUAL_STORE_WRITE_LOCK:
+        if vs is not None and hasattr(vs, "delete_by_repo"):
+            try:
+                deleted_chunks = int(vs.delete_by_repo(repo.id) or 0)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to delete vector chunks for '{repo.id}': {exc}",
+                ) from exc
+
+        if fts is not None and hasattr(fts, "delete_by_repo"):
+            try:
+                fts.delete_by_repo(repo.id)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to delete search index rows for '{repo.id}': {exc}",
+                ) from exc
+
+        if fts is not None and hasattr(fts, "invalidate_strata_cache"):
+            try:
+                fts.invalidate_strata_cache(repo.id)
+            except Exception:
+                pass
 
     repo_registry.delete_repository(repo.id)
     invalidate_strata_cache(repo.id)
+    if workspace_store is not None and hasattr(workspace_store, "delete_conversation"):
+        try:
+            workspace_store.delete_conversation(f"repo:{repo.id}")
+        except Exception:
+            pass
 
     deleted_managed_files = False
     try:
@@ -248,12 +294,16 @@ def get_repository_tree(
 
     vs = retrieval_service.vector_store
     try:
-        store_count = vs.count() if vs is not None else 0
+        try:
+            store_count = vs.count(repo_id=repo.id) if vs is not None else 0
+        except TypeError:
+            store_count = vs.count() if vs is not None else 0
     except Exception:
         store_count = 0
     cache_key = (id(vs), store_count, repo.id.lower())
-    if cache_key in _repo_tree_cache:
-        return _repo_tree_cache[cache_key]
+    cached_tree = _cache_get(_repo_tree_cache, cache_key)
+    if cached_tree is not None:
+        return cached_tree
 
     try:
         repo_chunks: List[AstCodeChunk] = (
@@ -351,7 +401,7 @@ def get_repository_tree(
         total_symbols=total_symbols,
         tree=tree_nodes,
     )
-    _repo_tree_cache[cache_key] = tree_response
+    _cache_set(_repo_tree_cache, cache_key, tree_response)
     return tree_response
 
 
@@ -374,12 +424,29 @@ def get_repository_strata_graph(
 
     vs = retrieval_service.vector_store
     try:
-        store_count = vs.count() if vs is not None else 0
+        try:
+            repo_chunk_count = vs.count(repo_id=repo.id) if vs is not None else 0
+        except TypeError:
+            repo_chunk_count = vs.count() if vs is not None else 0
     except Exception:
-        store_count = 0
-    cache_key = (id(vs), store_count, repo.id.lower())
-    if cache_key in _strata_graph_cache:
-        return _strata_graph_cache[cache_key]
+        repo_chunk_count = 0
+    cache_key = (id(vs), repo_chunk_count, repo.id.lower())
+    cached_graph = _cache_get(_strata_graph_cache, cache_key)
+    if cached_graph is not None:
+        return cached_graph
+
+    fts = getattr(retrieval_service, "fts_index", None)
+    strata_fingerprint: Optional[str] = None
+    if fts is not None and hasattr(fts, "compute_repo_fingerprint") and hasattr(fts, "get_strata_cache"):
+        try:
+            strata_fingerprint = fts.compute_repo_fingerprint(repo.id, extra_salt=f"repo_count={repo_chunk_count}")
+            persisted_json = fts.get_strata_cache(repo.id, strata_fingerprint)
+            if persisted_json:
+                restored = StrataGraphResponse.model_validate_json(persisted_json)
+                _cache_set(_strata_graph_cache, cache_key, restored)
+                return restored
+        except Exception:
+            strata_fingerprint = None
 
     try:
         all_chunks: List[AstCodeChunk] = (
@@ -413,7 +480,12 @@ def get_repository_strata_graph(
             unique_chunks.append(c)
 
     graph_response = build_strata_graph(unique_chunks, repo_id=repo.id)
-    _strata_graph_cache[cache_key] = graph_response
+    _cache_set(_strata_graph_cache, cache_key, graph_response)
+    if fts is not None and strata_fingerprint and hasattr(fts, "set_strata_cache"):
+        try:
+            fts.set_strata_cache(repo.id, strata_fingerprint, graph_response.model_dump_json())
+        except Exception:
+            pass
     return graph_response
 
 
@@ -459,11 +531,16 @@ def get_repository_file_content(
         norm_rel = norm_rel[len(repo_prefix) + 1 :]
 
     raw_target = repo_dir / norm_rel
-    if raw_target.is_symlink():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Access denied: symbolic links cannot be viewed",
-        )
+    # Check target AND every intermediate ancestor inside repo_dir for symlinks/junctions
+    scanner_guard = CodebaseScanner()
+    probe = repo_dir
+    for part in Path(norm_rel).parts:
+        probe = probe / part
+        if probe.is_symlink() or getattr(probe, "is_junction", lambda: False)():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Access denied: symbolic links cannot be viewed",
+            )
 
     try:
         target_file = raw_target.resolve()
@@ -482,12 +559,17 @@ def get_repository_file_content(
             detail="Access denied: file path escapes repository root",
         )
 
-    # Security hardening: allow only supported readable source/doc files and block hidden dotfiles (.env, .git, etc.)
+    # Security hardening: allow only supported non-excluded source/doc files and cap size
     is_supported_source = (
         target_file.suffix.lower() in LANGUAGE_BY_EXTENSION
         or target_file.name in SPECIAL_FILENAMES
     )
-    if not is_supported_source or any(part.startswith(".") for part in rel_inside.parts):
+    rel_posix = rel_inside.as_posix()
+    is_excluded_part = any(
+        part.startswith(".") or scanner_guard.is_excluded(rel_posix, part)
+        for part in rel_inside.parts
+    )
+    if not is_supported_source or is_excluded_part:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Access denied: only supported non-hidden source and documentation files can be viewed",
@@ -497,6 +579,12 @@ def get_repository_file_content(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"File '{path}' not found in repository '{repo_id}'",
+        )
+
+    if target_file.stat().st_size > MAX_TEXT_FILE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File '{path}' exceeds maximum viewable size ({MAX_TEXT_FILE_BYTES} bytes)",
         )
 
     content = target_file.read_text(encoding="utf-8", errors="replace")

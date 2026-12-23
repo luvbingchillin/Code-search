@@ -276,8 +276,11 @@ class GitHubApiClient:
             raise GitHubApiError(400, "Issue search query must not be empty.")
         safe_per_page = max(1, min(int(per_page), 10))
         full_name = f"{clean_owner}/{clean_repo}"
-        # Strip punctuation that breaks GitHub issue search syntax
-        sanitized_term = re.sub(r'["<>]', " ", clean_q).strip()[:100]
+        # Strip GitHub search qualifiers (repo:, org:, is:, etc.) and punctuation so query stays strictly scoped
+        stripped_qualifiers = re.sub(r"\b[a-zA-Z_-]+:\S*", " ", clean_q)
+        sanitized_term = re.sub(r'["<>]', " ", stripped_qualifiers).strip()[:100]
+        if not sanitized_term:
+            raise GitHubApiError(400, "Issue search query must contain a searchable term.")
 
         cache_key = f"issues:{full_name.lower()}:{sanitized_term.lower()}:{safe_per_page}"
         cached = self._get_cached(cache_key)

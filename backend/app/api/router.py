@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import chunks, entity, github, health, index, repos, search
+from app.api.v1.endpoints import chunks, entity, github, health, index, llm, repos, search, workspace
 
 api_router = APIRouter()
 
@@ -13,3 +13,5 @@ api_router.include_router(chunks.router, tags=["chunks"])
 api_router.include_router(index.router, tags=["index"])
 api_router.include_router(repos.router, tags=["repos"])
 api_router.include_router(github.router, tags=["github"])
+api_router.include_router(llm.router, tags=["llm"])
+api_router.include_router(workspace.router, tags=["workspace"])

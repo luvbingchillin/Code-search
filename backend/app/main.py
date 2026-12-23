@@ -1,11 +1,13 @@
 """FastAPI application entrypoint for the AST Code Retrieval Engine."""
 
 import logging
+import sys
 from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.router import api_router
 from app.config import Settings, settings as default_settings
@@ -80,7 +82,13 @@ def create_app(
             except Exception:
                 pass
 
-        # Teardown: close vector store connections and release file locks
+        # Teardown: close vector store, FTS5 & workspace connections and release file locks
+        if hasattr(app.state, "workspace_store") and app.state.workspace_store is not None:
+            if hasattr(app.state.workspace_store, "close"):
+                app.state.workspace_store.close()
+        if hasattr(app.state, "fts_index") and app.state.fts_index is not None:
+            if hasattr(app.state.fts_index, "close"):
+                app.state.fts_index.close()
         if hasattr(app.state, "vector_store") and app.state.vector_store is not None:
             app.state.vector_store.close()
             logger.info("Vector store cleanly closed.")
@@ -98,6 +106,15 @@ def create_app(
         app.state.vector_store = vector_store
     if embedder is not None:
         app.state.embedder = embedder
+
+    # Reject non-local Host headers to defend against browser DNS-rebinding attacks
+    allowed_hosts = ["localhost", "127.0.0.1", "[::1]"]
+    if "pytest" in sys.modules:
+        allowed_hosts.append("testserver")
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=allowed_hosts,
+    )
 
     # CORS Middleware allowing frontend direct access
     app.add_middleware(

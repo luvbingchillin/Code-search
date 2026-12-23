@@ -146,7 +146,7 @@ class PythonAstExtractor:
             if assign_node:
                 left = assign_node.child_by_field_name("left")
                 if left:
-                    var_name = left.text.decode("utf-8").strip()
+                    var_name = left.text.decode("utf-8", errors="replace").strip()
                     start_row = node.start_point[0]
                     end_row = node.end_point[0]
                     if node.end_point[1] == 0 and end_row > start_row:
@@ -176,7 +176,7 @@ class PythonAstExtractor:
                     return
         if node.type == "decorated_definition":
             decorators = [
-                c.text.decode("utf-8").strip()
+                c.text.decode("utf-8", errors="replace").strip()
                 for c in node.children
                 if c.type == "decorator"
             ]
@@ -245,7 +245,7 @@ class PythonAstExtractor:
             # Skip malformed or anonymous definitions (e.g. syntax errors without a name)
             return
 
-        name = name_node.text.decode("utf-8").strip()
+        name = name_node.text.decode("utf-8", errors="replace").strip()
         is_class = def_node.type == "class_definition"
         is_async = any(c.type == "async" for c in def_node.children)
 
@@ -281,7 +281,7 @@ class PythonAstExtractor:
                 }
                 for p in params_node.named_children:
                     if p.type in valid_param_types:
-                        parameters.append(p.text.decode("utf-8").strip())
+                        parameters.append(p.text.decode("utf-8", errors="replace").strip())
 
         # Extract docstring
         docstring: Optional[str] = None
@@ -291,7 +291,7 @@ class PythonAstExtractor:
             if first_stmt.type == "expression_statement" and first_stmt.named_child_count > 0:
                 expr = first_stmt.named_children[0]
                 if expr.type in ("string", "concatenated_string"):
-                    raw_doc = expr.text.decode("utf-8")
+                    raw_doc = expr.text.decode("utf-8", errors="replace")
                     docstring = self._clean_docstring(raw_doc)
 
         # Extract base classes for ClassDef nodes
@@ -366,7 +366,7 @@ class PythonAstExtractor:
 
         # Fallback for raw strings or complex string literals
         cleaned = raw_text.strip()
-        for prefix in ("r", "R", "u", "U", "f", "F", "b", "B", "rf", "fr", "rb", "br"):
+        for prefix in ("rf", "fr", "rb", "br", "r", "R", "u", "U", "f", "F", "b", "B"):
             if cleaned.lower().startswith(prefix.lower()):
                 cleaned = cleaned[len(prefix) :]
                 break
@@ -406,7 +406,7 @@ class PythonAstExtractor:
             if n.type == "call":
                 fn_node = n.child_by_field_name("function")
                 if fn_node:
-                    calls.append(fn_node.text.decode("utf-8").strip())
+                    calls.append(fn_node.text.decode("utf-8", errors="replace").strip())
             for c in n.children:
                 _walk(c)
 
@@ -420,20 +420,20 @@ class PythonAstExtractor:
             if n.type == "import_statement":
                 for c in n.children:
                     if c.type == "dotted_name":
-                        imports.append(c.text.decode("utf-8").strip())
+                        imports.append(c.text.decode("utf-8", errors="replace").strip())
                     elif c.type == "aliased_import":
                         name_node = c.child_by_field_name("name")
                         if name_node:
-                            imports.append(name_node.text.decode("utf-8").strip())
+                            imports.append(name_node.text.decode("utf-8", errors="replace").strip())
             elif n.type == "import_from_statement":
                 mod = n.child_by_field_name("module_name")
                 if mod:
-                    mod_text = mod.text.decode("utf-8").strip()
-                    if mod_text == ".":
+                    mod_text = mod.text.decode("utf-8", errors="replace").strip()
+                    if mod_text and all(ch == "." for ch in mod_text):
                         for c in n.children_by_field_name("name"):
-                            imported = c.text.decode("utf-8").strip()
+                            imported = c.text.decode("utf-8", errors="replace").strip().split(" as ")[0].strip()
                             if imported:
-                                imports.append(f".{imported}")
+                                imports.append(f"{mod_text}{imported}")
                     else:
                         imports.append(mod_text)
         return list(dict.fromkeys(imports))

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 from typing import List, Optional
 import numpy as np
 
@@ -29,62 +30,70 @@ class SQLiteVectorStore(BaseVectorStore):
         self.db_path = str(db_path)
         self.table_name = table_name
         self.dimension = dimension
+        self._lock = threading.RLock()
         self.conn: Optional[sqlite3.Connection] = None
 
     def initialize(self) -> None:
         """Initialize SQLite database connection and create schema and indices."""
-        if self.conn is not None:
-            return
+        with self._lock:
+            if self.conn is not None:
+                return
 
-        if self.db_path != ":memory:":
-            parent_dir = os.path.dirname(os.path.abspath(self.db_path))
-            if parent_dir:
-                os.makedirs(parent_dir, exist_ok=True)
+            if self.db_path != ":memory:":
+                parent_dir = os.path.dirname(os.path.abspath(self.db_path))
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
 
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
+            self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            self.conn.row_factory = sqlite3.Row
+            if self.db_path != ":memory:":
+                try:
+                    self.conn.execute("PRAGMA journal_mode=WAL;")
+                    self.conn.execute("PRAGMA synchronous=NORMAL;")
+                except sqlite3.OperationalError:
+                    pass
 
-        with self.conn:
-            self.conn.execute(f"""
-                CREATE TABLE IF NOT EXISTS {self.table_name} (
-                    id TEXT PRIMARY KEY,
-                    filePath TEXT NOT NULL,
-                    fileName TEXT NOT NULL,
-                    astNodeType TEXT NOT NULL,
-                    identifier TEXT NOT NULL,
-                    startLine INTEGER NOT NULL,
-                    endLine INTEGER NOT NULL,
-                    code TEXT NOT NULL,
-                    relevanceScore REAL NOT NULL DEFAULT 1.0,
-                    docstring TEXT,
-                    parameters TEXT,
-                    decorators TEXT,
-                    language TEXT,
-                    repoFullName TEXT,
-                    summary TEXT,
-                    imports TEXT,
-                    calls TEXT,
-                    bases TEXT,
-                    vector BLOB NOT NULL
-                );
-            """)
-            # Migrate existing tables lacking 'bases' column
-            existing_cols = {
-                row["name"]
-                for row in self.conn.execute(f"PRAGMA table_info({self.table_name})").fetchall()
-            }
-            if "bases" not in existing_cols:
-                self.conn.execute(f"ALTER TABLE {self.table_name} ADD COLUMN bases TEXT")
+            with self.conn:
+                self.conn.execute(f"""
+                    CREATE TABLE IF NOT EXISTS {self.table_name} (
+                        id TEXT PRIMARY KEY,
+                        filePath TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        astNodeType TEXT NOT NULL,
+                        identifier TEXT NOT NULL,
+                        startLine INTEGER NOT NULL,
+                        endLine INTEGER NOT NULL,
+                        code TEXT NOT NULL,
+                        relevanceScore REAL NOT NULL DEFAULT 1.0,
+                        docstring TEXT,
+                        parameters TEXT,
+                        decorators TEXT,
+                        language TEXT,
+                        repoFullName TEXT,
+                        summary TEXT,
+                        imports TEXT,
+                        calls TEXT,
+                        bases TEXT,
+                        vector BLOB NOT NULL
+                    );
+                """)
+                # Migrate existing tables lacking 'bases' column
+                existing_cols = {
+                    row["name"]
+                    for row in self.conn.execute(f"PRAGMA table_info({self.table_name})").fetchall()
+                }
+                if "bases" not in existing_cols:
+                    self.conn.execute(f"ALTER TABLE {self.table_name} ADD COLUMN bases TEXT")
 
-            self.conn.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_{self.table_name}_identifier ON {self.table_name} (identifier);"
-            )
-            self.conn.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_{self.table_name}_astNodeType ON {self.table_name} (astNodeType);"
-            )
-            self.conn.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_{self.table_name}_repoFullName ON {self.table_name} (repoFullName);"
-            )
+                self.conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_{self.table_name}_identifier ON {self.table_name} (identifier);"
+                )
+                self.conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_{self.table_name}_astNodeType ON {self.table_name} (astNodeType);"
+                )
+                self.conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_{self.table_name}_repoFullName ON {self.table_name} (repoFullName);"
+                )
 
     def _ensure_initialized(self) -> None:
         if self.conn is None:
@@ -154,71 +163,76 @@ class SQLiteVectorStore(BaseVectorStore):
         if not chunks:
             return
 
-        self._ensure_initialized()
-        rows = self._build_chunk_rows(chunks, embeddings)
-        with self.conn:
-            self.conn.executemany(self._insert_sql(), rows)
+        with self._lock:
+            self._ensure_initialized()
+            rows = self._build_chunk_rows(chunks, embeddings)
+            with self.conn:
+                self.conn.executemany(self._insert_sql(), rows)
 
     def delete_by_repo(self, repo_id: str) -> int:
         """Delete all stored chunks belonging to the given repository ID."""
-        self._ensure_initialized()
-        clause, params = self._build_repo_sql(repo_id)
-        if not clause:
-            return 0
-        before = self.count()
-        with self.conn:
-            self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
-        return max(0, before - self.count())
+        with self._lock:
+            self._ensure_initialized()
+            clause, params = self._build_repo_sql(repo_id)
+            if not clause:
+                return 0
+            before = self.count()
+            with self.conn:
+                self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
+            return max(0, before - self.count())
 
     def delete_by_repo_files(self, repo_id: str, file_paths: List[str]) -> int:
         """Delete stored chunks matching specific relative file paths in a repository."""
-        self._ensure_initialized()
-        if not repo_id or not file_paths:
-            return 0
-        clause, params = self._build_repo_sql(repo_id)
-        if not clause:
-            return 0
-        norm_paths = sorted({fp.replace("\\", "/") for fp in file_paths if fp})
-        if not norm_paths:
-            return 0
-        before = self.count()
-        with self.conn:
-            for i in range(0, len(norm_paths), 200):
-                batch = norm_paths[i : i + 200]
-                placeholders = ", ".join("?" for _ in batch)
-                self.conn.execute(
-                    f"DELETE FROM {self.table_name} WHERE ({clause}) AND filePath IN ({placeholders})",
-                    (*params, *batch),
-                )
-        return max(0, before - self.count())
+        with self._lock:
+            self._ensure_initialized()
+            if not repo_id or not file_paths:
+                return 0
+            clause, params = self._build_repo_sql(repo_id)
+            if not clause:
+                return 0
+            norm_paths = sorted({fp.replace("\\", "/") for fp in file_paths if fp})
+            if not norm_paths:
+                return 0
+            before = self.count()
+            with self.conn:
+                for i in range(0, len(norm_paths), 200):
+                    batch = norm_paths[i : i + 200]
+                    placeholders = ", ".join("?" for _ in batch)
+                    self.conn.execute(
+                        f"DELETE FROM {self.table_name} WHERE ({clause}) AND filePath IN ({placeholders})",
+                        (*params, *batch),
+                    )
+            return max(0, before - self.count())
 
     def export_repo_rows(self, repo_id: str) -> List[tuple]:
         """Snapshot raw DB rows for a repo so failed dual-store commits can roll back."""
-        self._ensure_initialized()
-        clause, params = self._build_repo_sql(repo_id)
-        if not clause:
-            return []
-        cols = (
-            "id, filePath, fileName, astNodeType, identifier, startLine, endLine, code, "
-            "relevanceScore, docstring, parameters, decorators, language, repoFullName, "
-            "summary, imports, calls, bases, vector"
-        )
-        cur = self.conn.execute(
-            f"SELECT {cols} FROM {self.table_name} WHERE {clause}",
-            tuple(params),
-        )
-        return [tuple(row) for row in cur.fetchall()]
+        with self._lock:
+            self._ensure_initialized()
+            clause, params = self._build_repo_sql(repo_id)
+            if not clause:
+                return []
+            cols = (
+                "id, filePath, fileName, astNodeType, identifier, startLine, endLine, code, "
+                "relevanceScore, docstring, parameters, decorators, language, repoFullName, "
+                "summary, imports, calls, bases, vector"
+            )
+            cur = self.conn.execute(
+                f"SELECT {cols} FROM {self.table_name} WHERE {clause}",
+                tuple(params),
+            )
+            return [tuple(row) for row in cur.fetchall()]
 
     def restore_repo_rows(self, repo_id: str, backup_rows: List[tuple]) -> None:
         """Atomically restore previously snapshotted rows for a repository."""
-        self._ensure_initialized()
-        clause, params = self._build_repo_sql(repo_id)
-        if not clause:
-            return
-        with self.conn:
-            self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
-            if backup_rows:
-                self.conn.executemany(self._insert_sql(), backup_rows)
+        with self._lock:
+            self._ensure_initialized()
+            clause, params = self._build_repo_sql(repo_id)
+            if not clause:
+                return
+            with self.conn:
+                self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
+                if backup_rows:
+                    self.conn.executemany(self._insert_sql(), backup_rows)
 
     def replace_repo_chunks(
         self,
@@ -227,14 +241,15 @@ class SQLiteVectorStore(BaseVectorStore):
         embeddings: np.ndarray,
     ) -> None:
         """Atomically replace all chunks for a repository inside a single SQLite transaction."""
-        self._ensure_initialized()
-        clause, params = self._build_repo_sql(repo_id)
-        rows = self._build_chunk_rows(chunks, embeddings) if chunks else []
-        with self.conn:
-            if clause:
-                self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
-            if rows:
-                self.conn.executemany(self._insert_sql(), rows)
+        with self._lock:
+            self._ensure_initialized()
+            clause, params = self._build_repo_sql(repo_id)
+            rows = self._build_chunk_rows(chunks, embeddings) if chunks else []
+            with self.conn:
+                if clause:
+                    self.conn.execute(f"DELETE FROM {self.table_name} WHERE {clause}", tuple(params))
+                if rows:
+                    self.conn.executemany(self._insert_sql(), rows)
 
     def apply_repo_file_delta(
         self,
@@ -244,21 +259,22 @@ class SQLiteVectorStore(BaseVectorStore):
         new_embeddings: np.ndarray,
     ) -> None:
         """Atomically apply per-file deletions and upserts inside one SQLite transaction."""
-        self._ensure_initialized()
-        clause, params = self._build_repo_sql(repo_id)
-        norm_paths = sorted({fp.replace("\\", "/") for fp in stale_files if fp})
-        rows = self._build_chunk_rows(new_chunks, new_embeddings) if new_chunks else []
-        with self.conn:
-            if clause and norm_paths:
-                for i in range(0, len(norm_paths), 200):
-                    batch = norm_paths[i : i + 200]
-                    placeholders = ", ".join("?" for _ in batch)
-                    self.conn.execute(
-                        f"DELETE FROM {self.table_name} WHERE ({clause}) AND filePath IN ({placeholders})",
-                        (*params, *batch),
-                    )
-            if rows:
-                self.conn.executemany(self._insert_sql(), rows)
+        with self._lock:
+            self._ensure_initialized()
+            clause, params = self._build_repo_sql(repo_id)
+            norm_paths = sorted({fp.replace("\\", "/") for fp in stale_files if fp})
+            rows = self._build_chunk_rows(new_chunks, new_embeddings) if new_chunks else []
+            with self.conn:
+                if clause and norm_paths:
+                    for i in range(0, len(norm_paths), 200):
+                        batch = norm_paths[i : i + 200]
+                        placeholders = ", ".join("?" for _ in batch)
+                        self.conn.execute(
+                            f"DELETE FROM {self.table_name} WHERE ({clause}) AND filePath IN ({placeholders})",
+                            (*params, *batch),
+                        )
+                if rows:
+                    self.conn.executemany(self._insert_sql(), rows)
 
     def list_by_repo(
         self,
@@ -267,22 +283,24 @@ class SQLiteVectorStore(BaseVectorStore):
         include_code: bool = True,
     ) -> List[AstCodeChunk]:
         """List stored chunks belonging to the given repository ID."""
-        self._ensure_initialized()
-        code_col = "code" if include_code else "'' AS code"
-        cols = (
-            "id, filePath, fileName, astNodeType, identifier, startLine, endLine, "
-            f"{code_col}, relevanceScore, docstring, "
-            "parameters, decorators, language, repoFullName, summary, imports, calls, bases"
-        )
-        clause, params = self._build_repo_sql(repo_id)
-        if clause:
-            cursor = self.conn.execute(
-                f"SELECT {cols} FROM {self.table_name} WHERE {clause} LIMIT ?",
-                (*params, limit),
+        with self._lock:
+            self._ensure_initialized()
+            code_col = "code" if include_code else "'' AS code"
+            cols = (
+                "id, filePath, fileName, astNodeType, identifier, startLine, endLine, "
+                f"{code_col}, relevanceScore, docstring, "
+                "parameters, decorators, language, repoFullName, summary, imports, calls, bases"
             )
-        else:
-            cursor = self.conn.execute(f"SELECT {cols} FROM {self.table_name} LIMIT ?", (limit,))
-        return [self._row_to_chunk(r) for r in cursor.fetchall()]
+            clause, params = self._build_repo_sql(repo_id)
+            if clause:
+                cursor = self.conn.execute(
+                    f"SELECT {cols} FROM {self.table_name} WHERE {clause} LIMIT ?",
+                    (*params, limit),
+                )
+            else:
+                cursor = self.conn.execute(f"SELECT {cols} FROM {self.table_name} LIMIT ?", (limit,))
+            rows = cursor.fetchall()
+        return [self._row_to_chunk(r) for r in rows]
 
     def search_semantic(
         self,
@@ -292,25 +310,26 @@ class SQLiteVectorStore(BaseVectorStore):
         repo_id: Optional[str] = None,
     ) -> List[AstCodeChunk]:
         """Compute cosine similarity between query_vector and stored chunks using NumPy."""
-        self._ensure_initialized()
+        with self._lock:
+            self._ensure_initialized()
 
-        conditions: List[str] = []
-        params: List[object] = []
-        if ast_node_type:
-            conditions.append("astNodeType = ?")
-            params.append(ast_node_type)
-        repo_clause, repo_params = self._build_repo_sql(repo_id)
-        if repo_clause:
-            conditions.append(repo_clause)
-            params.extend(repo_params)
+            conditions: List[str] = []
+            params: List[object] = []
+            if ast_node_type:
+                conditions.append("astNodeType = ?")
+                params.append(ast_node_type)
+            repo_clause, repo_params = self._build_repo_sql(repo_id)
+            if repo_clause:
+                conditions.append(repo_clause)
+                params.extend(repo_params)
 
-        if conditions:
-            where_sql = " WHERE " + " AND ".join(conditions)
-            cursor = self.conn.execute(f"SELECT * FROM {self.table_name}{where_sql}", tuple(params))
-        else:
-            cursor = self.conn.execute(f"SELECT * FROM {self.table_name}")
+            if conditions:
+                where_sql = " WHERE " + " AND ".join(conditions)
+                cursor = self.conn.execute(f"SELECT * FROM {self.table_name}{where_sql}", tuple(params))
+            else:
+                cursor = self.conn.execute(f"SELECT * FROM {self.table_name}")
 
-        rows = cursor.fetchall()
+            rows = cursor.fetchall()
         if top_k <= 0 or not rows:
             return []
 
@@ -347,69 +366,74 @@ class SQLiteVectorStore(BaseVectorStore):
         repo_id: Optional[str] = None,
     ) -> List[AstCodeChunk]:
         """Retrieve AST chunks matching exact entity name or qualified method suffix (e.g. Class.method)."""
-        self._ensure_initialized()
+        with self._lock:
+            self._ensure_initialized()
 
-        repo_clause, repo_params = self._build_repo_sql(repo_id)
-        if _SAFE_IDENT_RE.match(identifier):
-            where_parts = ["(identifier = ? OR identifier LIKE ?)"]
-            params: List[object] = [identifier, f"%.{identifier}"]
-            if repo_clause:
-                where_parts.append(repo_clause)
-                params.extend(repo_params)
-            params.append(identifier)
-            cursor = self.conn.execute(
-                f"""
-                SELECT * FROM {self.table_name}
-                WHERE {' AND '.join(where_parts)}
-                ORDER BY CASE WHEN identifier = ? THEN 0 ELSE 1 END, filePath, startLine
-                """,
-                tuple(params),
-            )
-        else:
-            where_parts = ["identifier = ?"]
-            params = [identifier]
-            if repo_clause:
-                where_parts.append(repo_clause)
-                params.extend(repo_params)
-            cursor = self.conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE {' AND '.join(where_parts)}",
-                tuple(params),
-            )
-        rows = cursor.fetchall()
+            repo_clause, repo_params = self._build_repo_sql(repo_id)
+            if _SAFE_IDENT_RE.match(identifier):
+                escaped_ident = identifier.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                where_parts = ["(identifier = ? OR identifier LIKE ? ESCAPE '\\')"]
+                params: List[object] = [identifier, f"%.{escaped_ident}"]
+                if repo_clause:
+                    where_parts.append(repo_clause)
+                    params.extend(repo_params)
+                params.append(identifier)
+                cursor = self.conn.execute(
+                    f"""
+                    SELECT * FROM {self.table_name}
+                    WHERE {' AND '.join(where_parts)}
+                    ORDER BY CASE WHEN identifier = ? THEN 0 ELSE 1 END, filePath, startLine
+                    """,
+                    tuple(params),
+                )
+            else:
+                where_parts = ["identifier = ?"]
+                params = [identifier]
+                if repo_clause:
+                    where_parts.append(repo_clause)
+                    params.extend(repo_params)
+                cursor = self.conn.execute(
+                    f"SELECT * FROM {self.table_name} WHERE {' AND '.join(where_parts)}",
+                    tuple(params),
+                )
+            rows = cursor.fetchall()
         return [self._row_to_chunk(r, relevance_score=1.0) for r in rows]
 
     def get_by_id(self, chunk_id: str) -> Optional[AstCodeChunk]:
         """Retrieve a single chunk by unique ID."""
-        self._ensure_initialized()
+        with self._lock:
+            self._ensure_initialized()
 
-        cursor = self.conn.execute(
-            f"SELECT * FROM {self.table_name} WHERE id = ?",
-            (chunk_id,),
-        )
-        row = cursor.fetchone()
+            cursor = self.conn.execute(
+                f"SELECT * FROM {self.table_name} WHERE id = ?",
+                (chunk_id,),
+            )
+            row = cursor.fetchone()
         if row is None:
             return None
         return self._row_to_chunk(row)
 
     def count(self, repo_id: Optional[str] = None) -> int:
         """Total number of stored chunks."""
-        self._ensure_initialized()
-        clause, params = self._build_repo_sql(repo_id)
-        if clause:
-            cursor = self.conn.execute(
-                f"SELECT COUNT(*) FROM {self.table_name} WHERE {clause}",
-                tuple(params),
-            )
-        else:
-            cursor = self.conn.execute(f"SELECT COUNT(*) FROM {self.table_name}")
-        row = cursor.fetchone()
+        with self._lock:
+            self._ensure_initialized()
+            clause, params = self._build_repo_sql(repo_id)
+            if clause:
+                cursor = self.conn.execute(
+                    f"SELECT COUNT(*) FROM {self.table_name} WHERE {clause}",
+                    tuple(params),
+                )
+            else:
+                cursor = self.conn.execute(f"SELECT COUNT(*) FROM {self.table_name}")
+            row = cursor.fetchone()
         return int(row[0]) if row else 0
 
     def close(self) -> None:
         """Close SQLite database connection cleanly."""
-        if self.conn is not None:
-            self.conn.close()
-            self.conn = None
+        with self._lock:
+            if self.conn is not None:
+                self.conn.close()
+                self.conn = None
 
     def _row_to_chunk(
         self,

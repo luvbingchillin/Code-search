@@ -1,5 +1,6 @@
 # AI Agents, Agent Memory & Learning Documents (Strictly Local)
 .agents/
+.claude/
 .gemini/
 .impeccable/
 .playwright-mcp/
@@ -23,7 +24,11 @@ agent_memory/
 backend/data/
 *.lance
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
 
 # Node / Vite Frontend
 node_modules/

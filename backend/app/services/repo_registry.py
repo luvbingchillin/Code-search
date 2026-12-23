@@ -188,8 +188,15 @@ class RepoRegistry:
             except Exception as e:
                 logger.warning(f"Failed to create repo registry file: {e}")
 
-    def list_repositories(self) -> List[RepositoryItem]:
-        """Return all tracked repositories from disk."""
+    def _atomic_write_json(self, data: List[dict]) -> None:
+        tmp_path = self.registry_file.with_suffix(".json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, self.registry_file)
+
+    def _list_repositories_unlocked(self) -> List[RepositoryItem]:
         self._ensure_registry_file()
         try:
             with open(self.registry_file, "r", encoding="utf-8") as f:
@@ -207,6 +214,11 @@ class RepoRegistry:
         except Exception as e:
             logger.error(f"Error reading repository registry: {e}")
             return [RepositoryItem(**item) for item in SEED_REPOSITORIES]
+
+    def list_repositories(self) -> List[RepositoryItem]:
+        """Return all tracked repositories from disk."""
+        with self._lock:
+            return self._list_repositories_unlocked()
 
     def get_repository(self, repo_id: str) -> Optional[RepositoryItem]:
         """Find a repository by its unique id or path."""
@@ -236,7 +248,7 @@ class RepoRegistry:
             base_id = (repo_id_override or Path(norm_path).name.lower().replace(" ", "-")) or "repo"
 
             now = datetime.now(timezone.utc).isoformat()
-            repos = self.list_repositories()
+            repos = self._list_repositories_unlocked()
 
             # Check if already exists by exact path first, then by ID (avoiding collision across different dirs)
             found = False
@@ -301,8 +313,7 @@ class RepoRegistry:
                 updated_repos.append(target_item)
 
             try:
-                with open(self.registry_file, "w", encoding="utf-8") as f:
-                    json.dump([item.model_dump() for item in updated_repos], f, indent=2)
+                self._atomic_write_json([item.model_dump() for item in updated_repos])
             except Exception as e:
                 logger.error(f"Error persisting repository registry: {e}")
 
@@ -321,7 +332,7 @@ class RepoRegistry:
         with self._lock:
             self._ensure_registry_file()
             clean = repo_id.strip().lower()
-            repos = self.list_repositories()
+            repos = self._list_repositories_unlocked()
             removed: Optional[RepositoryItem] = None
             remaining: List[RepositoryItem] = []
             for r in repos:
@@ -332,8 +343,7 @@ class RepoRegistry:
             if removed is None:
                 return None
             try:
-                with open(self.registry_file, "w", encoding="utf-8") as f:
-                    json.dump([item.model_dump() for item in remaining], f, indent=2)
+                self._atomic_write_json([item.model_dump() for item in remaining])
             except Exception as e:
                 logger.error(f"Error persisting repository deletion: {e}")
             return removed

@@ -7,13 +7,14 @@ import stat
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_ingestion_service
 from app.models.chunk import AstCodeChunk
-from app.parser.scanner import LANGUAGE_BY_EXTENSION, SPECIAL_FILENAMES
+from app.parser.scanner import LANGUAGE_BY_EXTENSION, MAX_TEXT_FILE_BYTES, SPECIAL_FILENAMES
 from app.schemas.ast_chunk import (
     GitHubIndexRequest,
     GitHubRepoMetadata,
@@ -92,7 +93,7 @@ DATA_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent / "data"
 UPLOAD_REPOS_ROOT = DATA_ROOT / "uploaded_repos"
 CLONED_REPOS_ROOT = DATA_ROOT / "cloned_repos"
 _MAX_UPLOAD_FILES = 500
-_MAX_FILE_BYTES = 1_000_000
+_MAX_FILE_BYTES = MAX_TEXT_FILE_BYTES
 
 
 def _force_rmtree(target: Path) -> None:
@@ -158,11 +159,21 @@ def trigger_indexing(
         candidates.append(Path(stripped))
         candidates.append(project_root / "backend" / stripped)
 
-    src_path = Path(raw_dir).resolve()
+    raw_selected: Optional[Path] = None
     for cand in candidates:
-        if cand.exists():
-            src_path = cand.resolve()
+        if cand.exists() or cand.is_symlink():
+            raw_selected = cand
             break
+
+    if raw_selected is not None and (
+        raw_selected.is_symlink() or getattr(raw_selected, "is_junction", lambda: False)()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Source directory cannot be a symbolic link or junction.",
+        )
+
+    src_path = raw_selected.resolve() if raw_selected is not None else Path(raw_dir).resolve()
 
     if not src_path.exists():
         raise HTTPException(
@@ -211,6 +222,7 @@ def trigger_indexing(
         root_dir=src_path,
         files=files,
         include_all_languages=request.include_all_languages,
+        force_reindex=request.force_reindex,
         progress_callback=_make_embed_progress_cb(request.job_id, 20, 95),
         scan_progress_callback=_scan_cb,
     )
@@ -268,57 +280,88 @@ def trigger_upload_indexing(
         )
 
     repo_name = Path(request.repo_name.strip().replace("\\", "/")).name or "uploaded-repo"
-    repo_id = _sanitize_repo_slug(repo_name)
+    base_slug = _sanitize_repo_slug(repo_name)
+    proposed_path_str = f"data/uploaded_repos/{base_slug}"
+    existing_repos = repo_registry.list_repositories()
+    exact_upload_owner = next(
+        (r for r in existing_repos if r.path.replace("\\", "/").rstrip("/").lower() == proposed_path_str.lower()),
+        None,
+    )
+    if exact_upload_owner is not None:
+        repo_id = exact_upload_owner.id
+    elif any(r.id == base_slug for r in existing_repos):
+        import hashlib
+        suffix = hashlib.sha1(proposed_path_str.lower().encode("utf-8")).hexdigest()[:4]
+        repo_id = f"{base_slug}-{suffix}"
+    else:
+        repo_id = base_slug
+
     upload_dir = (UPLOAD_REPOS_ROOT / repo_id).resolve()
+    staging_dir = (UPLOAD_REPOS_ROOT / f".staging-{repo_id}-{uuid.uuid4().hex[:8]}").resolve()
+    staging_dir.mkdir(parents=True, exist_ok=True)
 
-    if upload_dir.exists():
-        shutil.rmtree(upload_dir, ignore_errors=True)
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    max_total_upload_bytes = 25 * 1024 * 1024  # 25 MB aggregate cap
+    total_upload_bytes = 0
+    staged_rel_paths: List[Path] = []
+    try:
+        for item in request.files:
+            rel_norm = item.path.replace("\\", "/").lstrip("/")
+            if not rel_norm:
+                continue
+            rel_path = Path(rel_norm)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid relative file path: '{item.path}'",
+                )
+            # Strip top-level folder prefix if webkitRelativePath repeats repo_name
+            parts = list(rel_path.parts)
+            if len(parts) > 1 and _sanitize_repo_slug(parts[0]) == base_slug:
+                rel_path = Path(*parts[1:])
+            is_supported = (
+                rel_path.suffix.lower() in LANGUAGE_BY_EXTENSION
+                or rel_path.name in SPECIAL_FILENAMES
+            )
+            if not is_supported or any(p.startswith(".") for p in rel_path.parts):
+                continue
+            file_bytes = len(item.content.encode("utf-8", errors="ignore"))
+            if file_bytes > _MAX_FILE_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Uploaded file '{item.path}' exceeds 1MB limit",
+                )
+            total_upload_bytes += file_bytes
+            if total_upload_bytes > max_total_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Total uploaded payload exceeds 25MB limit",
+                )
 
-    valid_files: List[Path] = []
-    for item in request.files:
-        rel_norm = item.path.replace("\\", "/").lstrip("/")
-        if not rel_norm:
-            continue
-        rel_path = Path(rel_norm)
-        if rel_path.is_absolute() or ".." in rel_path.parts:
+            dest = (staging_dir / rel_path).resolve()
+            try:
+                dest.relative_to(staging_dir)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"File path escapes upload root: '{item.path}'",
+                )
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(item.content, encoding="utf-8")
+            staged_rel_paths.append(rel_path)
+
+        if not staged_rel_paths:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid relative file path: '{item.path}'",
-            )
-        # Strip top-level folder prefix if webkitRelativePath repeats repo_name
-        parts = list(rel_path.parts)
-        if len(parts) > 1 and _sanitize_repo_slug(parts[0]) == repo_id:
-            rel_path = Path(*parts[1:])
-        is_supported = (
-            rel_path.suffix.lower() in LANGUAGE_BY_EXTENSION
-            or rel_path.name in SPECIAL_FILENAMES
-        )
-        if not is_supported or any(p.startswith(".") for p in rel_path.parts):
-            continue
-        if len(item.content.encode("utf-8", errors="ignore")) > _MAX_FILE_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Uploaded file '{item.path}' exceeds 1MB limit",
+                detail="No valid supported source or documentation files found in uploaded folder",
             )
 
-        dest = (upload_dir / rel_path).resolve()
-        try:
-            dest.relative_to(upload_dir)
-        except ValueError:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File path escapes upload root: '{item.path}'",
-            )
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(item.content, encoding="utf-8")
-        valid_files.append(dest)
-
-    if not valid_files:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid supported source or documentation files found in uploaded folder",
-        )
+        if upload_dir.exists():
+            _force_rmtree(upload_dir)
+        os.replace(staging_dir, upload_dir)
+        valid_files: List[Path] = [(upload_dir / rp).resolve() for rp in staged_rel_paths]
+    except Exception:
+        _force_rmtree(staging_dir)
+        raise
 
     start_time = time.perf_counter()
     _set_progress(request.job_id, "scanning", f"Hashing & scanning {len(valid_files):,} uploaded files…", 0, len(valid_files), 12)
@@ -361,6 +404,7 @@ def trigger_upload_indexing(
         chunks_count=chunks_count,
         name=repo_name,
         manifest=manifest_text,
+        repo_id_override=repo_id,
     )
 
     from app.api.v1.endpoints.repos import invalidate_strata_cache
@@ -389,27 +433,38 @@ def trigger_github_indexing(
 
     repo_id = _sanitize_repo_slug(f"{owner}__{repo_name}")
     clone_dir = (CLONED_REPOS_ROOT / repo_id).resolve()
+    staging_clone_dir = (CLONED_REPOS_ROOT / f".staging-{repo_id}-{uuid.uuid4().hex[:8]}").resolve()
+    staging_clone_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    if clone_dir.exists():
-        _force_rmtree(clone_dir)
-    clone_dir.parent.mkdir(parents=True, exist_ok=True)
+    safe_branch: Optional[str] = None
+    if request.branch and request.branch.strip():
+        candidate_branch = request.branch.strip()
+        if not re.match(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,120}$", candidate_branch):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid Git branch name: '{candidate_branch}'",
+            )
+        safe_branch = candidate_branch
 
     cmd = [
         "git",
-        "-c", "core.hooksPath=",
+        "-c", f"core.hooksPath={os.devnull}",
         "-c", "core.symlinks=false",
+        "-c", "core.fsmonitor=false",
         "-c", "protocol.file.allow=never",
+        "-c", "protocol.ext.allow=never",
         "clone",
         "--depth", "1",
         "--single-branch",
         "--no-recurse-submodules",
     ]
-    if request.branch and re.match(r"^[A-Za-z0-9._/-]+$", request.branch.strip()):
-        cmd.extend(["--branch", request.branch.strip()])
-    cmd.extend([clone_url, str(clone_dir)])
+    if safe_branch:
+        cmd.extend(["--branch", safe_branch])
+    cmd.extend(["--", clone_url, str(staging_clone_dir)])
 
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_LFS_SKIP_SMUDGE"] = "1"
 
     start_time = time.perf_counter()
     _set_progress(request.job_id, "cloning", f"Cloning {owner}/{repo_name} from GitHub…", 0, 0, 8)
@@ -423,24 +478,29 @@ def trigger_github_indexing(
             check=False,
         )
     except FileNotFoundError:
+        _force_rmtree(staging_clone_dir)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="git CLI is not installed on the local backend host.",
         )
     except subprocess.TimeoutExpired:
-        _force_rmtree(clone_dir)
+        _force_rmtree(staging_clone_dir)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail=f"Timed out cloning {owner}/{repo_name} after 60s.",
         )
 
-    if proc.returncode != 0 or not clone_dir.exists():
-        _force_rmtree(clone_dir)
+    if proc.returncode != 0 or not staging_clone_dir.exists():
+        _force_rmtree(staging_clone_dir)
         err_detail = (proc.stderr or proc.stdout or "git clone failed").strip().splitlines()[-1]
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Failed to clone {owner}/{repo_name}: {err_detail}",
         )
+
+    if clone_dir.exists():
+        _force_rmtree(clone_dir)
+    os.replace(staging_clone_dir, clone_dir)
 
     files = ingestion_service.scanner.find_repository_files(str(clone_dir))
     _set_progress(request.job_id, "scanning", f"Hashing & parsing {len(files):,} files in {owner}/{repo_name}…", 0, len(files), 15)

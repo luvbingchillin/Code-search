@@ -105,12 +105,16 @@ def test_github_clone_uses_hardened_git_flags(tmp_path: Path):
         )
         assert resp.status_code == 200, resp.text
 
+    import os
     clone_cmd = next(c for c in captured_cmds if "clone" in c)
     assert "-c" in clone_cmd
-    assert "core.hooksPath=" in clone_cmd
+    assert f"core.hooksPath={os.devnull}" in clone_cmd
     assert "core.symlinks=false" in clone_cmd
+    assert "core.fsmonitor=false" in clone_cmd
     assert "protocol.file.allow=never" in clone_cmd
+    assert "protocol.ext.allow=never" in clone_cmd
     assert "--no-recurse-submodules" in clone_cmd
+    assert "--" in clone_cmd
 
 
 def test_staged_embedding_failure_preserves_existing_live_index(tmp_path: Path):

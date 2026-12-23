@@ -239,6 +239,60 @@ def _matches_file_or_repo(
 class RetrievalService:
     """Service coordinating hybrid BM25 + vector + exact/regex search and entity lookup."""
 
+    @staticmethod
+    def _is_unsafe_regex(pattern: str) -> bool:
+        """Detect common catastrophic backtracking (ReDoS) regex structures before compilation."""
+        # Strip escaped characters and character classes so literal metacharacters don't false-positive
+        cleaned_chars: List[str] = []
+        i = 0
+        n = len(pattern)
+        in_class = False
+        while i < n:
+            ch = pattern[i]
+            if ch == "\\" and i + 1 < n:
+                nxt = pattern[i + 1]
+                # Preserve backreferences (\1-\9) as a special marker; replace other escapes with 'x'
+                if nxt.isdigit() and nxt != "0":
+                    cleaned_chars.append("\\1")
+                else:
+                    cleaned_chars.append("x")
+                i += 2
+                continue
+            if ch == "[" and not in_class:
+                in_class = True
+                cleaned_chars.append("x")
+                i += 1
+                continue
+            if ch == "]" and in_class:
+                in_class = False
+                i += 1
+                continue
+            if not in_class:
+                cleaned_chars.append(ch)
+            i += 1
+        s = "".join(cleaned_chars)
+
+        # 1. Check any parenthesized group (including nested groups) followed by a quantifier (+, *, {)
+        stack: List[int] = []
+        for idx, ch in enumerate(s):
+            if ch == "(":
+                stack.append(idx)
+            elif ch == ")" and stack:
+                start = stack.pop()
+                nxt_idx = idx + 1
+                if nxt_idx < len(s) and s[nxt_idx] in ("+", "*", "{"):
+                    inner = s[start + 1 : idx]
+                    # Nested quantifiers (e.g. (a+)+, ((a+)b)+), alternation inside repeated group
+                    # (e.g. (a|a)+, (a|ab)*), or backreference inside repeated group
+                    if any(q in inner for q in ("+", "*", "{", "|")) or "\\1" in inner:
+                        return True
+
+        # 2. Catch 3+ adjacent quantified atoms (e.g. a*a*a*a*b, .*.*.*x)
+        if re.search(r"(?:[^()|+*?{}][+*]){3,}", s):
+            return True
+
+        return False
+
     def __init__(
         self,
         vector_store: BaseVectorStore,
@@ -317,12 +371,20 @@ class RetrievalService:
             else search_mode
         )
 
-        # Validate regex upfront so invalid syntax surfaces a clear regex_error instead of silent 0 hits
+        # Validate regex upfront so invalid syntax or catastrophic patterns surface a clear regex_error
         if effective_mode == "regex" or parsed.regex_pattern:
             pat_to_check = (parsed.regex_pattern or effective_query or query).strip()
-            try:
-                re.compile(pat_to_check, re.IGNORECASE)
-            except re.error as exc:
+            regex_err_msg: Optional[str] = None
+            if len(pat_to_check) > 200:
+                regex_err_msg = f"Regular expression exceeds 200-character limit ({len(pat_to_check)} chars)."
+            elif self._is_unsafe_regex(pat_to_check):
+                regex_err_msg = f"Unsafe nested quantifier or backtracking pattern in regular expression '{pat_to_check}'."
+            else:
+                try:
+                    re.compile(pat_to_check, re.IGNORECASE)
+                except re.error as exc:
+                    regex_err_msg = f"Invalid regular expression '{pat_to_check}': {exc}"
+            if regex_err_msg:
                 elapsed_ms = (time.perf_counter() - start_time) * 1000.0
                 applied_ops = parsed.to_metadata_dict()
                 has_ops = any(v is not None for v in applied_ops.values())
@@ -332,7 +394,7 @@ class RetrievalService:
                     chunks=[],
                     latency_ms=round(elapsed_ms, 2),
                     applied_operators=applied_ops if has_ops else None,
-                    regex_error=f"Invalid regular expression '{pat_to_check}': {exc}",
+                    regex_error=regex_err_msg,
                 )
 
         fetch_k = max((safe_top_k + safe_offset) * 5, 50)
@@ -478,12 +540,10 @@ class RetrievalService:
 
         candidates = list(chunk_by_id.values())
 
-        # Optional file_path filter & -path exclusions (hoist directory existence check once)
+        # Optional file_path filter & -path exclusions (pure string matching; never probe arbitrary server disk paths)
         if effective_file_path:
             norm_target = effective_file_path.replace("\\", "/").strip().lower().rstrip("/")
             target_basename = norm_target.split("/")[-1]
-            candidate_dir = Path(effective_file_path)
-            target_dir_path = candidate_dir if candidate_dir.exists() and candidate_dir.is_dir() else None
             candidates = [
                 c
                 for c in candidates
@@ -492,7 +552,7 @@ class RetrievalService:
                     effective_file_path,
                     norm_target=norm_target,
                     target_basename=target_basename,
-                    target_dir_path=target_dir_path,
+                    target_dir_path=None,
                 )
             ]
 
@@ -517,8 +577,9 @@ class RetrievalService:
             for tok in q_tokens
             if len(tok) >= 3
         ]
+        highlight_regex_src = parsed.regex_pattern or effective_query.strip() or query.strip()
         highlight_patterns = (
-            [re.compile(parsed.regex_pattern or query.strip(), re.IGNORECASE)]
+            [re.compile(highlight_regex_src, re.IGNORECASE)]
             if effective_mode == "regex"
             else [re.compile(re.escape(p), re.IGNORECASE) for p in parsed.quoted_phrases]
             if parsed.quoted_phrases

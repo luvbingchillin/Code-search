@@ -1,14 +1,19 @@
 """Embedded SQLite FTS5 inverted & exact/regex code search index."""
 
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from app.models.chunk import AstCodeChunk, MatchLinePreview
+
+STRATA_GRAPH_SCHEMA_VERSION = "v2"
 
 
 _CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
@@ -116,6 +121,12 @@ class SQLiteFTSIndex:
                 os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
             conn = sqlite3.connect(self.db_path, check_same_thread=False)
             conn.row_factory = sqlite3.Row
+            if self.db_path != ":memory:":
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    conn.execute("PRAGMA synchronous=NORMAL;")
+                except sqlite3.OperationalError:
+                    pass
 
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS fts_chunks (
@@ -153,6 +164,14 @@ class SQLiteFTSIndex:
                     PRIMARY KEY (repo_id, file_path)
                 );
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS repo_strata_cache (
+                    repo_id TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    graph_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+            """)
 
             try:
                 conn.execute("""
@@ -164,7 +183,7 @@ class SQLiteFTSIndex:
                         docstring,
                         code,
                         splitTokens,
-                        tokenize='unicode61 tokenchars "_"'
+                        tokenize="unicode61 tokenchars '_'"
                     );
                 """)
                 self._fts5_available = True
@@ -347,6 +366,7 @@ class SQLiteFTSIndex:
                     self._insert_chunk_payloads_unlocked(conn, chunks)
                 if file_hashes is not None:
                     self._set_file_hashes_unlocked(conn, repo_id, file_hashes)
+                conn.execute("DELETE FROM repo_strata_cache WHERE LOWER(repo_id) = ?", (clean,))
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -389,6 +409,7 @@ class SQLiteFTSIndex:
                     self._insert_chunk_payloads_unlocked(conn, updated_chunks)
                 if file_hashes is not None:
                     self._set_file_hashes_unlocked(conn, repo_id, file_hashes)
+                conn.execute("DELETE FROM repo_strata_cache WHERE LOWER(repo_id) = ?", (clean,))
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -408,6 +429,7 @@ class SQLiteFTSIndex:
                 params = (clean,)
             conn.execute(f"DELETE FROM fts_chunks WHERE {where}", params)
             conn.execute("DELETE FROM repo_file_hashes WHERE LOWER(repo_id) = ?", (clean,))
+            conn.execute("DELETE FROM repo_strata_cache WHERE LOWER(repo_id) = ?", (clean,))
             if self._fts5_available:
                 conn.execute(
                     f"DELETE FROM fts_chunks_idx WHERE chunk_id NOT IN (SELECT id FROM fts_chunks)"
@@ -455,19 +477,21 @@ class SQLiteFTSIndex:
 
         if file_path:
             norm = file_path.replace("\\", "/").strip().lower().rstrip("/")
+            escaped_norm = norm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             basename = norm.split("/")[-1]
             slug_base = basename.replace(" ", "-")
             clauses.append(
-                f"(LOWER({table_alias}.filePath) LIKE ? OR LOWER({table_alias}.fileName) = ? OR LOWER({table_alias}.repoFullName) IN (?, ?))"
+                f"(LOWER({table_alias}.filePath) LIKE ? ESCAPE '\\' OR LOWER({table_alias}.fileName) = ? OR LOWER({table_alias}.repoFullName) IN (?, ?))"
             )
-            params.extend([f"%{norm}%", basename, basename, slug_base])
+            params.extend([f"%{escaped_norm}%", basename, basename, slug_base])
 
         if exclude_paths:
             for ex in exclude_paths:
                 norm_ex = ex.replace("\\", "/").strip().lower()
                 if norm_ex:
-                    clauses.append(f"LOWER({table_alias}.filePath) NOT LIKE ?")
-                    params.append(f"%{norm_ex}%")
+                    escaped_ex = norm_ex.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                    clauses.append(f"LOWER({table_alias}.filePath) NOT LIKE ? ESCAPE '\\'")
+                    params.append(f"%{escaped_ex}%")
 
         if not clauses:
             return "", []
@@ -524,7 +548,7 @@ class SQLiteFTSIndex:
         where_extra = f" AND {filter_sql}" if filter_sql else ""
 
         sql = f"""
-            SELECT c.*, bm25(fts_chunks_idx, 1.5, 4.0, 1.5, 1.2, 2.0) AS rank_score
+            SELECT c.*, bm25(fts_chunks_idx, 0.0, 0.0, 1.5, 4.0, 1.5, 1.2, 2.0) AS rank_score
             FROM fts_chunks_idx
             JOIN fts_chunks c ON c.id = fts_chunks_idx.chunk_id
             WHERE fts_chunks_idx MATCH ?{where_extra}
@@ -599,47 +623,71 @@ class SQLiteFTSIndex:
             params.extend([like_val, like_val, like_val, like_val])
 
         where_str = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-        sql = f"SELECT * FROM fts_chunks c{where_str} LIMIT ?"
-        scan_limit = max(top_k * 10, 2000)
-
-        with self._lock:
-            try:
-                rows = conn.execute(sql, (*params, scan_limit)).fetchall()
-            except sqlite3.OperationalError:
-                return []
+        # Paginate through rows under a bounded wall-clock budget so large repos (>2,000 chunks)
+        # do not silently drop valid regex matches while still protecting against runaway scans.
+        batch_size = 1000
+        max_scan_rows = max(top_k * 50, 20000)
+        max_scan_seconds = 1.5
+        started = time.monotonic()
 
         matched_chunks: List[AstCodeChunk] = []
         clean_low = clean_pattern.lower()
-        for r in rows:
-            code_val = r["code"] or ""
-            ident_val = r["identifier"] or ""
-            doc_val = r["docstring"] or ""
-            if compiled.search(code_val) or compiled.search(ident_val) or compiled.search(doc_val):
-                path_low = (r["filePath"] or "").replace("\\", "/").lower()
-                fname_low = (r["fileName"] or "").lower()
-                lang_low = (r["language"] or "").lower()
-                is_changelog = any(k in fname_low for k in ("changelog", "changes", "history"))
-                is_doc = lang_low in ("markdown", "mdx") or path_low.startswith("docs/") or "/docs/" in path_low
+        offset = 0
+        scanned = 0
+        # Collect enough candidates to satisfy fair multi-repo interleaving when needed
+        target_candidates = max(top_k * 4, 40) if (repo_ids and len(repo_ids) > 1) else max(top_k * 2, 20)
 
-                if not is_regex and ident_val.lower() == clean_low:
-                    score = 0.99
-                elif compiled.search(ident_val):
-                    score = 0.95
-                else:
-                    score = 0.88
+        while scanned < max_scan_rows:
+            if time.monotonic() - started > max_scan_seconds:
+                break
+            sql = f"SELECT * FROM fts_chunks c{where_str} LIMIT ? OFFSET ?"
+            with self._lock:
+                try:
+                    rows = conn.execute(sql, (*params, batch_size, offset)).fetchall()
+                except sqlite3.OperationalError:
+                    return []
+            if not rows:
+                break
+            offset += len(rows)
+            scanned += len(rows)
 
-                if is_changelog:
-                    score = max(0.35, score - 0.28)
-                elif is_doc:
-                    score = max(0.45, score - 0.14)
+            for r in rows:
+                if time.monotonic() - started > max_scan_seconds:
+                    break
+                code_val = r["code"] or ""
+                ident_val = r["identifier"] or ""
+                doc_val = r["docstring"] or ""
+                if compiled.search(code_val) or compiled.search(ident_val) or compiled.search(doc_val):
+                    path_low = (r["filePath"] or "").replace("\\", "/").lower()
+                    fname_low = (r["fileName"] or "").lower()
+                    lang_low = (r["language"] or "").lower()
+                    is_changelog = any(k in fname_low for k in ("changelog", "changes", "history"))
+                    is_doc = lang_low in ("markdown", "mdx") or path_low.startswith("docs/") or "/docs/" in path_low
 
-                chunk = self._row_to_chunk(
-                    r,
-                    score=score,
-                    match_kind="regex" if is_regex else "exact",
-                )
-                chunk.matchLines = extract_match_line_previews(chunk, [compiled])
-                matched_chunks.append(chunk)
+                    if not is_regex and ident_val.lower() == clean_low:
+                        score = 0.99
+                    elif compiled.search(ident_val):
+                        score = 0.95
+                    else:
+                        score = 0.88
+
+                    if is_changelog:
+                        score = max(0.35, score - 0.28)
+                    elif is_doc:
+                        score = max(0.45, score - 0.14)
+
+                    chunk = self._row_to_chunk(
+                        r,
+                        score=score,
+                        match_kind="regex" if is_regex else "exact",
+                    )
+                    chunk.matchLines = extract_match_line_previews(chunk, [compiled])
+                    matched_chunks.append(chunk)
+
+            if len(rows) < batch_size:
+                break
+            if len(matched_chunks) >= target_candidates and not (repo_ids and len(repo_ids) > 1):
+                break
 
         matched_chunks.sort(key=lambda c: c.relevanceScore, reverse=True)
 
@@ -668,3 +716,77 @@ class SQLiteFTSIndex:
                 return interleaved
 
         return matched_chunks[:top_k]
+
+    def compute_repo_fingerprint(self, repo_id: str, extra_salt: str = "") -> str:
+        """Compute deterministic SHA-256 fingerprint for a repo's indexed file hashes + schema version."""
+        clean = (repo_id or "").strip().lower()
+        hashes = self.get_repo_file_hashes(clean)
+        digest = hashlib.sha256()
+        digest.update(STRATA_GRAPH_SCHEMA_VERSION.encode("utf-8"))
+        digest.update(b"|")
+        digest.update(clean.encode("utf-8"))
+        digest.update(b"|")
+        digest.update(str(extra_salt).encode("utf-8"))
+        for fp, sha in sorted(hashes.items()):
+            digest.update(b"\n")
+            digest.update(fp.encode("utf-8"))
+            digest.update(b":")
+            digest.update(sha.encode("utf-8"))
+        return digest.hexdigest()
+
+    def get_strata_cache(self, repo_id: str, fingerprint: str) -> Optional[str]:
+        """Return cached StrataGraphResponse JSON if the fingerprint matches, else None."""
+        clean = (repo_id or "").strip().lower()
+        if not clean or not fingerprint:
+            return None
+        conn = self._ensure_initialized()
+        with self._lock:
+            row = conn.execute(
+                "SELECT graph_json FROM repo_strata_cache WHERE LOWER(repo_id) = ? AND fingerprint = ?",
+                (clean, fingerprint),
+            ).fetchone()
+        return str(row["graph_json"]) if row else None
+
+    def set_strata_cache(self, repo_id: str, fingerprint: str, graph_json: str) -> None:
+        """Persist serialized StrataGraphResponse JSON keyed by repo_id and content fingerprint."""
+        clean = (repo_id or "").strip().lower()
+        if not clean or not fingerprint or not graph_json:
+            return
+        conn = self._ensure_initialized()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn.execute(
+                """
+                INSERT INTO repo_strata_cache (repo_id, fingerprint, graph_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(repo_id) DO UPDATE SET
+                    fingerprint = excluded.fingerprint,
+                    graph_json = excluded.graph_json,
+                    updated_at = excluded.updated_at
+                """,
+                (clean, fingerprint, graph_json, now_iso),
+            )
+            conn.commit()
+
+    def invalidate_strata_cache(self, repo_id: Optional[str] = None) -> None:
+        """Delete cached strata graph JSON for one repo or all repos."""
+        conn = self._ensure_initialized()
+        with self._lock:
+            if repo_id and repo_id.strip():
+                conn.execute(
+                    "DELETE FROM repo_strata_cache WHERE LOWER(repo_id) = ?",
+                    (repo_id.strip().lower(),),
+                )
+            else:
+                conn.execute("DELETE FROM repo_strata_cache")
+            conn.commit()
+
+    def close(self) -> None:
+        """Close the underlying SQLite FTS5 connection cleanly."""
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+                self._conn = None

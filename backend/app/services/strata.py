@@ -2,6 +2,7 @@
 and Module/Symbol Dependency Modeling for CodeSeek AI's Dual-Mode Code Map."""
 
 import logging
+import posixpath
 from collections import Counter, deque
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
@@ -48,7 +49,7 @@ TIER_DEFINITIONS = [
     },
 ]
 
-# Ubiquitous Python stdlib / container method names that cause false-positive
+# Ubiquitous Python/JS/TS stdlib, container, and React hook names that cause false-positive
 # cross-file spiderweb edges when matched purely by unqualified base name.
 _AMBIGUOUS_METHOD_NAMES: Set[str] = {
     "get", "set", "items", "keys", "values", "pop", "copy", "update", "clear",
@@ -56,6 +57,11 @@ _AMBIGUOUS_METHOD_NAMES: Set[str] = {
     "index", "find", "replace", "strip", "lstrip", "rstrip", "split", "rsplit",
     "join", "format", "lower", "upper", "startswith", "endswith", "encode",
     "decode", "read", "write", "seek", "tell", "flush", "add", "discard",
+    # JS / TS / React common builtins & hooks
+    "map", "filter", "reduce", "forEach", "push", "slice", "splice", "includes",
+    "some", "every", "then", "catch", "finally", "toString", "trim", "log",
+    "warn", "error", "useState", "useEffect", "useMemo", "useCallback", "useRef",
+    "useContext", "memo", "forwardRef", "createElement",
 }
 
 
@@ -396,6 +402,15 @@ def _build_module_import_lookup(module_ids: Iterable[str]) -> Tuple[Dict[str, st
     return unique_dotted, unique_stems
 
 
+_STDLIB_IMPORT_ROOTS: Set[str] = {
+    "os", "sys", "re", "json", "math", "time", "datetime", "pathlib", "typing",
+    "collections", "functools", "itertools", "logging", "subprocess", "shutil",
+    "tempfile", "hashlib", "socket", "ssl", "io", "abc", "dataclasses", "enum",
+    "asyncio", "threading", "http", "urllib", "unittest", "pytest", "react",
+    "node", "fs", "path", "crypto", "url", "util",
+}
+
+
 def _resolve_import_target(
     raw_import: str,
     src_mod: str,
@@ -407,11 +422,31 @@ def _resolve_import_target(
     if not cleaned:
         return None
 
-    # Handle relative imports (Python `.models` or JS/TS `./models`, `../utils/foo`)
+    # Handle JS/TS relative imports (`./models`, `../utils/foo`, `../hooks/useTheme.ts`)
     if cleaned.startswith("./") or cleaned.startswith("../"):
-        base_dir = Path(src_mod).parent
-        rel_norm = _normalize_file_path(str((base_dir / cleaned).as_posix()))
-        rel_parts = [seg.lower() for seg in rel_norm.split("/") if seg and seg != "."]
+        src_dir = posixpath.dirname(src_mod)
+        joined = posixpath.normpath(posixpath.join(src_dir, cleaned))
+        for ext in (".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs"):
+            if joined.lower().endswith(ext):
+                joined = joined[: -len(ext)]
+                break
+        rel_norm = _normalize_file_path(joined)
+        rel_parts = [seg.lower() for seg in rel_norm.split("/") if seg and seg not in (".", "..")]
+        if rel_parts:
+            dotted = ".".join(rel_parts)
+            target = unique_dotted.get(dotted)
+            if target and target != src_mod:
+                return target
+
+    # Handle Python leading-dot relative imports (`.models`, `..utils.helpers`)
+    if cleaned.startswith(".") and not cleaned.startswith("./") and not cleaned.startswith("../"):
+        dot_count = len(cleaned) - len(cleaned.lstrip("."))
+        remainder = cleaned[dot_count:].replace(".", "/")
+        src_dir = posixpath.dirname(src_mod)
+        up = "../" * max(0, dot_count - 1)
+        joined = posixpath.normpath(posixpath.join(src_dir, up, remainder)) if remainder else posixpath.normpath(posixpath.join(src_dir, up))
+        rel_norm = _normalize_file_path(joined)
+        rel_parts = [seg.lower() for seg in rel_norm.split("/") if seg and seg not in (".", "..")]
         if rel_parts:
             dotted = ".".join(rel_parts)
             target = unique_dotted.get(dotted)
@@ -426,6 +461,9 @@ def _resolve_import_target(
     if not parts:
         return None
 
+    # Never match known stdlib/runtime roots via loose stem fallback (e.g., logging.handlers -> handlers.py)
+    is_stdlib_root = parts[0] in _STDLIB_IMPORT_ROOTS and not cleaned.startswith(".")
+
     # Try full dotted match, then progressively shorter prefixes (handles `from a.b import Symbol`)
     for end in range(len(parts), 0, -1):
         cand_key = ".".join(parts[:end])
@@ -433,11 +471,12 @@ def _resolve_import_target(
         if target and target != src_mod:
             return target
 
-    # Fallback: match trailing module stem if unique in repo
-    for seg in reversed(parts):
-        target = unique_stems.get(seg)
-        if target and target != src_mod:
-            return target
+    # Fallback: match trailing module stem only for non-stdlib single/relative imports
+    if not is_stdlib_root:
+        for seg in reversed(parts):
+            target = unique_stems.get(seg)
+            if target and target != src_mod:
+                return target
 
     return None
 
@@ -516,6 +555,7 @@ def build_strata_graph(chunks: List[AstCodeChunk], repo_id: str) -> StrataGraphR
     sym_adj: Dict[str, Set[str]] = {c.id: set() for c in chunks}
     sym_in_deg: Dict[str, int] = {c.id: 0 for c in chunks}
     sym_out_deg: Dict[str, int] = {c.id: 0 for c in chunks}
+    exact_ident_lower: Set[str] = {k.lower() for k in by_exact_ident}
 
     for caller in chunks:
         caller_import_tokens = _import_tokens(caller.imports)
@@ -541,7 +581,7 @@ def build_strata_graph(chunks: List[AstCodeChunk], repo_id: str) -> StrataGraphR
                         b for b in base_cands if _candidate_matches_imports(b, caller_import_tokens)
                     ]
                 if not chosen_bases:
-                    chosen_bases = base_cands
+                    chosen_bases = base_cands if len(base_cands) == 1 else []
                 for target_cls in chosen_bases:
                     edge_key = (caller.id, target_cls.id, f"extends:{base_name}")
                     if edge_key not in seen_sym_edges:
@@ -567,7 +607,7 @@ def build_strata_graph(chunks: List[AstCodeChunk], repo_id: str) -> StrataGraphR
                 if (
                     receiver_root in caller_import_roots
                     and receiver_root not in local_module_stems
-                    and receiver_root not in {k.lower() for k in by_exact_ident}
+                    and receiver_root not in exact_ident_lower
                 ):
                     continue
 
@@ -600,7 +640,7 @@ def build_strata_graph(chunks: List[AstCodeChunk], repo_id: str) -> StrataGraphR
                 ]
                 chosen = import_matched if import_matched else (valid_candidates if len(valid_candidates) == 1 else [])
             else:
-                chosen = valid_candidates
+                chosen = valid_candidates if len(valid_candidates) == 1 else []
 
             for target in chosen:
                 edge_key = (caller.id, target.id, call_clean)
