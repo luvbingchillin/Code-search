@@ -119,12 +119,12 @@ describe('NemoIR WebAssembly Compiler Suite (AC1)', () => {
     expect(nodeMap.has('EnrichCallees')).toBe(true);
     expect(nodeMap.has('Synthesizing')).toBe(true);
     expect(nodeMap.has('EmptyFallback')).toBe(true);
-    expect(ir.capabilities).toEqual(expect.arrayContaining(['http.fetch', 'browser.storage.write']));
+    expect(ir.capabilities).toEqual(['http.fetch']);
     expect(ir.policies.length).toBeGreaterThanOrEqual(1);
 
-    // Verify conditional transitions in SearchingAST node
+    // Verify 3-way conditional transitions in SearchingAST node (EnrichCallees / Synthesizing / EmptyFallback)
     const searchingNode: any = nodeMap.get('SearchingAST');
-    expect(searchingNode.transitions.length).toBeGreaterThanOrEqual(2);
+    expect(searchingNode.transitions).toHaveLength(3);
   });
 
   it('compiles default code retrieval workflow via helper', async () => {

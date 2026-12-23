@@ -17,19 +17,19 @@ import { apiClient } from '../services/apiClient';
 import { AgentSimulator } from '../services/agentSimulator';
 import {
   executeCodeRetrievalWorkflowStream,
-  prepareCodeRetrievalWorkflow,
+  getCodeRetrievalWorkflowBundle,
   type CompiledWorkflowBundle,
 } from '../services/nemoRuntimeBridge';
 
 export function useNemoIR(): UseNemoIRReturn {
+  const initialBundle = getCodeRetrievalWorkflowBundle();
   const [wasmStatus, setWasmStatus] = useState<NemoWasmStatus>('ready');
-  const [provenance, setProvenance] = useState<HostProvenance | null>(null);
-  const [compiledIr, setCompiledIr] = useState<unknown>(null);
+  const [provenance, setProvenance] = useState<HostProvenance | null>(initialBundle.provenance);
+  const [compiledIr, setCompiledIr] = useState<unknown>(initialBundle.ir);
   const [lastTraceBytes, setLastTraceBytes] = useState<Uint8Array | null>(null);
 
-  const bundleRef = useRef<CompiledWorkflowBundle | null>(null);
+  const bundleRef = useRef<CompiledWorkflowBundle | null>(initialBundle);
   const traceBytesRef = useRef<Uint8Array | null>(null);
-  const fallbackStorageRef = useRef<Map<string, unknown>>(new Map());
   const simulatorRef = useRef<AgentSimulator>(new AgentSimulator());
 
   const applyBundle = useCallback((bundle: CompiledWorkflowBundle) => {
@@ -42,7 +42,7 @@ export function useNemoIR(): UseNemoIRReturn {
     if (bundleRef.current) {
       return bundleRef.current;
     }
-    const bundle = await prepareCodeRetrievalWorkflow();
+    const bundle = getCodeRetrievalWorkflowBundle();
     applyBundle(bundle);
     return bundle;
   }, [applyBundle]);
@@ -100,7 +100,6 @@ export function useNemoIR(): UseNemoIRReturn {
         searchAstChunks,
         searchAstChunksDetailed,
         lookupEntity,
-        fallbackStorage: fallbackStorageRef.current,
         simulator: simulatorRef.current,
         onBundleReady: applyBundle,
         onTraceCaptured: captureTraceBytes,
@@ -137,7 +136,6 @@ export function useNemoIR(): UseNemoIRReturn {
       for await (const ev of executeCodeRetrievalWorkflowStream(params, {
         searchAstChunks,
         lookupEntity,
-        fallbackStorage: fallbackStorageRef.current,
         simulator: simulatorRef.current,
         onBundleReady: (b) => {
           capturedBundle = b;

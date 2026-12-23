@@ -7,7 +7,12 @@ import { useNemoIR } from '../hooks/useNemoIR';
 import { useReActAgent } from '../hooks/useReActAgent';
 import { apiClient } from '../services/apiClient';
 import { TraceAuditModal } from '../components/studio/TraceAuditModal';
-import { unwrapWebLLMSynthesisRequest } from '../services/nemoRuntimeBridge';
+import {
+  executeExplainMatchesWorkflowStream,
+  getCodeRetrievalWorkflowBundle,
+  getExplainMatchesWorkflowBundle,
+  unwrapWebLLMSynthesisRequest,
+} from '../services/nemoRuntimeBridge';
 import { AstCodeChunk } from '../types';
 
 describe('NemoIR Real Runtime, Policy Enforcement & Audit Trace Integration Suite', () => {
@@ -409,5 +414,152 @@ describe('NemoIR Real Runtime, Policy Enforcement & Audit Trace Integration Suit
 
     expect(attempts).toBe(2);
     expect(events.some((e) => e.kind === 'model_retry')).toBe(true);
+  });
+
+  it('precompiles CodeRetrievalAgent and ExplainMatchesAgent bundles synchronously at build time', () => {
+    const retrieval = getCodeRetrievalWorkflowBundle();
+    const explain = getExplainMatchesWorkflowBundle();
+
+    expect(retrieval.provenance.frontend).toBe('nemo_dsl');
+    expect(retrieval.provenance.target).toBe('web');
+    expect(retrieval.provenance.irSha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(explain.provenance.irSha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(retrieval.provenance.irSha256).not.toBe(explain.provenance.irSha256);
+  });
+
+  it('skips EnrichCallees directly in .nemo when top chunk has no callees or skipCalleeEnrichment is set', async () => {
+    const leafChunk: AstCodeChunk = { ...primaryChunk, calls: [] };
+    vi.spyOn(apiClient, 'searchAstChunks').mockResolvedValue([leafChunk]);
+    const lookupSpy = vi.spyOn(apiClient, 'lookupEntity');
+
+    const { result } = renderHook(() => useNemoIR());
+    const visitedStages: string[] = [];
+
+    await act(async () => {
+      for await (const ev of result.current.runWorkflowStream!({
+        query: 'How does Session.send work?',
+      })) {
+        if (ev.kind === 'stage_started' && ev.stageId) {
+          visitedStages.push(ev.stageId);
+        }
+      }
+    });
+
+    expect(visitedStages).toEqual(['SearchingAST', 'Synthesizing']);
+    expect(lookupSpy).not.toHaveBeenCalled();
+  });
+
+  it('suggests core manifest symbols in EmptyFallback when 0 definitions match', async () => {
+    vi.spyOn(apiClient, 'searchAstChunks').mockResolvedValue([]);
+
+    const { result } = renderHook(() => useNemoIR());
+    let finalAnswer = '';
+
+    await act(async () => {
+      for await (const ev of result.current.runWorkflowStream!({
+        query: 'totally_missing_symbol',
+        repoManifest: 'psf/requests\nCore components:\n- Session (HTTP session)\n- HTTPAdapter (connection pooling)',
+      })) {
+        if (ev.kind === 'run_completed' && ev.result && typeof ev.result === 'object') {
+          finalAnswer = String(
+            (ev.result as { output?: { answer?: string } }).output?.answer ?? ''
+          );
+        }
+      }
+    });
+
+    expect(finalAnswer).toContain('No Matching Code Definitions Found');
+    expect(finalAnswer).toContain('`Session`');
+    expect(finalAnswer).toContain('`HTTPAdapter`');
+  });
+
+  it('triggers grounding model_retry (max 1) when SLM omits all retrieved symbols and files', async () => {
+    vi.spyOn(apiClient, 'searchAstChunks').mockResolvedValue([primaryChunk]);
+    vi.spyOn(apiClient, 'lookupEntity').mockResolvedValue({ identifier: '', count: 0, chunks: [] });
+
+    let attempts = 0;
+    const { result } = renderHook(() => useNemoIR());
+    const events: WorkflowEvent[] = [];
+
+    await act(async () => {
+      for await (const ev of result.current.runWorkflowStream!({
+        query: 'How does request dispatch work?',
+        modelAdapter: {
+          async complete() {
+            attempts += 1;
+            if (attempts === 1) {
+              return {
+                content: JSON.stringify({
+                  answer: 'Requests are routed using an internal transport layer over TCP sockets.',
+                }),
+                toolCalls: [],
+              };
+            }
+            return {
+              content: JSON.stringify({
+                answer: '`Session.send` in `requests/sessions.py` resolves the mounted adapter and dispatches the request.',
+              }),
+              toolCalls: [],
+            };
+          },
+        },
+      })) {
+        events.push(ev);
+      }
+    });
+
+    expect(attempts).toBe(2);
+    expect(events.some((e) => e.kind === 'model_retry')).toBe(true);
+  });
+
+  it('runs ExplainMatchesAgent workflow and renders Verified badge + stage path in TraceAuditModal', async () => {
+    const events: WorkflowEvent[] = [];
+    let capturedBytes: Uint8Array | null = null;
+    let capturedProv: ReturnType<typeof getExplainMatchesWorkflowBundle>['provenance'] | null = null;
+
+    for await (const ev of executeExplainMatchesWorkflowStream({
+      query: 'Session.send',
+      synthesisPrompt: 'Explain Session.send in requests/sessions.py',
+      chunks: [primaryChunk],
+      activeModelId: 'qwen2.5-coder:7b',
+      modelAdapter: {
+        async complete() {
+          return {
+            content: JSON.stringify({
+              answer: '`Session.send` in `requests/sessions.py` sends a `PreparedRequest` via its adapter.',
+            }),
+            toolCalls: [],
+          };
+        },
+      },
+      onBundleReady: (b) => {
+        capturedProv = b.provenance;
+      },
+      onTraceCaptured: (bytes) => {
+        capturedBytes = bytes;
+      },
+    })) {
+      events.push(ev);
+    }
+
+    expect(capturedBytes).toBeInstanceOf(Uint8Array);
+    const report = await verifyArchive(capturedBytes!);
+    expect(report.ok).toBe(true);
+
+    const timeline = coalesceTimeline(events);
+    render(
+      <TraceAuditModal
+        isOpen={true}
+        onClose={vi.fn()}
+        timeline={timeline}
+        traceBytes={capturedBytes}
+        provenance={capturedProv}
+      />
+    );
+
+    const badge = await screen.findByTestId('trace-verification-badge');
+    expect(badge).toHaveTextContent('Verified');
+    const stagePath = screen.getByTestId('trace-stage-path');
+    expect(stagePath).toHaveTextContent('ExplainMatches');
   });
 });

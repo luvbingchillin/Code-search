@@ -3,10 +3,11 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import wasm from 'vite-plugin-wasm';
+import { nemoirPrecompilePlugin } from './vite-plugin-nemoir';
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), wasm()],
+  plugins: [nemoirPrecompilePlugin(), react(), tailwindcss(), wasm()],
   worker: {
     format: 'es',
     plugins: () => [wasm()],
@@ -37,8 +38,8 @@ export default defineConfig({
           if (id.includes('three')) {
             return 'three-strata';
           }
-          if (id.includes('@nemoir/compiler-wasm') || id.includes('@nemoir/web-ui')) {
-            return 'nemoir-wasm';
+          if (id.includes('@nemoir/web-ui') || id.includes('@nemoir/web-runtime')) {
+            return 'nemoir-runtime';
           }
           if (id.includes('prismjs')) {
             return 'prism-highlighter';

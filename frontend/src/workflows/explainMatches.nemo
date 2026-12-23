@@ -1,0 +1,14 @@
+workflow ExplainMatchesAgent {
+  input {
+    query: string
+    synthesisPrompt: string
+    primaryIdentifiers: string[]
+  }
+
+  stage @entry ExplainMatches {
+    prompt: "Explain the supplied matched code definitions clearly and concisely in Markdown. Reference concrete symbols, file paths, and line ranges from the matches."
+    output: {
+      answer: string
+    }
+  }
+}

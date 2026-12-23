@@ -5,10 +5,11 @@ workflow CodeRetrievalAgent {
     searchPayload: json
     enrichUrl: string
     enrichPayload: json
+    manifestUrl: string
   }
 
   policy {
-    deny http.fetch(url) if not url.starts_with("http://localhost:") and not url.starts_with("http://127.0.0.1:") and not url.starts_with("https://localhost:") and not url.starts_with("/")
+    deny http.fetch(url) if url.starts_with("//") or url.contains("@") or (not url.starts_with("http://localhost:") and not url.starts_with("http://127.0.0.1:") and not url.starts_with("https://localhost:") and not url.starts_with("/"))
   }
 
   stage @entry SearchingAST {
@@ -20,11 +21,15 @@ workflow CodeRetrievalAgent {
     output: {
       ok: bool
       hasResults: bool
+      needsEnrichment: bool
       retrievedCount: number
       primaryIdentifier: string
       astContext: string
+      synthesisPrompt: string
+      primaryIdentifiers: string[]
     }
-    transition if ok and hasResults => EnrichCallees
+    transition if ok and hasResults and needsEnrichment => EnrichCallees
+    transition if ok and hasResults => Synthesizing
     transition else => EmptyFallback
   }
 
@@ -45,17 +50,17 @@ workflow CodeRetrievalAgent {
   }
 
   stage @exit Synthesizing {
-    input: EnrichCallees.primaryIdentifiers, EnrichCallees.synthesisPrompt
-    prompt: "Analyze ONLY the Python AST context provided in EnrichCallees.synthesisPrompt. Produce a clear, concise technical explanation referencing exact function/class identifiers, file paths, and line ranges."
+    input: SearchingAST.synthesisPrompt, SearchingAST.primaryIdentifiers, EnrichCallees.synthesisPrompt?, EnrichCallees.primaryIdentifiers?
+    prompt: "Analyze ONLY the provided codebase AST context. Produce a clear, concise technical explanation referencing exact function/class identifiers, file paths, and line ranges."
     output: {
       answer: string
     }
   }
 
   stage @exit EmptyFallback {
-    exec: browser.storage.write(
-      key: "last_empty_query",
-      value: searchPayload
+    exec: http.fetch(
+      url: manifestUrl,
+      method: "GET"
     )
     output: {
       answer: string

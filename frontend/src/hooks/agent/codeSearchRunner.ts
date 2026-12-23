@@ -41,7 +41,6 @@ export interface CodeSearchWorkflowRunnerParams {
   currentLLM: UseWebLLMReturn | undefined;
   activeNemoIR: UseNemoIRReturn | undefined;
   simulator: AgentSimulator;
-  fallbackStorage: Map<string, unknown>;
   startTime: number;
   getCurrentStatus: () => AgentStatus;
   isCancelled: () => boolean;
@@ -79,7 +78,6 @@ export async function runCodeSearchWorkflow({
   currentLLM,
   activeNemoIR,
   simulator,
-  fallbackStorage,
   startTime,
   getCurrentStatus,
   isCancelled,
@@ -203,7 +201,6 @@ export async function runCodeSearchWorkflow({
           searchAstChunks: inlineSearchAstChunks,
           searchAstChunksDetailed: activeNemoIR?.searchAstChunksDetailed,
           lookupEntity: inlineLookupEntity,
-          fallbackStorage,
           simulator,
           onTraceCaptured: onInlineTraceBytes,
         });
@@ -229,8 +226,8 @@ export async function runCodeSearchWorkflow({
             state: 'Searching AST',
             elapsedMs: Date.now() - startTime,
             currentStepMessage: isOverview
-              ? 'Retrieving foundational architecture via NemoIR workflow...'
-              : 'Searching indexed codebase via NemoIR policy-guarded http.fetch...',
+              ? 'Loading repository architecture overview...'
+              : 'Searching indexed code definitions locally...',
           });
         } else if (ev.stageId === 'EnrichCallees') {
           onStatus({
@@ -242,16 +239,20 @@ export async function runCodeSearchWorkflow({
           });
         } else if (ev.stageId === 'Synthesizing') {
           synthesizedStageRan = true;
-          const activeLabel = getSlmShortLabel(currentLLM?.currentModel);
+          const activeLabel =
+            currentLLM?.providerLabel || getSlmShortLabel(currentLLM?.currentModel);
+          const isExternal = currentLLM?.providerKind === 'external';
           onStatus({
             ...getCurrentStatus(),
             state: 'Synthesizing',
             elapsedMs: Date.now() - startTime,
             currentStepMessage: shouldUseSlm
-              ? `Synthesizing answer via WebLLM (${activeLabel})...`
+              ? isExternal
+                ? `Synthesizing answer via ${activeLabel}...`
+                : `Synthesizing answer via WebLLM (${activeLabel})...`
               : isDirectTextSearch
               ? `Formatting ${queryOptions?.searchMode} matches...`
-              : 'Formatting AST summary via NemoIR deterministic adapter...',
+              : 'Formatting matching code definitions...',
             activeChunkCount: citedChunksList.length,
           });
         }
@@ -309,7 +310,9 @@ export async function runCodeSearchWorkflow({
       : usedSlmSynthesis
       ? 'slm'
       : 'ast-search';
-  const modelLabel = usedSlmSynthesis ? getSlmShortLabel(currentLLM?.currentModel) : undefined;
+  const modelLabel = usedSlmSynthesis
+    ? currentLLM?.providerLabel || getSlmShortLabel(currentLLM?.currentModel)
+    : undefined;
   const groundedCitedIds = filterGroundedCitations(
     finalResponseText,
     citedChunksList,

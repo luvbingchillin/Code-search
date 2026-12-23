@@ -312,7 +312,7 @@ describe('Empirical Challenger 2: NemoIR Wasm JIT Compiler & IR Fidelity Suite',
       const res = await compileCodeRetrievalWorkflow();
       const ir = res.ir as any;
 
-      expect(ir.capabilities).toEqual(expect.arrayContaining(['http.fetch', 'browser.storage.write']));
+      expect(ir.capabilities).toEqual(['http.fetch']);
       expect(ir.policies).toHaveLength(1);
       expect(ir.policies[0].kind).toBe('deny');
       expect(ir.policies[0].trigger.capability).toBe('http.fetch');
@@ -332,12 +332,15 @@ describe('Empirical Challenger 2: NemoIR Wasm JIT Compiler & IR Fidelity Suite',
           expect.objectContaining({ name: 'astContext', type: 'string' }),
         ])
       );
-      expect(searching.transitions).toHaveLength(2);
+      expect(searching.transitions).toHaveLength(3);
       const toEnrich = searching.transitions.find((t: any) => t.to === 'EnrichCallees');
+      const toDirectSynth = searching.transitions.find((t: any) => t.to === 'Synthesizing');
       const toFallback = searching.transitions.find((t: any) => t.to === 'EmptyFallback');
       expect(toEnrich).toBeDefined();
       expect(toEnrich.guard.kind).toBe('if');
       expect(toEnrich.guard.cond.kind).toBe('and');
+      expect(toDirectSynth).toBeDefined();
+      expect(toDirectSynth.guard.kind).toBe('if');
       expect(toFallback).toBeDefined();
       expect(toFallback.guard.kind).toBe('always');
 
@@ -376,12 +379,12 @@ describe('Empirical Challenger 2: NemoIR Wasm JIT Compiler & IR Fidelity Suite',
       );
       expect(synthesizing.transitions).toHaveLength(0);
 
-      // 4. EmptyFallback Exit Node (deterministic storage write + zero-match answer)
+      // 4. EmptyFallback Exit Node (manifest-backed http.fetch zero-match recovery)
       const fallback: any = nodeMap.get('EmptyFallback');
       expect(fallback).toBeDefined();
       expect(fallback.annotations).toContain('exit');
       expect(fallback.execution.kind).toBe('tool');
-      expect(fallback.execution.capability).toBe('browser.storage.write');
+      expect(fallback.execution.capability).toBe('http.fetch');
       expect(fallback.transitions).toHaveLength(0);
     });
 

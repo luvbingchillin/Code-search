@@ -13,6 +13,8 @@ import {
   type WorkflowEvent,
 } from '@nemoir/web-runtime';
 import type { MLCEngineInterface } from '@mlc-ai/web-llm';
+import codeRetrievalPrecompiled from '../workflows/codeRetrieval.nemo?nemo-ir';
+import explainMatchesPrecompiled from '../workflows/explainMatches.nemo?nemo-ir';
 import {
   AstCodeChunk,
   CodeRetrievalWorkflowRunParams,
@@ -22,13 +24,16 @@ import {
 } from '../types';
 import { apiClient } from './apiClient';
 import { AgentSimulator } from './agentSimulator';
-import {
-  compileCodeRetrievalWorkflow,
-  computeWorkflowProvenance,
-} from './nemoCompiler';
 import { buildSynthesisPrompt } from '../utils/astDistillation';
 import { stripReasoningThinkTags } from '../utils/slmCatalog';
-import { PYTHON_BUILTINS } from '../components/viewer/ASTMetadataInspector';
+import {
+  buildEmptyFallbackMarkdown,
+  enrichFocalCallees,
+  shouldEnrichCallees,
+  validateGroundedSynthesisOutput,
+} from '../hooks/agent/astEnrichment';
+
+export { buildEmptyFallbackMarkdown };
 
 export interface CompiledWorkflowBundle {
   ir: unknown;
@@ -42,42 +47,39 @@ export interface WorkflowRunMutableState {
   citedChunks: AstCodeChunk[];
 }
 
-let cachedCompiledBundle: CompiledWorkflowBundle | null = null;
-let pendingCompilePromise: Promise<CompiledWorkflowBundle> | null = null;
+let cachedCodeRetrievalBundle: CompiledWorkflowBundle | null = null;
+let cachedExplainMatchesBundle: CompiledWorkflowBundle | null = null;
 
-export async function prepareCodeRetrievalWorkflow(): Promise<CompiledWorkflowBundle> {
-  if (cachedCompiledBundle) {
-    return cachedCompiledBundle;
-  }
-  if (pendingCompilePromise) {
-    return pendingCompilePromise;
-  }
-  pendingCompilePromise = (async () => {
-    const compileResult = await compileCodeRetrievalWorkflow();
-    if (!compileResult.ok || !compileResult.ir) {
-      const firstErr = compileResult.diagnostics?.[0]?.message || 'NemoIR compilation failed';
-      throw new Error(firstErr);
-    }
-    const validatedIr = decodeWorkflowIr(compileResult.ir);
-    const provenance = await computeWorkflowProvenance(compileResult);
-    cachedCompiledBundle = {
-      ir: validatedIr,
-      provenance,
-      compilerVersion: compileResult.compilerVersion,
-      irVersion: compileResult.irVersion,
+/**
+ * Returns the build-time compiled & web-validated CodeRetrievalAgent bundle synchronously
+ * (zero runtime WebAssembly compilation or 1.5 MB .wasm download in production).
+ */
+export function getCodeRetrievalWorkflowBundle(): CompiledWorkflowBundle {
+  if (!cachedCodeRetrievalBundle) {
+    cachedCodeRetrievalBundle = {
+      ir: decodeWorkflowIr(codeRetrievalPrecompiled.ir),
+      provenance: codeRetrievalPrecompiled.provenance,
+      compilerVersion: codeRetrievalPrecompiled.compilerVersion,
+      irVersion: codeRetrievalPrecompiled.irVersion,
     };
-    return cachedCompiledBundle;
-  })();
-
-  try {
-    return await pendingCompilePromise;
-  } finally {
-    pendingCompilePromise = null;
   }
+  return cachedCodeRetrievalBundle;
 }
 
-export function buildEmptyFallbackMarkdown(query: string): string {
-  return `### No Matching Code Definitions Found for "${query}"<!-- No Matching AST Nodes Found -->\n\nNo indexed functions, classes, or code blocks in the active repository matched your search query.\n\n- Try searching for broader terms or exact symbol names (e.g., \`send\`, \`Request\`, \`Calculator\`).\n- Open the **Files** drawer to browse indexed files and definitions.\n- Type \`/status\` to verify the active repository and indexed chunk count.`;
+export function getExplainMatchesWorkflowBundle(): CompiledWorkflowBundle {
+  if (!cachedExplainMatchesBundle) {
+    cachedExplainMatchesBundle = {
+      ir: decodeWorkflowIr(explainMatchesPrecompiled.ir),
+      provenance: explainMatchesPrecompiled.provenance,
+      compilerVersion: explainMatchesPrecompiled.compilerVersion,
+      irVersion: explainMatchesPrecompiled.irVersion,
+    };
+  }
+  return cachedExplainMatchesBundle;
+}
+
+export async function prepareCodeRetrievalWorkflow(): Promise<CompiledWorkflowBundle> {
+  return getCodeRetrievalWorkflowBundle();
 }
 
 function buildReadableSynthesisInput(request: ModelRequest): {
@@ -91,10 +93,17 @@ function buildReadableSynthesisInput(request: ModelRequest): {
   if (match) {
     try {
       const ctxObj = JSON.parse(match[1]) as Record<string, unknown>;
-      const synthesisPrompt = String(ctxObj['EnrichCallees.synthesisPrompt'] ?? '');
-      const ids = Array.isArray(ctxObj['EnrichCallees.primaryIdentifiers'])
-        ? (ctxObj['EnrichCallees.primaryIdentifiers'] as string[])
-        : [];
+      const synthesisPrompt = String(
+        ctxObj['EnrichCallees.synthesisPrompt'] ??
+          ctxObj['SearchingAST.synthesisPrompt'] ??
+          ctxObj['input.synthesisPrompt'] ??
+          ''
+      );
+      const rawIds =
+        ctxObj['EnrichCallees.primaryIdentifiers'] ??
+        ctxObj['SearchingAST.primaryIdentifiers'] ??
+        ctxObj['input.primaryIdentifiers'];
+      const ids = Array.isArray(rawIds) ? (rawIds as string[]) : [];
       return {
         promptText: synthesisPrompt || content,
         synthesisPrompt,
@@ -109,12 +118,12 @@ function buildReadableSynthesisInput(request: ModelRequest): {
 
 /**
  * Unwraps NemoIR's JSON-escaped `Readable context` for small WebGPU SLMs so
- * Qwen/Llama/Phi receive clean unescaped Python code + direct question instead
+ * Qwen/Llama/Phi receive clean unescaped code + direct question instead
  * of parsing escaped `\n` strings inside JSON metadata, while preserving
  * `outputSchema` (xgrammar) and any appended retry feedback messages.
  */
 export function unwrapWebLLMSynthesisRequest(request: ModelRequest): ModelRequest {
-  if (request.stageId !== 'Synthesizing') {
+  if (request.stageId !== 'Synthesizing' && request.stageId !== 'ExplainMatches') {
     return request;
   }
   const { synthesisPrompt } = buildReadableSynthesisInput(request);
@@ -125,7 +134,7 @@ export function unwrapWebLLMSynthesisRequest(request: ModelRequest): ModelReques
   const systemMsg = {
     role: 'system',
     content:
-      'You are CodeSeek AI, an expert Python software architect. Answer the User Question directly in clean Markdown using ONLY the supplied codebase AST nodes and manifest. Cite concrete class names, functions, file paths, and line ranges. Return a single JSON object {"answer": "<your markdown explanation>"}. Never write meta-commentary such as "The provided Python AST context describes...".',
+      'You are CodeSeek AI, an expert software architect. Answer the User Question directly in clean Markdown using ONLY the supplied codebase AST nodes and manifest. Cite concrete class names, functions, components, file paths, and line ranges. Return a single JSON object {"answer": "<your markdown explanation>"}. Never write meta-commentary such as "The provided AST context describes...".',
   };
   const userMsg = {
     role: 'user',
@@ -140,7 +149,9 @@ export function unwrapWebLLMSynthesisRequest(request: ModelRequest): ModelReques
 }
 
 function formatAsStageJsonIfPlainText(rawText: string): string {
-  const trimmed = stripReasoningThinkTags(rawText).trim();
+  const preCleaned = stripReasoningThinkTags(rawText).trim();
+  const fenceMatch = preCleaned.match(/^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i);
+  const trimmed = fenceMatch ? fenceMatch[1].trim() : preCleaned;
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed);
@@ -160,7 +171,7 @@ function formatAsStageJsonIfPlainText(rawText: string): string {
 
 /**
  * Extracts progressive plain markdown from a streamed JSON stage response `{"answer": "..."}`
- * so the trace terminal remains readable even under xgrammar JSON-constrained decoding,
+ * so live token streaming remains readable even under xgrammar JSON-constrained decoding,
  * while stripping `<think>...</think>` reasoning chains if present.
  */
 export function extractAnswerPreview(accumulated: string): string {
@@ -336,6 +347,19 @@ export function createWebLLMModelAdapter(webLLM: UseWebLLMReturn): ModelAdapter 
   };
 }
 
+async function resolveOptionalManifest(
+  params: CodeRetrievalWorkflowRunParams
+): Promise<string | null> {
+  if (params.repoManifest) return params.repoManifest;
+  if (!params.repoId) return null;
+  try {
+    const resp = await apiClient.getRepoManifest(params.repoId);
+    return resp?.manifest ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function createCodeSeekWorkflowTools(options: {
   params: CodeRetrievalWorkflowRunParams;
   state: WorkflowRunMutableState;
@@ -345,10 +369,8 @@ export function createCodeSeekWorkflowTools(options: {
     opts?: NemoSearchOptions
   ) => Promise<SearchAstResult>;
   lookupEntity: (name: string, options?: { repoId?: string }) => Promise<AstCodeChunk[]>;
-  fallbackStorage: Map<string, unknown>;
 }): Tool[] {
-  const { params, state, searchAstChunks, searchAstChunksDetailed, lookupEntity, fallbackStorage } =
-    options;
+  const { params, state, searchAstChunks, searchAstChunksDetailed, lookupEntity } = options;
 
   const httpTool: Tool = {
     name: 'codeseek_backend_http',
@@ -364,95 +386,100 @@ export function createCodeSeekWorkflowTools(options: {
     handler: async (args, ctx) => {
       const url = String(args.url || '');
 
+      // 1. Primary AST hybrid/exact/regex search
       if (url.endsWith('/api/v1/search')) {
         const effectiveSearchQuery = params.searchQuery || params.query;
-        const matched =
-          (params.searchOptions
-            ? await searchAstChunks(effectiveSearchQuery, params.searchOptions)
-            : await searchAstChunks(effectiveSearchQuery)) ?? [];
-        const lastMeta = apiClient.getLastSearchMetadata();
+        let matched: AstCodeChunk[] = [];
+        let lastMeta = null;
+        if (searchAstChunksDetailed) {
+          const detailed = params.searchOptions
+            ? await searchAstChunksDetailed(effectiveSearchQuery, params.searchOptions)
+            : await searchAstChunksDetailed(effectiveSearchQuery);
+          matched = detailed?.chunks ?? [];
+          lastMeta = detailed
+            ? {
+                totalResults: detailed.totalResults,
+                latencyMs: detailed.latencyMs,
+                appliedOperators: detailed.appliedOperators ?? null,
+                regexError: detailed.regexError ?? null,
+              }
+            : null;
+        } else {
+          matched =
+            (params.searchOptions
+              ? await searchAstChunks(effectiveSearchQuery, params.searchOptions)
+              : await searchAstChunks(effectiveSearchQuery)) ?? [];
+          lastMeta = apiClient.getLastSearchMetadata();
+        }
         const totalResults = lastMeta?.totalResults ?? matched.length;
         if (lastMeta) {
           params.onSearchMetadata?.(lastMeta);
         }
 
         state.resolvedChunks = matched;
-        state.citedChunks = state.resolvedChunks;
-        params.onChunksResolved?.(state.resolvedChunks);
+        state.citedChunks = matched;
+        params.onChunksResolved?.(matched);
+
+        const needsEnrichment = shouldEnrichCallees(matched, {
+          isOverview: params.isOverview,
+          skipCalleeEnrichment: params.skipCalleeEnrichment,
+        });
+
+        let synthesisPrompt = '';
+        let primaryIdentifiers: string[] = [];
+        if (matched.length > 0 && !needsEnrichment) {
+          const manifest = params.isOverview ? await resolveOptionalManifest(params) : params.repoManifest ?? null;
+          const built = buildSynthesisPrompt({
+            query: params.query,
+            chunks: matched,
+            isOverview: Boolean(params.isOverview),
+            manifest,
+            followUpContext: params.followUpContext ?? '',
+            maxPromptTokens: params.maxPromptTokens ?? (params.isOverview ? 500 : 900),
+            focalMaxChars: params.focalMaxChars,
+            maxCandidateChunks: params.maxCandidateChunks,
+          });
+          synthesisPrompt = built.prompt;
+          primaryIdentifiers = built.primaryIdentifiers;
+        }
 
         return {
           ok: true,
           status: 200,
           statusText: 'OK',
           headers: { 'content-type': 'application/json' },
-          body: {
-            kind: 'json',
-            json: { total_results: totalResults },
-          },
-          hasResults: state.resolvedChunks.length > 0,
-          retrievedCount: state.resolvedChunks.length,
-          primaryIdentifier: state.resolvedChunks[0]?.identifier ?? '',
-          astContext: state.resolvedChunks
+          body: { kind: 'json', json: { total_results: totalResults } },
+          hasResults: matched.length > 0,
+          needsEnrichment,
+          retrievedCount: matched.length,
+          primaryIdentifier: matched[0]?.identifier ?? '',
+          astContext: matched
             .slice(0, 4)
             .map((c) => `${c.identifier} (${c.filePath}:${c.startLine}-${c.endLine})`)
             .join(', '),
+          synthesisPrompt,
+          primaryIdentifiers,
         };
       }
 
+      // 2. Conditional 1-hop callee enrichment
       if (url.endsWith('/api/v1/entity/enrich')) {
-        const enriched: AstCodeChunk[] = [...state.resolvedChunks];
-        let addedCount = 0;
-
-        if (!params.isOverview && !params.skipCalleeEnrichment && state.resolvedChunks.length > 0) {
-          const focalChunk = state.resolvedChunks[0];
-          const focalCalls = focalChunk.calls || [];
-          const focalRepoId = focalChunk.repoFullName || params.repoId;
-          const existingIds = new Set(enriched.map((c) => c.id));
-          const existingIdents = new Set(enriched.map((c) => c.identifier));
-
-          for (const rawCall of focalCalls) {
-            if (addedCount >= 2 || ctx.signal?.aborted) break;
-            const cleanCall = rawCall.replace(/^self\./, '').trim();
-            const baseName = cleanCall.split('.').pop() || cleanCall;
-            if (!cleanCall || PYTHON_BUILTINS.has(baseName) || existingIdents.has(cleanCall)) {
-              continue;
-            }
-            try {
-              const hits = await lookupEntity(
-                cleanCall,
-                focalRepoId ? { repoId: focalRepoId } : undefined
-              );
-              const firstNew = hits?.find((h) => !existingIds.has(h.id));
-              if (firstNew) {
-                enriched.push(firstNew);
-                existingIds.add(firstNew.id);
-                existingIdents.add(firstNew.identifier);
-                addedCount += 1;
-                params.onCalleeLoaded?.(firstNew, focalChunk.identifier);
-              }
-            } catch {
-              // Ignore unresolvable external symbols
-            }
-          }
-        }
+        const { chunks: enriched, addedCount } = await enrichFocalCallees({
+          chunks: state.resolvedChunks,
+          repoId: params.repoId,
+          signal: ctx.signal,
+          lookupEntity,
+          onCalleeLoaded: params.onCalleeLoaded,
+        });
 
         state.resolvedChunks = enriched;
         if (addedCount > 0) {
           params.onChunksResolved?.(enriched);
         }
 
-        let manifest = params.repoManifest ?? null;
-        if (params.isOverview && !manifest && params.repoId) {
-          try {
-            const resp = await apiClient.getRepoManifest(params.repoId);
-            if (resp?.manifest) {
-              manifest = resp.manifest;
-            }
-          } catch {
-            // Best-effort manifest fetch
-          }
-        }
-
+        const manifest = params.isOverview
+          ? await resolveOptionalManifest(params)
+          : params.repoManifest ?? null;
         const { prompt, distilledContext, primaryIdentifiers } = buildSynthesisPrompt({
           query: params.query,
           chunks: enriched,
@@ -474,6 +501,19 @@ export function createCodeSeekWorkflowTools(options: {
           enrichedCount: addedCount,
           primaryIdentifiers,
           synthesisPrompt: prompt,
+        };
+      }
+
+      // 3. Zero-match fallback: fetch active repo manifest for actionable symbol suggestions
+      if (url.endsWith('/manifest')) {
+        const manifestText = await resolveOptionalManifest(params);
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          headers: { 'content-type': 'application/json' },
+          body: { kind: 'json', json: { hasManifest: Boolean(manifestText) } },
+          answer: buildEmptyFallbackMarkdown(params.query, manifestText),
         };
       }
 
@@ -507,51 +547,7 @@ export function createCodeSeekWorkflowTools(options: {
     },
   };
 
-  const storageWriteTool: Tool = {
-    name: 'codeseek_empty_fallback',
-    capability: 'browser.storage.write',
-    description:
-      'Persists the latest zero-match query key safely and produces a structured empty fallback response.',
-    inputSchema: {
-      key: 'string',
-      value: 'json',
-    },
-    handler: async (args) => {
-      const key = String(args.key || 'last_empty_query');
-      const value = args.value;
-      fallbackStorage.set(key, value);
-
-      if (typeof indexedDB !== 'undefined') {
-        try {
-          const req = indexedDB.open('nemoir-browser-storage', 1);
-          req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains('storage')) {
-              db.createObjectStore('storage');
-            }
-          };
-          req.onsuccess = () => {
-            try {
-              const tx = req.result.transaction('storage', 'readwrite');
-              tx.objectStore('storage').put({ v: value }, `CodeRetrievalAgent::${key}`);
-            } catch {
-              // ignore non-critical persistence failure
-            }
-          };
-        } catch {
-          // ignore restricted IndexedDB environments
-        }
-      }
-
-      return {
-        key,
-        written: true,
-        answer: buildEmptyFallbackMarkdown(params.query),
-      };
-    },
-  };
-
-  return [httpTool, storageWriteTool];
+  return [httpTool];
 }
 
 export interface CreateAgentRunnerDeps {
@@ -561,22 +557,43 @@ export interface CreateAgentRunnerDeps {
     opts?: NemoSearchOptions
   ) => Promise<SearchAstResult>;
   lookupEntity: (name: string, options?: { repoId?: string }) => Promise<AstCodeChunk[]>;
-  fallbackStorage: Map<string, unknown>;
   simulator: AgentSimulator;
   onBundleReady?: (bundle: CompiledWorkflowBundle) => void;
   onTraceCaptured?: (bytes: Uint8Array) => void;
 }
 
+function resolveTraceModelDescriptor(
+  modelAdapter: ModelAdapter,
+  activeModelId: string | null | undefined,
+  hasRealModelAdapter: boolean,
+  temperature: number,
+  maxTokens: number
+) {
+  return (
+    safeModelDescriptor(modelAdapter) ??
+    (activeModelId
+      ? {
+          name: activeModelId,
+          apiMode: hasRealModelAdapter
+            ? !/-MLC(-1k)?$/i.test(activeModelId)
+              ? 'openai-compatible'
+              : 'webllm-webgpu'
+            : 'deterministic-ast',
+          temperature,
+          maxTokens,
+        }
+      : undefined)
+  );
+}
+
 /**
- * Shared execution engine for the compiled `codeRetrieval.nemo` WorkflowAgent.
- * Used both by `useNemoIR` and directly by `useReActAgent` when a unit test supplies
- * a partial mock without `runWorkflowStream`.
+ * Shared execution engine for the precompiled `codeRetrieval.nemo` WorkflowAgent.
  */
 export async function* executeCodeRetrievalWorkflowStream(
   params: CodeRetrievalWorkflowRunParams,
   deps: CreateAgentRunnerDeps
 ): AsyncIterable<WorkflowEvent> {
-  const bundle = await prepareCodeRetrievalWorkflow();
+  const bundle = getCodeRetrievalWorkflowBundle();
   deps.onBundleReady?.(bundle);
 
   const state: WorkflowRunMutableState = {
@@ -590,61 +607,48 @@ export async function* executeCodeRetrievalWorkflowStream(
     searchAstChunks: deps.searchAstChunks,
     searchAstChunksDetailed: deps.searchAstChunksDetailed,
     lookupEntity: deps.lookupEntity,
-    fallbackStorage: deps.fallbackStorage,
   });
 
+  const isRealLlm = Boolean(params.modelAdapter);
   const modelAdapter =
     params.modelAdapter ??
     createDeterministicSummaryAdapter(deps.simulator, () => state.resolvedChunks, params.query);
+  const maxOutputTokens = params.maxOutputTokens ?? (params.isOverview ? 240 : 220);
+  const temperature = params.temperature ?? 0.15;
 
-  const traceModel =
-    safeModelDescriptor(modelAdapter) ??
-    (params.activeModelId
-      ? {
-          name: params.activeModelId,
-          apiMode: params.modelAdapter ? 'webllm-webgpu' : 'deterministic-ast',
-          temperature: params.temperature ?? 0.15,
-          maxTokens: params.maxOutputTokens ?? (params.isOverview ? 240 : 220),
-        }
-      : undefined);
+  const traceModel = resolveTraceModelDescriptor(
+    modelAdapter,
+    params.activeModelId,
+    isRealLlm,
+    temperature,
+    maxOutputTokens
+  );
 
+  let groundingRetryUsed = false;
   const agent = new WorkflowAgent(bundle.ir, {
     modelAdapter,
     tools,
     actionProtocol: 'tagged_envelope',
     defaults: {
       maxSteps: 16,
-      maxModelRetries: 2,
+      maxModelRetries: isRealLlm ? 1 : 0,
       generationParams: {
-        maxTokens: params.maxOutputTokens ?? (params.isOverview ? 240 : 220),
-        temperature: params.temperature ?? 0.15,
+        maxTokens: maxOutputTokens,
+        temperature,
         frequencyPenalty: 0.2,
         presencePenalty: 0.15,
       },
       modelOutputValidators: {
         Synthesizing: (output) => {
-          const answer = typeof output.answer === 'string' ? output.answer.trim() : '';
-          if (!answer) {
-            return 'Output field "answer" must be a non-empty technical explanation.';
+          const err = validateGroundedSynthesisOutput(
+            output,
+            state.resolvedChunks,
+            isRealLlm && !groundingRetryUsed
+          );
+          if (err && err.startsWith('Your answer did not reference')) {
+            groundingRetryUsed = true;
           }
-          if (/^\{\s*"type"\s*:\s*"object"/.test(answer)) {
-            return 'Do not return the JSON Schema definition; write an actual code explanation.';
-          }
-          if (
-            /^(?:(?:CodeSeek\s+AI|I)\s+(?:is|am)\s+an?\s+AI\s+(?:language\s+)?model|As\s+an\s+AI\s+(?:language\s+)?model)\b/i.test(
-              answer
-            )
-          ) {
-            return 'Do not output generic AI model boilerplate. Explain ONLY the retrieved Python classes, functions, file paths, and execution flow, or state clearly if the retrieved code does not answer the question.';
-          }
-          if (
-            /^(?:(?:the\s+)?(?:provided|given)\s+(?:python\s+)?(?:ast\s+)?(?:context|code(?:\s+snippet)?)|(?:the|this)\s+code\s+snippet(?:\s+provided)?)\s+(?:is\s+a\s+python|describes|outlines|provides|summarizes|contains)\b/i.test(
-              answer
-            )
-          ) {
-            return 'Do not describe what the prompt or context contains. Explain the actual Python classes, functions, file paths, and execution flow directly.';
-          }
-          return null;
+          return err;
         },
       },
       signal: params.signal,
@@ -660,6 +664,8 @@ export async function* executeCodeRetrievalWorkflowStream(
   const baseUrl = apiClient.getBaseUrl().replace(/\/+$/, '');
   const searchUrl = params.searchUrlOverride || `${baseUrl}/api/v1/search`;
   const enrichUrl = `${baseUrl}/api/v1/entity/enrich`;
+  const manifestRepoSegment = encodeURIComponent(params.repoId || 'active');
+  const manifestUrl = `${baseUrl}/api/v1/repos/${manifestRepoSegment}/manifest`;
 
   const inputs: Record<string, unknown> = {
     query: params.query,
@@ -674,6 +680,7 @@ export async function* executeCodeRetrievalWorkflowStream(
       isOverview: Boolean(params.isOverview),
       repoId: params.repoId ?? null,
     },
+    manifestUrl,
   };
 
   try {
@@ -684,6 +691,93 @@ export async function* executeCodeRetrievalWorkflowStream(
     const rec = agent.lastTraceRecorder;
     if (rec instanceof TraceRecorder && rec.archiveBytes) {
       deps.onTraceCaptured?.(rec.archiveBytes);
+    }
+  }
+}
+
+export interface ExplainMatchesWorkflowParams {
+  query: string;
+  synthesisPrompt: string;
+  chunks: AstCodeChunk[];
+  modelAdapter: ModelAdapter;
+  activeModelId?: string | null;
+  maxOutputTokens?: number;
+  temperature?: number;
+  signal?: AbortSignal;
+  onBundleReady?: (bundle: CompiledWorkflowBundle) => void;
+  onTraceCaptured?: (bytes: Uint8Array) => void;
+}
+
+/**
+ * Executes the precompiled `explainMatches.nemo` workflow for in-place "Explain with AI"
+ * on direct Exact/Regex matches, providing grounding retry validation and verifiable .nemotrace capture.
+ */
+export async function* executeExplainMatchesWorkflowStream(
+  params: ExplainMatchesWorkflowParams
+): AsyncIterable<WorkflowEvent> {
+  const bundle = getExplainMatchesWorkflowBundle();
+  params.onBundleReady?.(bundle);
+
+  const maxOutputTokens = params.maxOutputTokens ?? 240;
+  const temperature = params.temperature ?? 0.15;
+  const traceModel = resolveTraceModelDescriptor(
+    params.modelAdapter,
+    params.activeModelId,
+    true,
+    temperature,
+    maxOutputTokens
+  );
+
+  let groundingRetryUsed = false;
+  const agent = new WorkflowAgent(bundle.ir, {
+    modelAdapter: params.modelAdapter,
+    actionProtocol: 'tagged_envelope',
+    defaults: {
+      maxSteps: 6,
+      maxModelRetries: 1,
+      generationParams: {
+        maxTokens: maxOutputTokens,
+        temperature,
+        frequencyPenalty: 0.2,
+        presencePenalty: 0.15,
+      },
+      modelOutputValidators: {
+        ExplainMatches: (output) => {
+          const err = validateGroundedSynthesisOutput(
+            output,
+            params.chunks,
+            !groundingRetryUsed
+          );
+          if (err && err.startsWith('Your answer did not reference')) {
+            groundingRetryUsed = true;
+          }
+          return err;
+        },
+      },
+      signal: params.signal,
+    },
+    trace: {
+      profile: 'audit',
+      provenance: bundle.provenance,
+      model: traceModel,
+      safePathAliases: ['$workspace'],
+    },
+  });
+
+  const inputs: Record<string, unknown> = {
+    query: params.query,
+    synthesisPrompt: params.synthesisPrompt,
+    primaryIdentifiers: params.chunks.slice(0, 6).map((c) => c.identifier),
+  };
+
+  try {
+    for await (const event of agent.stream(inputs)) {
+      yield event;
+    }
+  } finally {
+    const rec = agent.lastTraceRecorder;
+    if (rec instanceof TraceRecorder && rec.archiveBytes) {
+      params.onTraceCaptured?.(rec.archiveBytes);
     }
   }
 }

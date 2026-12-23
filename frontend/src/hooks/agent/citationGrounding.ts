@@ -12,8 +12,19 @@ export function containsWholeTerm(haystack: string, term: string): boolean {
 }
 
 export function isRealWebLLMEngine(webLLM?: UseWebLLMReturn): boolean {
-  const engine = webLLM?.engine as { chat?: { completions?: { create?: unknown } } } | null | undefined;
-  return Boolean(engine && typeof engine.chat?.completions?.create === 'function');
+  if (!webLLM) return false;
+  if (webLLM.providerKind === 'external') return true;
+  if (typeof webLLM.createModelAdapter === 'function') return true;
+  const engine = webLLM.engine as
+    | { chat?: { completions?: { create?: unknown } }; complete?: unknown; stream?: unknown }
+    | null
+    | undefined;
+  return Boolean(
+    engine &&
+      (typeof engine.chat?.completions?.create === 'function' ||
+        typeof engine.complete === 'function' ||
+        typeof engine.stream === 'function')
+  );
 }
 
 export function filterGroundedCitations(

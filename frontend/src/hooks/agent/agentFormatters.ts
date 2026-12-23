@@ -18,47 +18,46 @@ export function formatClockTimestamp(): string {
 export function getHelpContent(): string {
   return `### CodeSeek AI Command & Workflow Guide
 
-**CodeSeek AI** is a 100% edge-computed code intelligence assistant powered by Tree-sitter symbol indexing, LanceDB vector storage, deterministic NemoIR workflows, and local WebGPU SLMs (Qwen2.5-Coder, Llama 3.2, Phi-3.5).
+**CodeSeek** is a local-first codebase research studio powered by Tree-sitter AST indexing (Python, TypeScript, JavaScript), embedded LanceDB vector search, interactive 2D/3D Code Maps, and local AI (WebGPU SLMs or optional Ollama / OpenAI-compatible models).
 
 #### Available Commands
-- \`/search <query>\` (default, alias \`/ask\`) — Search the connected repository via AST + LanceDB and synthesize an answer.
-- \`/chat <prompt>\` (alias \`/ask-anything\`) — Direct local WebGPU SLM chat without repository vector search.
+- \`/search <query>\` (default, alias \`/ask\`) — Search the connected repository via AST + LanceDB and synthesize a grounded answer.
 - \`/overview\` — Summarize repository architecture, core components, and execution pipeline.
-- \`/status\` (or \`/repo\`) — Check current repository, indexed code definitions, and edge engine status.
+- \`/status\` (or \`/repo\`) — Check active repository, indexed code definitions, and AI engine status.
 - \`/help\` — Display this command reference and workflow guide.
 
 #### Search Operators
-- \`lang:py\`, \`path:src/\`, \`-path:tests\`, \`repo:name\`, \`repo:*\`, \`"exact phrase"\`, \`/regex/\`
+- \`lang:py\`, \`lang:ts\`, \`path:src/\`, \`-path:tests\`, \`repo:name\`, \`repo:*\`, \`"exact phrase"\`, \`/regex/\`
 
 #### Keyboard Shortcuts
-- \`Ctrl/⌘+K\` — Focus the search/chat input
-- \`Ctrl/⌘+E\` — Toggle the unified **Code** panel (\`Files | Source | Code Map\`)
+- \`Ctrl/⌘+K\` — Focus the search input
+- \`Ctrl/⌘+E\` — Toggle the unified **Code** panel (\`Files | Source | Code Map | Notes\`)
 - \`Ctrl/⌘+\\\` — Open the **Files** tree (or toggle the docked sidebar in fullscreen)
 - \`Esc\` — Restore split view from fullscreen or dismiss dialogs
 
 #### Getting Started
-1. **Connect a Repository**: Click **Connect Repo** in the top bar to open an indexed codebase, upload a folder, or clone from GitHub.
-2. **Switch Modes**: Use the **Codebase | General** mode selector in the composer (or type a leading \`/\` command).
-3. **Load a Local Model**: Click the **Load** button next to the model name in the top-right bar (or **▾** to switch models) to activate local WebGPU synthesis and \`/chat\`.`;
+1. **Connect a Repository**: Click **Connect Repo** in the top bar to open an indexed codebase, upload a folder, or clone from GitHub — the **2D Map** opens automatically beside your workspace.
+2. **Explore & Pin**: Click files on the **2D Map**, trace call chains, or pin key functions and answers into **Notes** to export a human onboarding brief or AI-agent context pack.
+3. **Activate AI Synthesis**: Click **Load** in the top-right bar for browser WebGPU, or click **▾** to connect local **Ollama** or an OpenAI-compatible API.`;
 }
 
 export function getAboutContent(): string {
   return `### ⚡ About CodeSeek AI
 
-**CodeSeek AI** is a privacy-first, edge-computed Python code retrieval and architectural search engine.
+**CodeSeek** is a local-first codebase exploration workbench and AI context compiler.
 
-- **100% Edge Privacy**: Zero cloud telemetry or external LLM API calls.
-- **Structural Code Analysis**: Tree-sitter extracts granular Python functions and class definitions to prevent semantic fragmentation.
-- **Vector Search**: Embedded LanceDB database with 384-dimensional semantic code embeddings.
-- **Local Neural Inference**: Optional WebLLM running local SLMs directly in your browser on WebGPU.
+- **Local-First Retrieval**: Embedded LanceDB + SQLite FTS5 hybrid search with Tree-sitter AST indexing for Python, TypeScript, and JavaScript.
+- **Visual Architecture & Tracing**: Interactive **2D Map**, **3D Map**, and 3-column call-chain **Trace** synchronized directly with your search citations.
+- **Flexible Local AI**: Runs zero-install SLMs in your browser via WebGPU, or connects optionally to local **Ollama** / OpenAI-compatible models.
+- **Exportable Context**: Pin symbols, traces, and answers to export readable onboarding guides or token-efficient AI-agent context packs.
 
-Use **\`/search\`** to query a connected repository, or switch to **\`/chat\`** for direct local SLM conversation.`;
+Ask any question about your repository, or type \`/overview\` for an architecture summary.`;
 }
 
 export function getGreetingContent(activeRepoName?: string | null): string {
   return activeRepoName
-    ? `Hello! **${activeRepoName}** is connected and ready. Use **\`/search\`** to inspect functions and classes, **\`/overview\`** for an architectural summary, or switch the pill to **\`/chat\`** for general local SLM chat.`
-    : 'Hello! Connect a Python repository via **Repositories** in the header to use **`/search`**, or switch the pill to **`/chat`** for direct local SLM chat.';
+    ? `Hello! **${activeRepoName}** is connected and ready. Ask a question about the codebase, click files in the **2D Map**, or run **\`/overview\`** for an architectural summary.`
+    : 'Hello! Click **Connect Repo** in the header to open or index a local or GitHub repository and explore its architecture.';
 }
 
 export function getConnectInstructionContent(targetRepo: string): string {
@@ -92,8 +91,14 @@ export function getStatusContent(
   const repoPath = activeRepo?.path || activeRepoPath || null;
   const chunksCount = activeRepo?.chunksCount ?? activeRepo?.chunks_count ?? activeChunksCount;
   const isWebLLMReady = webLLM?.status === 'ready' || webLLM?.status === 'generating';
+  const isExternalProvider = webLLM?.providerKind === 'external';
   const modelId = webLLM?.currentModel || 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC';
-  const modelName = `${getSlmShortLabel(modelId)} (\`${modelId}\`)`;
+  const modelName = isExternalProvider
+    ? `${webLLM?.providerLabel || modelId}`
+    : `${getSlmShortLabel(modelId)} (\`${modelId}\`)`;
+  const engineLine = isExternalProvider
+    ? `**External AI Provider (${modelName})** — \`${webLLM?.status || 'ready'}\` (OpenAI-Compatible)`
+    : `**WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}`;
   const provenanceLabel = nemoIR?.provenance?.irSha256
     ? `Compiled IR (\`${nemoIR.provenance.irSha256.slice(0, 14)}\`)`
     : 'Ready & compiled';
@@ -103,17 +108,17 @@ export function getStatusContent(
 
 - **Active Repo Group**: **${activeGroup.name}** (${activeGroup.repoIds.length} repositories: ${activeGroup.repoIds.map((id) => `\`${id}\``).join(', ')})
 - **Active Code Definitions**: **${activeChunksCount}** loaded in viewer
-- **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
+- **AI Engine**: ${engineLine}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
-${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activate real-time local neural inference on your GPU.*' : ''}`;
+${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activate local WebGPU synthesis, or click **▾** to connect Ollama / an OpenAI-compatible API.*' : ''}`;
   }
 
   if (!repoName) {
     return `### System & Repository Status
 
 - **Active Repository**: *None connected*
-- **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
+- **AI Engine**: ${engineLine}
 - **Code Definitions Loaded**: ${activeChunksCount}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
@@ -125,10 +130,10 @@ ${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activat
 - **Active Repository**: **${repoName}** (\`${repoPath}\`)
 - **Indexed Definitions**: **${chunksCount}** definitions (functions, classes, methods)
 - **Active Code Tabs**: **${activeChunksCount}** loaded in viewer
-- **Edge AI Engine**: **WebLLM (${modelName})** — \`${webLLM?.status || 'unloaded'}\` ${isWebLLMReady ? '(WebGPU Active)' : '(Standby - Deterministic AST Summary)'}
+- **AI Engine**: ${engineLine}
 - **NemoIR Workflow Runtime**: ${provenanceLabel}
 
-${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activate real-time local neural inference on your GPU.*' : ''}`;
+${!isWebLLMReady ? '> *Tip: Click **Load** in the top-right model bar to activate local WebGPU synthesis, or click **▾** to connect Ollama / an OpenAI-compatible API.*' : ''}`;
 }
 
 export function buildQueryErrorContent(
@@ -262,38 +267,4 @@ export function buildFollowUpContext(messages: ChatMessage[], followUpBoundary: 
     return `Previous Turn:\nUser: ${prevUser.content.slice(0, 140)}\nAssistant: ${prevAsst.content.slice(0, 220)}\n\n`;
   }
   return '';
-}
-
-export function buildGeneralChatHistory(
-  messages: ChatMessage[],
-  maxPromptTokens: number
-): Array<{ role: 'user' | 'assistant'; content: string }> {
-  const maxHistoryChars = maxPromptTokens >= 1200 ? 3200 : 1600;
-  const priorHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-  const priorStream = messages.slice(0, -1);
-  let usedHistoryChars = 0;
-
-  for (let i = priorStream.length - 1; i >= 1 && priorHistory.length < 6; i--) {
-    const maybeAsst = priorStream[i];
-    const maybeUser = priorStream[i - 1];
-    if (
-      maybeAsst?.role === 'assistant' &&
-      maybeAsst.synthesisMode === 'chat' &&
-      Boolean(maybeAsst.modelLabel) &&
-      maybeUser?.role === 'user'
-    ) {
-      const cleanUser = maybeUser.content.replace(/^\/(?:chat|ask-anything)\s+/i, '').trim();
-      const cleanAsst = maybeAsst.content.trim();
-      const pairChars = cleanUser.length + cleanAsst.length;
-      if (cleanUser && cleanAsst && usedHistoryChars + pairChars <= maxHistoryChars) {
-        priorHistory.unshift(
-          { role: 'user', content: cleanUser },
-          { role: 'assistant', content: cleanAsst }
-        );
-        usedHistoryChars += pairChars;
-        i--;
-      }
-    }
-  }
-  return priorHistory;
 }
